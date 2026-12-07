@@ -34,7 +34,7 @@ For a deployment named `my-plovent`, every name starts with it, so nothing else 
 - **API tokens** `my-plovent-tables`, which writes and reads its tables; `my-plovent-analytics`, which reads the account's analytics for the health check's count of rows Pipelines dropped, and its zones' for the [AI bots report](/docs/ai-bots) (made without the zones' where Cloudflare refuses them); and `my-plovent-updates`, which can only redeploy the two Workers. The install goes on without the last two where Cloudflare won't make them.
 - **Secrets**, made and sealed in the Workers. Nobody handles them.
 
-Then it checks the deployment answers. A clean install usually takes about 2 minutes, and you can leave the page: it carries on in your account.
+Then it checks the deployment answers. A clean install can take up to ten minutes, and you can leave the page: it carries on in your account.
 
 When it is done, **Show admin token** shows its admin token once. Save it: Plovent forgets it as it shows it. Issue yourself a token with it, as [after a deploy by hand](/docs/deploy#after-the-first-deploy), and put it away. Missed, set a new one:
 

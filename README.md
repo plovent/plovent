@@ -97,7 +97,7 @@ Good to know:
 
 ## 🚀 Quick start
 
-1. **Create a deployment.** Go to [plovent.com/start](https://plovent.com/start), sign in with Cloudflare, name it and pick a region. It takes about two minutes. Your account needs Workers Paid ($5 a month). Prefer to do it by hand? See [docs/deploy.md](docs/deploy.md).
+1. **Create a deployment.** Go to [plovent.com/start](https://plovent.com/start), sign in with Cloudflare, name it and pick a region. It can take up to ten minutes. Your account needs Workers Paid ($5 a month). Prefer to do it by hand? See [docs/deploy.md](docs/deploy.md).
 2. **Install it on your site** ([below](#-install-on-a-site)).
 3. **Connect your agent** ([below](#-connect-an-agent)).
 

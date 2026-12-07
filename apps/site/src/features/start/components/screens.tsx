@@ -1060,8 +1060,12 @@ const CARRY_ERRORS: Record<string, string> = {
 	failed: "Cloudflare didn't let it finish. Try again.",
 };
 
-/** How long a clean install takes, as the trial run took it (129 s, 2026-10-26). */
-const USUALLY = "usually about 2 minutes";
+/**
+ * How long to allow for a clean install: more than it has taken, so the page
+ * never runs past what it promised (129 s on 2026-10-26, 4:43 on 2026-12-07,
+ * a removal 2:20). The owner's word: promise ten minutes, and come in under.
+ */
+const USUALLY = "allow up to 10 minutes";
 
 const clock = (ms: number) => {
 	const seconds = Math.max(0, Math.round(ms / 1000));
@@ -1091,7 +1095,9 @@ function Elapsed({ install }: { install: Install }) {
 				{finished(install)
 					? install.update
 						? " to update"
-						: " to install"
+						: install.removal
+							? " to remove"
+							: " to install"
 					: runningSince === undefined
 						? " so far"
 						: install.update
@@ -1334,7 +1340,7 @@ export function InstallScreen({
 											? "It has stopped at its tokens, and goes on once they're made. Nothing past them has been made yet."
 											: waiting
 												? "It stopped because Cloudflare's sign-in lapsed. Sign in again and it carries on where it stopped."
-												: "This takes a couple of minutes. You can leave this page: it carries on in your account."
+												: "This can take up to ten minutes. You can leave this page: it carries on in your account."
 			}
 			person={person}
 			wide={
