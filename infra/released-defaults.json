@@ -46,6 +46,9 @@
 		],
 		"CAPTURE_DEAD_CLICKS": [
 			true
+		],
+		"PAGE_TALLIES_DATASET": [
+			"{{datasetPrefix}}_page_tallies"
 		]
 	},
 	"auth": {
