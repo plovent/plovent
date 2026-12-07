@@ -228,57 +228,86 @@ describe("the weather in the logo and hero", () => {
 			sun: { radius: number; glow: number };
 			moon: { x: number; y: number; amount: number };
 		};
-		/** A dry sky with the sun at `azimuth` and `elevation`. */
-		const dry = (azimuth: number, elevation: number) => ({
+		/** A dry sky with the sun at `azimuth` and `elevation`, and the moon where `moon` says. */
+		const dry = (azimuth: number, elevation: number, moon: [number, number] = [0, -30]) => ({
 			...localSky(time, 240),
 			solarElevation: elevation,
 			solarAzimuth: azimuth,
+			moonAzimuth: moon[0],
+			moonElevation: moon[1],
 		});
 		const discs = (config: { contents: unknown }) => config.contents as Discs;
+		const sine = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
+		const cosine = (degrees: number) => Math.cos((degrees * Math.PI) / 180);
 
 		it.each([85, 180, 265, 350])(
-			"stand in the clear on the right, wherever the sun is: %s°",
+			"stand in the clear on the right, wherever they are in the sky: %s°",
 			(azimuth) => {
 				// 80% of the way across a canvas 1.1 wide of its height.
 				const day = heroConfig(dry(azimuth, 25), false, 1.1);
 				expect(day.light.x).toBeCloseTo(0.66, 5);
 				expect(discs(day).sun.radius).toBeGreaterThan(0);
-				const night = heroConfig(dry(azimuth, -30), false, 1.1);
-				expect(discs(night).moon).toMatchObject({ amount: 0.7 });
+				// By night the scene faces its moon, wherever the sun went down.
+				const night = heroConfig(dry(40, -30, [azimuth, 35]), false, 1.1);
+				expect(discs(night).moon.amount).toBe(0.7);
 				expect(discs(night).moon.x).toBeCloseTo(0.66, 5);
-				// The sun goes down where the moon comes up: nothing turns about at dusk.
-				expect(night.light.x).toBeCloseTo(0.66, 5);
+				// A moon overhead would stand 0.72 of the way up, under the bar across the top.
+				expect(discs(night).moon.y).toBeCloseTo(0.72 * sine(35), 5);
 			},
 		);
 
-		it("take a high sun only as far over as it reaches, and keep the moon under the top bar", () => {
+		it("take a high sun only as far over as it reaches", () => {
 			const noon = heroConfig(dry(180, 65), false, 1.1);
-			expect(noon.light.x).toBeCloseTo(0.95 * 0.85 * Math.cos((65 * Math.PI) / 180), 5);
-			const midnight = heroConfig(dry(0, -70), false, 1.1);
-			expect(discs(midnight).moon.x).toBeCloseTo(0.66, 5);
-			expect(discs(midnight).moon.y).toBe(0.6);
-			expect(discs(heroConfig(dry(300, -20), false, 1.1)).moon.y).toBeCloseTo(
-				Math.sin((20 * Math.PI) / 180),
-				5,
-			);
+			expect(noon.light.x).toBeCloseTo(0.95 * 0.85 * cosine(65), 5);
+		});
+
+		it("draw no moon that has set, and face the sun's place through a night without one", () => {
+			const night = heroConfig(dry(300, -30, [120, -10]), false, 1.1);
+			expect(discs(night).moon.amount).toBe(0);
+			expect(night.light.x).toBeCloseTo(0.66, 5);
+		});
+
+		it("leave out a moon that falls behind the type", () => {
+			// At dusk the scene still faces its sun, and a full moon is opposite, under the veil.
+			const dusk = heroConfig(dry(250, 3, [70, 10]), false, 1.1);
+			expect(discs(dusk).moon.x).toBeLessThan(0);
+			expect(discs(dusk).moon.amount).toBe(0);
+			// A young moon follows the sun down, beside it in the clear.
+			const young = heroConfig(dry(250, 3, [235, 20]), false, 1.1);
+			expect(discs(young).moon.x).toBeGreaterThan(0.22);
+			expect(discs(young).moon.amount).toBe(0.7);
+			// Overhead, no turn takes it aside of the middle, where the type reaches.
+			const overhead = heroConfig(dry(40, -30, [180, 85]), false, 1.1);
+			expect(discs(overhead).moon.x).toBeLessThan(0.22);
+			expect(discs(overhead).moon.amount).toBe(0);
 		});
 
 		it("are left out of a hero veiled all over, which faces south and keeps the sun's glow", () => {
 			const day = heroConfig(dry(120, 25), false, 0.4, true);
-			expect(day.light.x).toBeCloseTo(
-				0.85 * Math.sin((-60 * Math.PI) / 180) * Math.cos((25 * Math.PI) / 180),
-				5,
-			);
+			expect(day.light.x).toBeCloseTo(0.85 * sine(-60) * cosine(25), 5);
 			expect(discs(day).sun.radius).toBe(0);
 			expect(discs(day).sun.glow).toBeGreaterThan(0);
-			expect(discs(heroConfig(dry(300, -30), false, 0.4, true)).moon.amount).toBe(0);
+			expect(discs(heroConfig(dry(300, -30, [180, 35]), false, 0.4, true)).moon.amount).toBe(0);
 		});
 
-		it("leave the logo's glass as it was: nothing veils it", () => {
-			const orb = orbConfig(dry(120, 25), false);
-			expect(orb.light.x).toBeLessThan(0);
+		it("are where they are on the logo's glass, which faces south and nothing veils", () => {
+			const orb = orbConfig(dry(120, 25, [240, 50]), false);
+			expect(orb.light.x).toBeCloseTo(0.85 * sine(-60) * cosine(25), 5);
 			expect(discs(orb).sun.radius).toBeGreaterThan(0);
-			expect(discs(orbConfig(dry(300, -30), false)).moon.x).toBeLessThan(0);
+			// By the sun's measure, so a high moon is on the glass and not past its edge.
+			expect(discs(orb).moon.x).toBeCloseTo(0.85 * sine(60) * cosine(50), 5);
+			expect(discs(orb).moon.y).toBeCloseTo(0.85 * sine(50), 5);
+			expect(discs(orbConfig(dry(120, 25, [240, -5]), false)).moon.amount).toBe(0);
+		});
+
+		it("works the moon's place out from the clock and the place where the weather names none", () => {
+			// 7 September 2025, 18:12 UTC: a full moon in eclipse, well up over Nairobi and down in Lima.
+			const at = Date.UTC(2025, 8, 7, 18, 12);
+			const sky = (latitude: number, longitude: number) =>
+				discs(orbConfig({ ...localSky(at, 0), latitude, longitude, time: at }, false)).moon;
+			expect(sky(-1.29, 36.82).amount).toBe(0.7);
+			expect(sky(-1.29, 36.82).y).toBeGreaterThan(0.5);
+			expect(sky(-12.05, -77.04).amount).toBe(0);
 		});
 	});
 

@@ -9,6 +9,8 @@ import {
 	type WeatherSnapshot,
 } from "@orb3d/core";
 
+import { lunarPosition } from "./moon.ts";
+
 export type OrbCommand = { id: number } & (
 	| {
 			type: "init";
@@ -90,64 +92,94 @@ export function localSky(time: number, offset: number) {
 	});
 }
 
+const RAD = Math.PI / 180;
+/** orb3d puts its light this far along the sun's direction, of the glass's radius or half a hero's height. */
+const REACH = 0.85;
+
+/** A body's place in the sky, in degrees: its bearing from north, and its height over the horizon. */
+type Body = { azimuth: number; elevation: number };
+
 /**
- * Where the sun is, and how far a scene turns from facing it for its light to fall `aside` of
- * the scene's middle, in the orb's units (1 is the glass's edge, and half a hero's height).
- * orb3d puts its light 0.85 of the way along the sun's direction, so a high sun reaches less far
- * aside than a low one, and no turn takes it further than it reaches.
+ * Where the sun and the moon are for an observation: what it says of them, else worked out from
+ * its clock and place. /api/weather says nothing of the moon, and orb3d, given nothing, puts one
+ * opposite the sun and never lower than a quarter of the way up, every night: so the moon's own
+ * place is worked out here (lib/moon.ts), and a moon that has set is not drawn.
  */
-function sunward(observation: WeatherSnapshot, aside: number) {
-	const sun = solarPosition(observation.time, observation.latitude, observation.longitude);
-	const elevation = observation.solarElevation ?? sun.elevation;
-	const azimuth = observation.solarAzimuth ?? sun.azimuth;
-	const reach = 0.85 * Math.cos((elevation * Math.PI) / 180);
-	const turn = Math.asin(Math.min(0.95, aside / Math.max(reach, 0.01)));
-	return { azimuth, turn: (turn * 180) / Math.PI };
+function bodies(observation: WeatherSnapshot): { sun: Body; moon: Body } {
+	const { time, latitude, longitude } = observation;
+	const sun = solarPosition(time, latitude, longitude);
+	const moon = lunarPosition(time, latitude, longitude);
+	return {
+		sun: {
+			azimuth: observation.solarAzimuth ?? sun.azimuth,
+			elevation: observation.solarElevation ?? sun.elevation,
+		},
+		moon: {
+			azimuth: observation.moonAzimuth ?? moon.azimuth,
+			elevation: observation.moonElevation ?? moon.elevation,
+		},
+	};
 }
 
 /**
- * The way a scene faces, in degrees from north, to show a rainbow: toward the bow, which stands
- * opposite the sun, turned so its middle falls `aside` of the scene's own. orb3d draws the bow
- * round the point opposite its light.
+ * The way a scene faces, in degrees from north, for `body` to stand `aside` of its middle, in
+ * the orb's units (1 is the glass's edge, and half a hero's height). A high body reaches less
+ * far aside than a low one, and no turn takes it further than it reaches.
  */
-export function facingBow(observation: WeatherSnapshot, aside: number): number {
-	const { azimuth, turn } = sunward(observation, aside);
-	return azimuth + 180 - turn;
+function facing(body: Body, aside: number): number {
+	const reach = REACH * Math.cos(body.elevation * RAD);
+	return body.azimuth - Math.asin(Math.min(0.95, aside / Math.max(reach, 0.01))) / RAD;
 }
 
-/** The way a scene faces for the sun to stand `aside` of its middle. */
-export function facingSun(observation: WeatherSnapshot, aside: number): number {
-	const { azimuth, turn } = sunward(observation, aside);
-	return azimuth - turn;
+/** Where `body` falls in a scene facing `bearing`, as orb3d places its sun; `high` is where one overhead would stand. */
+function placed(body: Body, bearing: number, high = REACH) {
+	return {
+		x: REACH * Math.sin((body.azimuth - bearing) * RAD) * Math.cos(body.elevation * RAD),
+		y: high * Math.sin(body.elevation * RAD),
+	};
 }
 
 /**
- * A scene of the observed sky. It faces south, as orb3d does, or so that its sun stands `sun`
- * aside where that is given, until a rainbow is out: left there, the bow falls wherever the
- * sun's bearing puts it, which is off the logo's glass or under the hero's veil as often as
- * not. So the scene turns to face the bow, its middle `bow` aside; and the sun, now behind
- * whoever looks, is out of the picture, though its light still falls.
+ * A scene of the observed sky. It faces south, as orb3d does, or so that its sun, or by night
+ * its moon if one is up, stands `aside.disc` of its middle where that is given. A rainbow turns
+ * it either way: left alone, the bow falls wherever the sun's bearing puts it, which is off the
+ * logo's glass or under the hero's veil as often as not, so the scene faces the bow, its middle
+ * `aside.bow`; and the sun, now behind whoever looks, is out of the picture, though its light
+ * still falls.
+ *
+ * The moon is drawn where it is, by the same measure as the sun: orb3d's own, for a moon it is
+ * told the place of, leaves out how a high body draws in toward the middle, and puts it off the
+ * glass. `high` is where a moon overhead would stand.
  */
 function scene(
 	observation: WeatherSnapshot,
 	options: WeatherOptions,
 	base: () => Partial<OrbConfig>,
-	bow: number,
-	sun?: number,
+	aside: { bow: number; disc?: number },
+	high = REACH,
 ) {
-	const dry = weatherConfig(
-		observation,
-		sun === undefined ? options : { ...options, bearing: facingSun(observation, sun) },
-		base(),
-	);
-	if (dry.weather.rainbow.amount <= 0) return dry;
-	const bearing = facingBow(observation, bow);
-	const facing = weatherConfig(observation, { ...options, bearing }, base());
-	if (facing.contents.type === "celestial") {
-		facing.contents.sun.radius = 0;
-		facing.contents.sun.glow = 0;
+	const { sun, moon } = bodies(observation);
+	const seen = { ...observation, moonAzimuth: moon.azimuth, moonElevation: moon.elevation };
+	const facingIt = (bearing: number) => weatherConfig(seen, { ...options, bearing }, base());
+	let bearing =
+		aside.disc === undefined
+			? 180
+			: facing(sun.elevation < 0 && moon.elevation > 0 ? moon : sun, aside.disc);
+	let config = facingIt(bearing);
+	const bow = config.weather.rainbow.amount > 0;
+	if (bow) {
+		// Opposite the sun, which is where a bow stands.
+		bearing = facing(sun, aside.bow) + 180;
+		config = facingIt(bearing);
 	}
-	return facing;
+	if (config.contents.type === "celestial") {
+		if (bow) {
+			config.contents.sun.radius = 0;
+			config.contents.sun.glow = 0;
+		}
+		Object.assign(config.contents.moon, placed(moon, bearing, high));
+	}
+	return config;
 }
 
 export function orbConfig(observation: WeatherSnapshot, reduced: boolean) {
@@ -167,8 +199,8 @@ export function orbConfig(observation: WeatherSnapshot, reduced: boolean) {
 			base.shadow.amount = 0;
 			return base;
 		},
-		// A little right of the glass's middle, so the arc crosses it.
-		0.12,
+		// A bow's middle a little right of the glass's, so the arc crosses it.
+		{ bow: 0.12 },
 	);
 }
 
@@ -178,8 +210,10 @@ const BOW_ACROSS = 0.7;
 const BOW_RADIUS = 0.8;
 /** How far across the hero the sun and the moon stand: further than a bow's middle, a disc being whole only past the veil's edge. */
 const DISC_ACROSS = 0.8;
-/** The highest the hero's moon stands, of half its height: under the bar across its top. */
-const MOON_HIGH = 0.6;
+/** How far across a wide hero its type reaches, the buttons under the headline furthest: a moon left of this is behind it. */
+const TYPE_ACROSS = 0.6;
+/** Where a moon overhead stands in the hero, of half its height: under the bar across its top, where the sun's 0.85 would put a high moon behind it. */
+const MOON_HIGH = 0.72;
 
 /**
  * Full-canvas sky and airborne effects, driven by the same snapshot as the logo. `aspect` is
@@ -187,11 +221,12 @@ const MOON_HIGH = 0.6;
  *
  * The headline is read on a veil over the hero's left, and a sun or a moon under it is a pale
  * disc behind the type. So the scene faces where its sun stands in the clear on the right, as
- * far over as the sun's height lets a turn take it, and the moon stands there after it:
- * /api/weather sends no place for the moon, orb3d puts one opposite the sun for want of it,
- * and that would be under the veil whenever the sun's place is not. Where the hero is `veiled`
- * all over, as a narrow one is, there is no clear to stand in: the scene faces south and both
- * discs are left out, the sun's glow, which has no edge, staying.
+ * far over as the sun's height lets a turn take it; and once the sun is down it faces where the
+ * moon does, if the moon is up. Each is where it is in the sky: only the way the scene looks is
+ * chosen. A moon that still falls behind the type is left out: in the dusk and dawn, while the
+ * scene faces its sun, facing a bow, or overhead, where no turn takes it aside. Where the hero
+ * is `veiled` all over, as a narrow one is, there is no clear to stand in: the scene faces
+ * south and both discs are left out, the sun's glow, which has no edge, staying.
  */
 export function heroConfig(
 	observation: WeatherSnapshot,
@@ -205,21 +240,14 @@ export function heroConfig(
 		observation,
 		{ target: "hero", reducedMotion: reduced, legible: true },
 		() => ({ background: "transparent", speed: 1 }),
-		aside(BOW_ACROSS),
-		veiled ? undefined : aside(DISC_ACROSS),
+		{ bow: aside(BOW_ACROSS), disc: veiled ? undefined : aside(DISC_ACROSS) },
+		MOON_HIGH,
 	);
-	const bow = config.weather.rainbow.amount > 0;
-	if (bow) config.weather.rainbow.radius = BOW_RADIUS;
+	if (config.weather.rainbow.amount > 0) config.weather.rainbow.radius = BOW_RADIUS;
 	if (config.contents.type === "celestial") {
 		const { sun, moon } = config.contents;
-		if (veiled) {
-			sun.radius = 0;
-			moon.amount = 0;
-		} else if (!bow) {
-			// Facing a bow, the moon is already beside it: opposite the sun is where a bow is.
-			moon.x = aside(DISC_ACROSS);
-			moon.y = Math.min(moon.y, MOON_HIGH);
-		}
+		if (veiled) sun.radius = 0;
+		if (veiled || moon.x < aside(TYPE_ACROSS)) moon.amount = 0;
 	}
 	return config;
 }
