@@ -40,7 +40,7 @@ catalog:
   "@openfeature/server-sdk": 1.23.0
   "@openfeature/web-sdk": 1.10.0
   "@opentelemetry/api": 1.10.0
-  "@orb3d/core": 0.5.0
+  "@orb3d/core": 0.6.0
   "@phosphor-icons/react": 2.1.10
   "@rrweb/record": 2.2.2
   "@rrweb/rrweb-plugin-console-record": 2.2.2
@@ -118,7 +118,7 @@ engineStrict: true
 # excepted until it is a week old; `scripts/check-versions.ts` refuses others.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  - "@orb3d/core@0.5.0" # FIRST-PARTY: Amir's orb3d release, explicitly requested for the logo.
+  - "@orb3d/core@0.6.0" # FIRST-PARTY: Amir's orb3d release, explicitly requested for the logo.
 
 # dependency-cruiser reads TypeScript through the compiler API, which TypeScript
 # 7 no longer has: with only 7 installed it skips every .ts file and reports no

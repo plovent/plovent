@@ -52,15 +52,16 @@ describe("the weather in the logo and hero", () => {
 		expect(config.weather.clouds.coverage).toBe(0.8);
 	});
 
-	it("renders a full hero sky with precipitation matching the observations", () => {
+	it("renders a full hero sky behind a pane of glass, with precipitation matching the observations", () => {
 		const observation = observed();
 		const config = heroConfig(observation, false);
-		expect(config.weather.view).toBe("sky");
+		// orb3d's pane: the hero sky, with the rain and the snow on the glass in front of it.
+		expect(config.weather.view).toBe("pane");
 		expect(config.weather.air.amount).toBe(1);
 		expect(config.weather.rain.density).toBeGreaterThan(0);
 		expect(config.weather.snow.density).toBeGreaterThan(0);
 		const program = compileOrb(config);
-		expect(program.weather.view).toBe(1);
+		expect(program.weather.view).toBe(3);
 		const runtime = new OrbRuntime(program);
 		runtime.advance(1 / 24);
 		expect([...runtime.write(1280, 720)].every(Number.isFinite)).toBe(true);

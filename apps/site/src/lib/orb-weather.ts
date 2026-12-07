@@ -216,8 +216,11 @@ const TYPE_ACROSS = 0.6;
 const MOON_HIGH = 0.72;
 
 /**
- * Full-canvas sky and airborne effects, driven by the same snapshot as the logo. `aspect` is
- * the canvas's width over its height, which places what stands in the sky.
+ * The sky behind a pane of glass, full-canvas, driven by the same snapshot as the logo: orb3d's
+ * `pane`, its hero sky with the rain beading on the glass and trickling down it and the snow
+ * landing on it as crystals, drawn from the clock at about the sky's own cost. (The logo's glass
+ * simulates every drop, which is too much for a canvas this size.) `aspect` is the canvas's
+ * width over its height, which places what stands in the sky.
  *
  * The headline is read on a veil over the hero's left, and a sun or a moon under it is a pale
  * disc behind the type. So the scene faces where its sun stands in the clear on the right, as
@@ -238,7 +241,7 @@ export function heroConfig(
 	const aside = (across: number) => (across * 2 - 1) * aspect;
 	const config = scene(
 		observation,
-		{ target: "hero", reducedMotion: reduced, legible: true },
+		{ target: "pane", reducedMotion: reduced, legible: true },
 		() => ({ background: "transparent", speed: 1 }),
 		{ bow: aside(BOW_ACROSS), disc: veiled ? undefined : aside(DISC_ACROSS) },
 		MOON_HIGH,

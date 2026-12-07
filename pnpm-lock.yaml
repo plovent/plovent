@@ -265,8 +265,8 @@ catalogs:
       specifier: 1.10.0
       version: 1.10.0
     '@orb3d/core':
-      specifier: 0.5.0
-      version: 0.5.0
+      specifier: 0.6.0
+      version: 0.6.0
     '@phosphor-icons/react':
       specifier: 2.1.10
       version: 2.1.10
@@ -758,7 +758,7 @@ importers:
         version: 16.19.7(@date-fns/tz@1.5.0)(@types/mdx@2.0.14)(@types/react@19.3.3)(date-fns@4.4.0)(fumadocs-core@16.19.7(@mdx-js/mdx@3.1.1(supports-color@10.2.2))(@tanstack/react-router@1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.3)(lucide-react@1.84.0(@types/react@19.3.3)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@10.2.2)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.5)
       '@orb3d/core':
         specifier: 'catalog:'
-        version: 0.5.0(playwright@1.65.1)
+        version: 0.6.0(playwright@1.65.1)
       '@phosphor-icons/react':
         specifier: 'catalog:'
         version: 2.1.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2685,8 +2685,8 @@ packages:
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
     engines: {node: '>=8.0.0'}
 
-  '@orb3d/core@0.5.0':
-    resolution: {integrity: sha512-688MpOe1um9tagnr3h0UemhBlXmCp03J7ehZ6UEJ67QKixBkGpnnOlTWs/cRtCwGjoXmUSbBg8LnCUPBEydY5A==}
+  '@orb3d/core@0.6.0':
+    resolution: {integrity: sha512-cj/JfXKGSmCipH3cfsNOcylMLr/W9jFr+kT37gn9fZeXh6QqEZhikRspYGYrLmlnrkT1DfPkZtTq+kR8z79ZCA==}
     engines: {node: '>=20.19'}
     hasBin: true
     peerDependencies:
@@ -7776,7 +7776,7 @@ snapshots:
 
   '@opentelemetry/api@1.10.0': {}
 
-  '@orb3d/core@0.5.0(playwright@1.65.1)':
+  '@orb3d/core@0.6.0(playwright@1.65.1)':
     optionalDependencies:
       playwright: 1.65.1
 
