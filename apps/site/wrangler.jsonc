@@ -6,6 +6,11 @@
   "main": "src/server.ts",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
+  // Served at plovent.com: a custom domain, so Cloudflare makes its DNS record and
+  // certificate. The workers.dev address stays on beside it (naming a route turns
+  // it off otherwise), since the packages' pages and older links point there.
+  "routes": [{ "pattern": "plovent.com", "custom_domain": true }],
+  "workers_dev": true,
   // Plovent's deployment, reached on Cloudflare's network: both Workers are on
   // this account's workers.dev, where a fetch from one Worker to another gets
   // error 1042. Its `Site` entrypoint also gives the project's local flags
