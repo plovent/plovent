@@ -565,6 +565,25 @@ rows.push({
 		}
 	},
 });
+/**
+ * A jar's SHA-256, as Maven Central publishes it beside the jar. The Dockerfile's
+ * `ADD --checksum` names it, so a version moved without it is an image that
+ * cannot be built: 1.11.0's stayed under 1.12.0's address once, and nothing said
+ * so until the image was next built.
+ */
+const jarSum = async (artifact: string, version: string): Promise<string | undefined> => {
+	const sum = (
+		await text(
+			`https://repo1.maven.org/maven2/org/apache/iceberg/${artifact}/${version}/${artifact}-${version}.jar.sha256`,
+		)
+	)?.trim();
+	return sum && /^[0-9a-f]{64}$/.test(sum) ? sum : undefined;
+};
+const jarsMove = iceberg !== icebergVersion || sparkLineTarget !== sparkLine;
+const runtimeSum = jarsMove
+	? await jarSum(`iceberg-spark-runtime-${sparkLineTarget}_2.13`, iceberg)
+	: undefined;
+const bundleSum = jarsMove ? await jarSum("iceberg-aws-bundle", iceberg) : undefined;
 rows.push({
 	what: "Iceberg",
 	home: "Dockerfile, r2_spark.py",
@@ -593,7 +612,20 @@ rows.push({
 				)
 				.replaceAll(`iceberg-aws-bundle-${icebergVersion}.jar`, `iceberg-aws-bundle-${iceberg}.jar`)
 				.replaceAll(`iceberg-aws-bundle:${icebergVersion}`, `iceberg-aws-bundle:${iceberg}`);
-		write("containers/daily/Dockerfile", swap(read("containers/daily/Dockerfile")));
+		if (!runtimeSum || !bundleSum)
+			throw new Error(`Maven Central gave no SHA-256 for Iceberg ${iceberg}'s jars`);
+		// Each `ADD --checksum=sha256:… \` is followed by its jar's address on the next line.
+		const sums = (s: string) =>
+			s
+				.replace(
+					/(--checksum=sha256:)[0-9a-f]{64}(\s*\\\n\s*\S*\/iceberg-spark-runtime-)/,
+					`$1${runtimeSum}$2`,
+				)
+				.replace(
+					/(--checksum=sha256:)[0-9a-f]{64}(\s*\\\n\s*\S*\/iceberg-aws-bundle\/)/,
+					`$1${bundleSum}$2`,
+				);
+		write("containers/daily/Dockerfile", sums(swap(read("containers/daily/Dockerfile"))));
 		write("scripts/r2_spark.py", swap(read("scripts/r2_spark.py")));
 	},
 });
