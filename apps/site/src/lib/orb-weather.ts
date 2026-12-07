@@ -119,8 +119,8 @@ export function markConfig() {
 	return ensureOrbConfig(markOrb());
 }
 
-/** A bow's radius in the hero, over orb3d's 0.57: the product's frame covers the sky's lower half, and a bow that size hides behind it under a high sun. */
-const BOW_RADIUS = 0.8;
+/** A bow's radius in the hero, twice orb3d's 0.57: the hero's type stands in the middle of the sky, and a bow this size arches over it and the mark, where a smaller one's top ran behind the pitch, washed out by the veil the type is read on. */
+const BOW_RADIUS = 1.15;
 
 /**
  * The sky behind a pane of glass, full-canvas: orb3d's `pane`, its hero sky with the rain

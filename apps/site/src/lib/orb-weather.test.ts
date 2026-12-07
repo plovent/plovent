@@ -203,7 +203,7 @@ describe("the weather in the hero, and the mark", () => {
 				expect(hero.weather.rainbow.amount).toBeGreaterThan(0);
 				// orb3d draws a bow round the point opposite its light: the scene faces it.
 				expect(hero.light.x).toBeCloseTo(0, 5);
-				expect(hero.weather.rainbow.radius).toBe(0.8);
+				expect(hero.weather.rainbow.radius).toBe(1.15);
 				// The sun is behind whoever faces a bow, its glow with it.
 				expect(hero.contents).toMatchObject({ sun: { radius: 0, glow: 0 } });
 			},
