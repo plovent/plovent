@@ -9,6 +9,11 @@
   // Pinned to the newest date the bundled workerd supports; a later date fails
   // to boot locally even though the deployed edge would accept it.
   "compatibility_date": "2026-11-27",
+  // Minified: Cloudflare refuses an upload whose startup takes more than a second of
+  // CPU, and this Worker's was measured at 427 to 599 ms across four uploads on
+  // 2026-12-07, one of which was refused. Minifying takes the bundle from 12.4 MB
+  // to 7.2 MB and about an eighth off its startup; names are kept for stack traces.
+  "minify": true,
   // Logs, and Workers Issues: every uncaught exception, failed invocation, 5xx
   // and logged error grouped into issues, the health check's errors among them
   // (API.md §4.8), which scripts/notifications.ts has emailed to the account.
