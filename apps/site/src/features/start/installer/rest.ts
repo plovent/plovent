@@ -10,6 +10,9 @@ import { CloudflareError } from "../cloudflare.ts";
 export const API = "https://api.cloudflare.com/client/v4";
 export const CATALOG = "https://catalog.cloudflarestorage.com";
 
+/** "Script startup exceeded CPU time limit": a Worker's upload refused at validation. */
+export const STARTUP_LIMIT = 10021;
+
 /** Cloudflare said no: its status, its error codes and its first message. */
 export class ApiError extends CloudflareError {
 	readonly status: number;
@@ -32,9 +35,15 @@ export class ApiError extends CloudflareError {
 		this.retryAfterMs = retryAfterMs;
 	}
 
-	/** Whether another try could go differently: Cloudflare busy, or rate limiting. */
+	/**
+	 * Whether another try could go differently: Cloudflare busy, rate limiting, or
+	 * an upload refused for its startup's CPU time, which Cloudflare measures anew
+	 * at each upload and which the same bundle passes most times and fails some
+	 * (two of fourteen uploads of the main Worker on 2026-12-07, at 387 to 599 ms
+	 * when it passed).
+	 */
 	get passing() {
-		return this.status === 429 || this.status >= 500;
+		return this.status === 429 || this.status >= 500 || this.codes.includes(STARTUP_LIMIT);
 	}
 
 	/** Whether the thing asked for isn't there. */

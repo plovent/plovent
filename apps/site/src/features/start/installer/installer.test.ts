@@ -1338,6 +1338,24 @@ describe("an install, against a stand-in Cloudflare", () => {
 		expect(dropped).toBeGreaterThan(2);
 	});
 
+	it("uploads a Worker again where Cloudflare refused it for its startup's time", async () => {
+		// Measured anew at each upload: the same bundle passes most times and fails some.
+		const cloudflare = fakeCloudflare();
+		cloudflare.refuse(/^\/workers\/scripts\/acme\b/u, 400, {
+			method: "PUT",
+			times: 2,
+			code: 10021,
+		});
+		const state = begin();
+		await run(state, cloudflare);
+		expect(finished(installOf(state))).toBe(true);
+		expect(
+			cloudflare.calls.filter(
+				(call) => call.method === "PUT" && call.path.startsWith("/workers/scripts/acme?"),
+			).length,
+		).toBeGreaterThanOrEqual(3);
+	});
+
 	it("stops with words to act on where Cloudflare refuses, and carries on once put right", async () => {
 		const cloudflare = fakeCloudflare();
 		cloudflare.refuse(/^\/d1\/database$/u, 403, { method: "POST", times: 1 });
