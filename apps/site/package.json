@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "deploy": "vite build && wrangler deploy",
-    "mark": "orb3d poster --preset sunset --size 96 --out public/mark.png",
+    "mark": "node --experimental-strip-types --no-warnings scripts/mark.mjs",
     "og": "node --experimental-strip-types --no-warnings scripts/og.mjs",
     "readme-art": "node --experimental-strip-types --no-warnings scripts/readme.mjs"
   },

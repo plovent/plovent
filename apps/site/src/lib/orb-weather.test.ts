@@ -1,7 +1,13 @@
 import { compileOrb, OrbRuntime } from "@orb3d/core/program";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchLocalWeather, heroConfig, localSky, localWeather, orbConfig } from "./orb-weather.ts";
+import {
+	fetchLocalWeather,
+	heroConfig,
+	localSky,
+	localWeather,
+	markConfig,
+} from "./orb-weather.ts";
 import { weatherDimensions } from "./weather-scene.ts";
 
 const place = { latitude: 43.7, longitude: -79.4, label: "Toronto" };
@@ -24,8 +30,8 @@ const observed = () => localWeather(answered, time).observation;
 
 afterEach(() => vi.useRealTimers());
 
-describe("the weather in the logo and hero", () => {
-	it("reads the server's answer and produces a finite orb frame for the small logo", () => {
+describe("the weather in the hero, and the mark", () => {
+	it("reads the server's answer", () => {
 		const observation = observed();
 		expect(observation).toMatchObject({
 			time,
@@ -36,8 +42,19 @@ describe("the weather in the logo and hero", () => {
 		});
 		expect(observation.snowRate).toBeCloseTo(4);
 		expect(observation.thunder).toBeGreaterThan(0);
-		const program = compileOrb(orbConfig(observation, false));
-		expect(program.contents).toBe("celestial");
+	});
+
+	it("draws the mark from its own shader, the same whatever the weather, at the size of an o", () => {
+		const config = markConfig();
+		expect(config.contents.type).toBe("shader");
+		expect(config).toEqual(markConfig());
+		// Nothing of the sky is on it, and nothing round it that would shrink the o.
+		expect(config.weather.rain.enabled).toBe(false);
+		expect(config.weather.snow.enabled).toBe(false);
+		expect(config.halo.amount).toBe(0);
+		expect(config.shadow.amount).toBe(0);
+		const program = compileOrb(config);
+		expect(program.weather.view).toBe(0);
 		const runtime = new OrbRuntime(program);
 		runtime.advance(1 / 24);
 		expect([...runtime.write(22, 22)].every(Number.isFinite)).toBe(true);
@@ -47,7 +64,7 @@ describe("the weather in the logo and hero", () => {
 		const observation = localSky(time, 240);
 		expect(observation.longitude).toBe(-60);
 		expect(observation.rainRate).toBe(0);
-		const config = orbConfig(observed(), true);
+		const config = heroConfig(observed(), true);
 		expect(config.weather.reducedMotion).toBe(true);
 		expect(config.weather.clouds.coverage).toBe(0.8);
 	});
@@ -92,7 +109,7 @@ describe("the weather in the logo and hero", () => {
 				snowRate: rate,
 				hailRate: rate,
 			};
-			const config = orbConfig(observation, false);
+			const config = heroConfig(observation, false);
 			expect(config.weather.rain.density).toBeGreaterThan(0.75);
 			expect(config.weather.rain.amount).toBeGreaterThan(0.6);
 			expect(config.weather.rain.size).toBeGreaterThan(1.6);
@@ -109,7 +126,7 @@ describe("the weather in the logo and hero", () => {
 	);
 
 	it("keeps the visibility boost dry and respects reduced motion", () => {
-		const config = orbConfig(localSky(time, 240), true);
+		const config = heroConfig(localSky(time, 240), true);
 		expect(config.weather.rain.density).toBe(0);
 		expect(config.weather.rain.amount).toBe(0);
 		expect(config.weather.snow.amount).toBe(0);
@@ -117,15 +134,6 @@ describe("the weather in the logo and hero", () => {
 		expect(config.weather.hail.amount).toBe(0);
 		expect(config.weather.hail.density).toBe(0);
 		expect(config.weather.reducedMotion).toBe(true);
-	});
-
-	it("uses the same visible light snowfall in the hero and logo", () => {
-		const observation = { ...localSky(time, 240), snowRate: 0.001 };
-		const hero = heroConfig(observation, true);
-		const orb = orbConfig(observation, true);
-		expect(hero.weather.snow).toEqual(orb.weather.snow);
-		expect(hero.weather.snow.size).toBe(2);
-		expect(hero.weather.reducedMotion).toBe(true);
 	});
 
 	it("bounds high-DPI hero resolution without changing its aspect, while retaining sharp logos", () => {
@@ -191,19 +199,15 @@ describe("the weather in the logo and hero", () => {
 		const middle = (config: { light: { x: number } }) => -config.light.x;
 
 		it.each([85, 180, 265, 350])(
-			"stands in the clear of the hero's sky and across the logo's glass, wherever the sun is: %s°",
+			"stands in the clear of the hero's sky, wherever the sun is: %s°",
 			(azimuth) => {
 				const hero = heroConfig(shower(azimuth), false, 1.2);
 				expect(hero.weather.rainbow.amount).toBeGreaterThan(0);
 				// 70% of the way across a canvas 1.2 wide of its height.
 				expect(middle(hero)).toBeCloseTo(0.48, 5);
 				expect(hero.weather.rainbow.radius).toBe(0.8);
-				const orb = orbConfig(shower(azimuth), false);
-				expect(middle(orb)).toBeCloseTo(0.12, 5);
-				expect(orb.weather.rainbow.radius).toBe(0.57);
-				// The sun is behind whoever faces a bow.
-				for (const config of [hero, orb])
-					expect(config.contents).toMatchObject({ sun: { radius: 0, glow: 0 } });
+				// The sun is behind whoever faces a bow, its glow with it.
+				expect(hero.contents).toMatchObject({ sun: { radius: 0, glow: 0 } });
 			},
 		);
 
@@ -211,23 +215,13 @@ describe("the weather in the logo and hero", () => {
 			const hero = heroConfig(shower(265, 30), false, 2.4);
 			expect(middle(hero)).toBeCloseTo(0.95 * 0.85 * Math.cos((30 * Math.PI) / 180), 5);
 		});
-
-		it("turns the logo's glass nowhere where there is none: it faces south", () => {
-			const dry = { ...shower(265), rainRate: 0 };
-			const orb = orbConfig(dry, false);
-			expect(orb.weather.rainbow.amount).toBe(0);
-			expect(orb.light.x).toBeCloseTo(
-				0.85 * Math.sin((85 * Math.PI) / 180) * Math.cos((16 * Math.PI) / 180),
-				5,
-			);
-			expect((orb.contents as { sun: { radius: number } }).sun.radius).toBeGreaterThan(0);
-		});
 	});
 
 	describe("the hero's sun and moon", () => {
-		type Discs = {
+		type Sky = {
 			sun: { radius: number; glow: number };
-			moon: { x: number; y: number; amount: number };
+			moon: { amount: number };
+			stars: { amount: number };
 		};
 		/** A dry sky with the sun at `azimuth` and `elevation`, and the moon where `moon` says. */
 		const dry = (azimuth: number, elevation: number, moon: [number, number] = [0, -30]) => ({
@@ -236,79 +230,61 @@ describe("the weather in the logo and hero", () => {
 			solarAzimuth: azimuth,
 			moonAzimuth: moon[0],
 			moonElevation: moon[1],
+			moonPhase: 0.5,
 		});
-		const discs = (config: { contents: unknown }) => config.contents as Discs;
+		const sky = (config: { contents: unknown }) => config.contents as Sky;
 		const sine = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
 		const cosine = (degrees: number) => Math.cos((degrees * Math.PI) / 180);
 
 		it.each([85, 180, 265, 350])(
-			"stand in the clear on the right, wherever they are in the sky: %s°",
+			"have no disc, and the sun's glow falls behind the mark, wherever the sun is: %s°",
 			(azimuth) => {
-				// 80% of the way across a canvas 1.1 wide of its height.
+				// 78% of the way across a canvas 1.1 wide of its height, where the mark stands.
 				const day = heroConfig(dry(azimuth, 25), false, 1.1);
-				expect(day.light.x).toBeCloseTo(0.66, 5);
-				expect(discs(day).sun.radius).toBeGreaterThan(0);
-				// By night the scene faces its moon, wherever the sun went down.
-				const night = heroConfig(dry(40, -30, [azimuth, 35]), false, 1.1);
-				expect(discs(night).moon.amount).toBe(0.7);
-				expect(discs(night).moon.x).toBeCloseTo(0.66, 5);
-				// A moon overhead would stand 0.72 of the way up, under the bar across the top.
-				expect(discs(night).moon.y).toBeCloseTo(0.72 * sine(35), 5);
+				expect(day.light.x).toBeCloseTo(0.616, 5);
+				expect(sky(day).sun.radius).toBe(0);
+				expect(sky(day).sun.glow).toBeGreaterThan(0);
+				expect(sky(day).moon.amount).toBe(0);
+				// A moon that is up has no disc either.
+				expect(sky(heroConfig(dry(azimuth, -30, [120, 35]), false, 1.1)).moon.amount).toBe(0);
 			},
 		);
 
-		it("take a high sun only as far over as it reaches", () => {
+		it("take a high sun's glow only as far over as it reaches", () => {
 			const noon = heroConfig(dry(180, 65), false, 1.1);
 			expect(noon.light.x).toBeCloseTo(0.95 * 0.85 * cosine(65), 5);
 		});
 
-		it("draw no moon that has set, and face the sun's place through a night without one", () => {
-			const night = heroConfig(dry(300, -30, [120, -10]), false, 1.1);
-			expect(discs(night).moon.amount).toBe(0);
-			expect(night.light.x).toBeCloseTo(0.66, 5);
-		});
-
-		it("leave out a moon that falls behind the type", () => {
-			// At dusk the scene still faces its sun, and a full moon is opposite, under the veil.
-			const dusk = heroConfig(dry(250, 3, [70, 10]), false, 1.1);
-			expect(discs(dusk).moon.x).toBeLessThan(0);
-			expect(discs(dusk).moon.amount).toBe(0);
-			// A young moon follows the sun down, beside it in the clear.
-			const young = heroConfig(dry(250, 3, [235, 20]), false, 1.1);
-			expect(discs(young).moon.x).toBeGreaterThan(0.22);
-			expect(discs(young).moon.amount).toBe(0.7);
-			// Overhead, no turn takes it aside of the middle, where the type reaches.
-			const overhead = heroConfig(dry(40, -30, [180, 85]), false, 1.1);
-			expect(discs(overhead).moon.x).toBeLessThan(0.22);
-			expect(discs(overhead).moon.amount).toBe(0);
-		});
-
-		it("are left out of a hero veiled all over, which faces south and keeps the sun's glow", () => {
+		it("leave a hero veiled all over, which has no mark, facing south", () => {
 			const day = heroConfig(dry(120, 25), false, 0.4, true);
 			expect(day.light.x).toBeCloseTo(0.85 * sine(-60) * cosine(25), 5);
-			expect(discs(day).sun.radius).toBe(0);
-			expect(discs(day).sun.glow).toBeGreaterThan(0);
-			expect(discs(heroConfig(dry(300, -30, [180, 35]), false, 0.4, true)).moon.amount).toBe(0);
+			expect(sky(day).sun.radius).toBe(0);
+			expect(sky(day).sun.glow).toBeGreaterThan(0);
 		});
 
-		it("are where they are on the logo's glass, which faces south and nothing veils", () => {
-			const orb = orbConfig(dry(120, 25, [240, 50]), false);
-			expect(orb.light.x).toBeCloseTo(0.85 * sine(-60) * cosine(25), 5);
-			expect(discs(orb).sun.radius).toBeGreaterThan(0);
-			// By the sun's measure, so a high moon is on the glass and not past its edge.
-			expect(discs(orb).moon.x).toBeCloseTo(0.85 * sine(60) * cosine(50), 5);
-			expect(discs(orb).moon.y).toBeCloseTo(0.85 * sine(50), 5);
-			expect(discs(orbConfig(dry(120, 25, [240, -5]), false)).moon.amount).toBe(0);
-		});
-
-		it("works the moon's place out from the clock and the place where the weather names none", () => {
-			// 7 September 2025, 18:12 UTC: a full moon in eclipse, well up over Nairobi and down in Lima.
+		it("let only a moon that is up wash out the stars, by where the moon is", () => {
+			const up = sky(heroConfig(dry(300, -30, [120, 35]), false, 1.1)).stars.amount;
+			const set = sky(heroConfig(dry(300, -30, [120, -10]), false, 1.1)).stars.amount;
+			expect(set).toBeCloseTo(0.7, 5);
+			expect(up).toBeLessThan(set);
+			// Worked out from the clock and the place where the weather names none: 7 September
+			// 2025, 18:12 UTC, a full moon well up over Nairobi and down in Lima.
 			const at = Date.UTC(2025, 8, 7, 18, 12);
-			const sky = (latitude: number, longitude: number) =>
-				discs(orbConfig({ ...localSky(at, 0), latitude, longitude, time: at }, false)).moon;
-			expect(sky(-1.29, 36.82).amount).toBe(0.7);
-			expect(sky(-1.29, 36.82).y).toBeGreaterThan(0.5);
-			expect(sky(-12.05, -77.04).amount).toBe(0);
+			const stars = (latitude: number, longitude: number) =>
+				sky(
+					heroConfig(
+						{
+							...localSky(at, 0),
+							latitude,
+							longitude,
+							time: at,
+							solarElevation: -40,
+							moonPhase: 0.5,
+						},
+						false,
+					),
+				).stars.amount;
+			expect(stars(-1.29, 36.82)).toBeLessThan(stars(-12.05, -77.04));
 		});
 	});
 

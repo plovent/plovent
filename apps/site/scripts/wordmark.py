@@ -15,10 +15,10 @@ Writes `src/components/wordmark.gen.ts`, the letters and the orb's place that
 site's own `@fontsource-variable` package, so run `pnpm install` first.
 
 The orb is the o's height and stands on the baseline with the o's overshoot;
-the letters after it move along by the width it adds. The orb itself is orb3d's:
-`pnpm mark` renders its poster, `public/mark.png`, with orb3d's poster command,
-and the weather orb paints over that live. The poster is 96px: three times the
-o at its largest, and a multiple of 48, as Google Search asks of a favicon.
+the letters after it move along by the width it adds. The orb itself is the mark
+(`src/lib/mark.ts`), drawn by orb3d: `pnpm mark` renders its picture,
+`public/mark.png`, and the live mark paints over that. The picture is 96px: three
+times the o at its largest, and a multiple of 48, as Google Search asks of a favicon.
 """
 
 import io

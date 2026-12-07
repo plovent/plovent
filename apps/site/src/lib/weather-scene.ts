@@ -1,6 +1,6 @@
 import type { OrbCommand, OrbReply, WeatherTarget } from "./orb-weather.ts";
 
-// The logos and hero share one worker and one weather observation.
+// The mark, in each wordmark and the hero, and the hero's sky share one worker.
 let worker: Worker | undefined;
 let nextId = 0;
 const listeners = new Map<number, (message: OrbReply) => void>();
@@ -51,7 +51,7 @@ function forcedWebGL() {
 	return new URLSearchParams(location.search).get("webgl") === "force";
 }
 
-/** Upgrade a logo or hero to a worker canvas, and release it on React unmount. */
+/** Upgrade the mark or the hero's sky to a worker canvas, and release it on React unmount. */
 export function mountWeatherScene(
 	root: HTMLElement,
 	canvas: HTMLCanvasElement,

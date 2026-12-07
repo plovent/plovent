@@ -8,13 +8,14 @@ import { Box, Grid, Row, Text } from "@plovent/ui";
 import { DashboardDemo } from "../../../components/dashboard-demo/dashboard-demo.tsx";
 import { Frame } from "../../../components/frame.tsx";
 import { HeroProduct } from "../../../components/hero-product.tsx";
+import { HeroOrb } from "../../../components/logo.tsx";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
 
 const HEADLINE = ["Growth,", "analytics,", "and", "self‑improving", "Cloudflare", "sites"];
 
 /**
- * The hero: local weather, the pitch, and under it the product itself, the
+ * The hero: local weather, the mark standing in it, the pitch, and under it the product itself, the
  * dashboard filling with this visit's own events and showing what your agent
  * decided, cropped to the screen and faded out at its foot.
  */
@@ -32,6 +33,7 @@ export function Hero() {
 			aria-labelledby="hero-title"
 		>
 			<WeatherHero />
+			<HeroOrb />
 			{/* Taps between the words fall through to the glass. */}
 			<Grid columns="single" marginX="auto" maxWidth="content" gap="2xl" passThrough>
 				<Grid columns="single" alignContent="center" gap="xl" maxWidth="lede" passThrough>

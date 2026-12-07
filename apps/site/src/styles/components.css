@@ -35,6 +35,48 @@
 	}
 }
 
+/*
+ * HeroOrb: the mark, large, over the hero's sky and its veil and under its type. Its picture
+ * gives way to the live canvas once that has drawn. The glow round it is a gradient, which
+ * costs nothing a frame.
+ */
+@utility hero-orb {
+	position: absolute;
+	z-index: -1;
+	isolation: isolate;
+	left: var(--mark-across);
+	top: 19.5rem;
+	inline-size: clamp(14rem, 26vw, 23.75rem);
+	aspect-ratio: 1;
+	translate: -50% -50%;
+	pointer-events: none;
+	&::before {
+		content: "";
+		position: absolute;
+		inset: -24%;
+		z-index: -1;
+		border-radius: 50%;
+		background: radial-gradient(closest-side, var(--mark-glow), transparent);
+	}
+	& > img,
+	& > canvas {
+		position: absolute;
+		inset: 0;
+		display: block;
+		inline-size: 100%;
+		block-size: 100%;
+	}
+	& > canvas {
+		opacity: 0;
+	}
+	&[data-orb-ready] > canvas {
+		opacity: 1;
+	}
+	&[data-orb-ready] > img {
+		opacity: 0;
+	}
+}
+
 /* WeatherHero: a clock-based sky remains if worker rendering is unavailable. */
 @utility weather-hero {
 	&[data-sky="day"] {

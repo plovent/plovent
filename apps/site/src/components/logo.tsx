@@ -1,9 +1,10 @@
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 
+import { MARK_ACROSS } from "../lib/mark.ts";
 import { mountWeatherScene } from "../lib/weather-scene.ts";
 import { HEIGHT, LETTERS, ORB, ORB_BOX, VIEWBOX, WIDTH } from "./wordmark.gen.ts";
 
-/** Where the live orb lies over the letters. */
+/** Where the live mark lies over the letters. */
 const PLACE = {
 	"--orb-left": `${ORB_BOX.left}%`,
 	"--orb-top": `${ORB_BOX.top}%`,
@@ -12,8 +13,8 @@ const PLACE = {
 } as CSSProperties;
 
 /**
- * The wordmark: Plovent in Inter Tight, its o a glass orb showing local weather.
- * Its poster, orb3d's sunset, stays visible until the worker draws, and is the favicon.
+ * The wordmark: Plovent in Inter Tight, its o the mark, an orange orb of cloud turning slowly
+ * (lib/mark.ts). Its picture stays visible until the worker draws, and is the favicon.
  * The letters take the text's colour and the type's size.
  */
 export function Wordmark() {
@@ -35,12 +36,22 @@ export function Wordmark() {
 				</g>
 			</svg>
 			{/* Over the SVG, not in a foreignObject: Safari paints no canvas there. */}
-			<WeatherOrb />
+			<MarkOrb variant="wordmark" />
 		</span>
 	);
 }
 
-function WeatherOrb() {
+/** Where the mark's canvas goes: over the wordmark's o, or large in the hero. */
+const VARIANTS = {
+	wordmark: { className: "logo-orb", style: PLACE },
+	hero: {
+		className: "hero-orb max-split:hidden",
+		style: { "--mark-across": `${MARK_ACROSS * 100}%` } as CSSProperties,
+	},
+} as const;
+
+/** The mark, live: a canvas the worker draws, over what shows until it has. */
+function MarkOrb({ variant, children }: { variant: keyof typeof VARIANTS; children?: ReactNode }) {
 	const root = useRef<HTMLSpanElement>(null);
 	useEffect(() => {
 		const scene = root.current;
@@ -50,16 +61,34 @@ function WeatherOrb() {
 		const canvas = document.createElement("canvas");
 		canvas.setAttribute("aria-hidden", "true");
 		scene.append(canvas);
-		const dispose = mountWeatherScene(scene, canvas);
+		// Untitled: it is the logo, and says nothing of the sky.
+		const dispose = mountWeatherScene(scene, canvas, "orb", false);
 		return () => {
 			dispose();
 			canvas.remove();
 		};
 	}, []);
-	return <span ref={root} className="logo-orb" style={PLACE} aria-hidden="true" />;
+	return (
+		<span ref={root} {...VARIANTS[variant]} aria-hidden="true">
+			{children}
+		</span>
+	);
 }
 
-/** Attribution for the weather rendered in the logo. */
+/**
+ * The mark, large, in the clear of the hero's sky: on the right, where the sky's own sun would
+ * have stood, its glow behind it (lib/orb-weather.ts's heroConfig). Its picture shows until the
+ * worker draws, and where it never does. Not on a narrow hero, where the type has the width.
+ */
+export function HeroOrb() {
+	return (
+		<MarkOrb variant="hero">
+			<img src="/mark-512.webp" alt="" width={512} height={512} loading="lazy" decoding="async" />
+		</MarkOrb>
+	);
+}
+
+/** Attribution for the weather drawn in the hero's sky. */
 export function WeatherCredit() {
 	return (
 		<p className="text-small">

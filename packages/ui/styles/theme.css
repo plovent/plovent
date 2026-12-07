@@ -178,8 +178,10 @@
 	/* a change your agent sends the site, after the stages */
 	--agent-change: oklch(58% 0.2 300);
 
-	/* the wordmark's orb, until public/mark.png paints its sunset over it */
-	--orb: #ff8a3d;
+	/* the mark's orange, in the wordmark's o until public/mark.png paints over it */
+	--orb: #ff7a2e;
+	/* the glow round the mark where it stands large, in the hero */
+	--mark-glow: rgb(255 138 61 / 0.32);
 	/* WeatherHero's clock-based fallback, independent of the page's colour scheme. */
 	--weather-day-zenith: #8dbbe0;
 	--weather-day-horizon: #cbdce5;

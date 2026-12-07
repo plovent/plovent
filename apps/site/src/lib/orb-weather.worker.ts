@@ -6,7 +6,7 @@ import {
 	fetchLocalWeather,
 	heroConfig,
 	localSky,
-	orbConfig,
+	markConfig,
 	type OrbCommand,
 	type OrbReply,
 	type WeatherTarget,
@@ -34,6 +34,7 @@ class Scene {
 	/** orb3d's drawing on this context: the shader, its uniform blocks and their uploads. */
 	readonly orb: OrbGL;
 	runtime: OrbRuntime | undefined;
+	/** The sky's observation: a hero's. The mark draws none. */
 	observation: ReturnType<typeof localSky>;
 	active = false;
 	reduced: boolean;
@@ -74,12 +75,22 @@ class Scene {
 	}
 
 	build() {
+		// The mark is the same whatever the sky does: built once, and again only to hold it still.
+		if (this.target === "orb") {
+			if (!this.runtime) {
+				const mark = compileOrb(markConfig());
+				this.orb.use(mark);
+				this.runtime = new OrbRuntime(mark);
+			}
+			if (this.reduced) this.runtime.settle();
+			this.updatedAt = Date.now();
+			this.draw();
+			return;
+		}
 		const observation = { ...this.observation, time: Date.now() };
 		const { width, height } = this.canvas;
 		const data = compileOrb(
-			this.target === "hero"
-				? heroConfig(observation, this.reduced, width / Math.max(1, height), this.veiled)
-				: orbConfig(observation, this.reduced),
+			heroConfig(observation, this.reduced, width / Math.max(1, height), this.veiled),
 		);
 		this.updatedAt = observation.time;
 		// Clock updates change only uniforms, so OrbGL keeps the linked shader unless
@@ -177,6 +188,8 @@ function refreshSky() {
 }
 
 function requestWeather(time: number) {
+	// The weather is the hero's sky's: a page with only the mark on it asks for none.
+	if (![...scenes.values()].some((scene) => scene.target === "hero")) return;
 	if (fetching || time - requestedAt < WEATHER_INTERVAL) return;
 	requestedAt = time;
 	fetching = true;
@@ -184,6 +197,7 @@ function requestWeather(time: number) {
 		.then((result) => {
 			weather = result;
 			for (const [id, scene] of scenes) {
+				if (scene.target !== "hero") continue;
 				try {
 					scene.observation = result.observation;
 					// Hidden canvases catch up when they re-enter the viewport.
@@ -212,7 +226,8 @@ self.addEventListener("message", (event: MessageEvent<OrbCommand>) => {
 			scenes.set(message.id, scene);
 			scene.build();
 			reply({ id: message.id, type: "ready" });
-			if (weather) reply({ id: message.id, type: "weather", label: weather.label });
+			if (weather && scene.target === "hero")
+				reply({ id: message.id, type: "weather", label: weather.label });
 			requestWeather(message.time);
 		} else {
 			const scene = scenes.get(message.id);
