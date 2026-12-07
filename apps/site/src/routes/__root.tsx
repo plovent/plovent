@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { Failed, NotFound } from "../components/not-found.tsx";
 import { Feedback } from "../features/landing/components/feedback.tsx";
+import { THEME_BOOT } from "../lib/theme.ts";
 import appCss from "../styles/app.css?url";
 
 const DESCRIPTION =
@@ -28,6 +29,8 @@ export const Route = createRootRoute({
 			{ property: "og:image:height", content: "630" },
 			{ name: "twitter:card", content: "summary_large_image" },
 		],
+		// A theme the visitor chose, put on the root before anything is drawn (lib/theme.ts).
+		scripts: [{ children: THEME_BOOT }],
 		links: [
 			// The faces the hero sets above the fold, before the stylesheet asks for them.
 			{
@@ -51,7 +54,8 @@ export const Route = createRootRoute({
 
 function Document({ children }: { children: ReactNode }) {
 	return (
-		<html lang="en">
+		// The head's script may have put the visitor's theme on the root before React looks.
+		<html lang="en" suppressHydrationWarning>
 			<head>
 				<HeadContent />
 			</head>

@@ -1325,6 +1325,80 @@
 	}
 }
 
+/*
+ * The theme switch (components/theme-toggle.tsx). Its two marks lie one on the
+ * other: the sun while the page is light, the moon while it is dark, each
+ * turning in as the other turns out. Where motion is reduced they only fade.
+ */
+@utility theme-sun {
+	grid-area: 1 / 1;
+	transition:
+		opacity 240ms var(--ease-out),
+		rotate 240ms var(--ease-out),
+		scale 240ms var(--ease-out);
+	@media (prefers-reduced-motion: reduce) {
+		transition: opacity 160ms ease;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) & {
+			opacity: 0;
+			rotate: 90deg;
+			scale: 0.6;
+		}
+	}
+	:root[data-theme="dark"] & {
+		opacity: 0;
+		rotate: 90deg;
+		scale: 0.6;
+	}
+}
+@utility theme-moon {
+	grid-area: 1 / 1;
+	opacity: 0;
+	rotate: -90deg;
+	scale: 0.6;
+	transition:
+		opacity 240ms var(--ease-out),
+		rotate 240ms var(--ease-out),
+		scale 240ms var(--ease-out);
+	@media (prefers-reduced-motion: reduce) {
+		transition: opacity 160ms ease;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) & {
+			opacity: 1;
+			rotate: 0deg;
+			scale: 1;
+		}
+	}
+	:root[data-theme="dark"] & {
+		opacity: 1;
+		rotate: 0deg;
+		scale: 1;
+	}
+}
+/*
+ * The page turning to the other theme: the new one opens in a circle from the
+ * switch, over the old, which stays still beneath it. Only while the switch
+ * marks the root, so any other view transition keeps the browser's own.
+ */
+:root[data-theme-switch]::view-transition-old(root),
+:root[data-theme-switch]::view-transition-new(root) {
+	animation: none;
+	mix-blend-mode: normal;
+}
+:root[data-theme-switch]::view-transition-new(root) {
+	animation: theme-reveal 520ms var(--ease-in-out);
+}
+@keyframes theme-reveal {
+	from {
+		clip-path: circle(0 at var(--theme-x) var(--theme-y));
+	}
+	to {
+		clip-path: circle(var(--theme-reach) at var(--theme-x) var(--theme-y));
+	}
+}
+
 /* A product's mark in its light or its dark version, as the page's theme is. */
 @utility brand-light {
 	@media (prefers-color-scheme: dark) {

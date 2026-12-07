@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "./button.tsx";
 import { Logo } from "./logo.tsx";
+import { ThemeToggle } from "./theme-toggle.tsx";
 import { Tweak } from "./tweak.tsx";
 
 const LINK =
@@ -66,6 +67,7 @@ export function SiteNav({
 							Docs
 						</a>
 					)}
+					<ThemeToggle />
 					{trailing ?? (
 						<Button
 							variant="glass"
