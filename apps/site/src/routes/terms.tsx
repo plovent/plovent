@@ -7,7 +7,7 @@ import { Box, Stack, Text } from "@plovent/ui";
 import { Footer } from "../components/footer.tsx";
 
 /** When these terms last changed: shown at their head. */
-const UPDATED = "27 November 2026";
+const UPDATED = "7 December 2026";
 
 export const Route = createFileRoute("/terms")({
 	head: () => ({

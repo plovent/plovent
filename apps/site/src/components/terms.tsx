@@ -27,9 +27,9 @@ export function TermsNotice() {
 			<section id="covers" aria-labelledby="covers-title">
 				<h2 id="covers-title">What these terms cover</h2>
 				<p>
-					This website, its documentation and the installer at /start, which Principle Stash Inc.
-					(&ldquo;we&rdquo;) runs. By using them you agree to these terms. If you use them for an
-					organisation, you agree for it, and say you may.
+					This website, its documentation and the installer at /start, which Principle Stash Inc., a
+					Delaware corporation (&ldquo;we&rdquo;), runs. By using them you agree to these terms. If
+					you use them for an organisation, you agree for it, and say you may.
 				</p>
 				<ul>
 					<li>
@@ -118,6 +118,16 @@ export function TermsNotice() {
 					Plovent&apos;s name and logo are ours; the software&apos;s licence does not license them.
 					Cloudflare, PostHog and the other products named on this site belong to their owners, and
 					we are not affiliated with or endorsed by any of them.
+				</p>
+			</section>
+			<section id="law" aria-labelledby="law-title">
+				<h2 id="law-title">Which law, and where</h2>
+				<p>
+					These terms are governed by the laws of the State of Delaware, in the United States,
+					leaving aside its rules on which place&apos;s law applies. A dispute about them is for the
+					state and federal courts in Delaware, which you and we both accept. If you use the site as
+					a consumer, nothing here takes away a protection of the law where you live, or your right
+					to bring a claim in its courts, where that law says you may.
 				</p>
 			</section>
 			<section id="changes" aria-labelledby="changes-title">
