@@ -211,15 +211,74 @@ describe("the weather in the logo and hero", () => {
 			expect(middle(hero)).toBeCloseTo(0.95 * 0.85 * Math.cos((30 * Math.PI) / 180), 5);
 		});
 
-		it("turns nothing where there is none: the scene faces south", () => {
+		it("turns the logo's glass nowhere where there is none: it faces south", () => {
 			const dry = { ...shower(265), rainRate: 0 };
-			const hero = heroConfig(dry, false);
-			expect(hero.weather.rainbow.amount).toBe(0);
-			expect(hero.light.x).toBeCloseTo(
+			const orb = orbConfig(dry, false);
+			expect(orb.weather.rainbow.amount).toBe(0);
+			expect(orb.light.x).toBeCloseTo(
 				0.85 * Math.sin((85 * Math.PI) / 180) * Math.cos((16 * Math.PI) / 180),
 				5,
 			);
-			expect((hero.contents as { sun: { radius: number } }).sun.radius).toBeGreaterThan(0);
+			expect((orb.contents as { sun: { radius: number } }).sun.radius).toBeGreaterThan(0);
+		});
+	});
+
+	describe("the hero's sun and moon", () => {
+		type Discs = {
+			sun: { radius: number; glow: number };
+			moon: { x: number; y: number; amount: number };
+		};
+		/** A dry sky with the sun at `azimuth` and `elevation`. */
+		const dry = (azimuth: number, elevation: number) => ({
+			...localSky(time, 240),
+			solarElevation: elevation,
+			solarAzimuth: azimuth,
+		});
+		const discs = (config: { contents: unknown }) => config.contents as Discs;
+
+		it.each([85, 180, 265, 350])(
+			"stand in the clear on the right, wherever the sun is: %s°",
+			(azimuth) => {
+				// 80% of the way across a canvas 1.1 wide of its height.
+				const day = heroConfig(dry(azimuth, 25), false, 1.1);
+				expect(day.light.x).toBeCloseTo(0.66, 5);
+				expect(discs(day).sun.radius).toBeGreaterThan(0);
+				const night = heroConfig(dry(azimuth, -30), false, 1.1);
+				expect(discs(night).moon).toMatchObject({ amount: 0.7 });
+				expect(discs(night).moon.x).toBeCloseTo(0.66, 5);
+				// The sun goes down where the moon comes up: nothing turns about at dusk.
+				expect(night.light.x).toBeCloseTo(0.66, 5);
+			},
+		);
+
+		it("take a high sun only as far over as it reaches, and keep the moon under the top bar", () => {
+			const noon = heroConfig(dry(180, 65), false, 1.1);
+			expect(noon.light.x).toBeCloseTo(0.95 * 0.85 * Math.cos((65 * Math.PI) / 180), 5);
+			const midnight = heroConfig(dry(0, -70), false, 1.1);
+			expect(discs(midnight).moon.x).toBeCloseTo(0.66, 5);
+			expect(discs(midnight).moon.y).toBe(0.6);
+			expect(discs(heroConfig(dry(300, -20), false, 1.1)).moon.y).toBeCloseTo(
+				Math.sin((20 * Math.PI) / 180),
+				5,
+			);
+		});
+
+		it("are left out of a hero veiled all over, which faces south and keeps the sun's glow", () => {
+			const day = heroConfig(dry(120, 25), false, 0.4, true);
+			expect(day.light.x).toBeCloseTo(
+				0.85 * Math.sin((-60 * Math.PI) / 180) * Math.cos((25 * Math.PI) / 180),
+				5,
+			);
+			expect(discs(day).sun.radius).toBe(0);
+			expect(discs(day).sun.glow).toBeGreaterThan(0);
+			expect(discs(heroConfig(dry(300, -30), false, 0.4, true)).moon.amount).toBe(0);
+		});
+
+		it("leave the logo's glass as it was: nothing veils it", () => {
+			const orb = orbConfig(dry(120, 25), false);
+			expect(orb.light.x).toBeLessThan(0);
+			expect(discs(orb).sun.radius).toBeGreaterThan(0);
+			expect(discs(orbConfig(dry(300, -30), false)).moon.x).toBeLessThan(0);
 		});
 	});
 

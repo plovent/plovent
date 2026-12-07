@@ -23,6 +23,7 @@ let frameId: number | undefined;
 let clockId: number | undefined;
 const SKY_INTERVAL = 60_000;
 const WEATHER_INTERVAL = 15 * 60_000;
+const RESHAPE_REST = 150;
 const workerRAF = typeof requestAnimationFrame === "function";
 
 class Scene {
@@ -36,6 +37,9 @@ class Scene {
 	observation: ReturnType<typeof localSky>;
 	active = false;
 	reduced: boolean;
+	veiled: boolean;
+	/** The wait for a resized canvas to rest before its sky is built for its new shape. */
+	resized: ReturnType<typeof setTimeout> | undefined;
 	last = 0;
 	updatedAt = 0;
 
@@ -46,6 +50,7 @@ class Scene {
 		this.canvas.width = message.width;
 		this.canvas.height = message.height;
 		this.reduced = message.reduced;
+		this.veiled = message.veiled;
 		this.observation = weather?.observation ?? localSky(message.time, message.offset);
 		const gl = this.canvas.getContext("webgl2", {
 			alpha: true,
@@ -73,7 +78,7 @@ class Scene {
 		const { width, height } = this.canvas;
 		const data = compileOrb(
 			this.target === "hero"
-				? heroConfig(observation, this.reduced, width / Math.max(1, height))
+				? heroConfig(observation, this.reduced, width / Math.max(1, height), this.veiled)
 				: orbConfig(observation, this.reduced),
 		);
 		this.updatedAt = observation.time;
@@ -92,7 +97,25 @@ class Scene {
 		this.orb.draw(runtime, canvas.width, canvas.height);
 	}
 
+	/**
+	 * A hero's sky is placed by its canvas's shape, so a resized one is built again: once, when
+	 * the size has rested, a window dragged wider sending a size every frame.
+	 */
+	reshape() {
+		if (this.target !== "hero") return;
+		clearTimeout(this.resized);
+		this.resized = setTimeout(() => {
+			if (scenes.get(this.id) !== this) return;
+			try {
+				this.build();
+			} catch {
+				fail(this.id);
+			}
+		}, RESHAPE_REST);
+	}
+
 	dispose() {
+		clearTimeout(this.resized);
 		this.orb.dispose();
 	}
 }
@@ -195,9 +218,16 @@ self.addEventListener("message", (event: MessageEvent<OrbCommand>) => {
 			const scene = scenes.get(message.id);
 			if (!scene) return;
 			if (message.type === "resize") {
+				// The observer's first report is of the size the scene was made with.
+				const changed =
+					scene.canvas.width !== message.width ||
+					scene.canvas.height !== message.height ||
+					scene.veiled !== message.veiled;
 				scene.canvas.width = message.width;
 				scene.canvas.height = message.height;
+				scene.veiled = message.veiled;
 				scene.draw();
+				if (changed) scene.reshape();
 			} else if (message.type === "active") {
 				scene.active = message.active;
 				scene.last = 0;
