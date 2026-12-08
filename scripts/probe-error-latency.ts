@@ -16,7 +16,9 @@
  *
  * The token needs `hog_function:write`, `error_tracking:read` and
  * `query:read`. The destination, "Latency probe", is made once and kept for
- * the next run; `--remove` deletes it after. The notice's time is the
+ * the next run; `--remove` deletes it after. Whatever happens, a run ends by
+ * resolving each probe's issue and erasing the probe's one visitor, so runs
+ * leave nothing behind to find the next time. The notice's time is the
  * deployment's clock and the others this machine's, so it is off by their
  * skew. The numbers are printed, and as JSON last.
  */
@@ -44,8 +46,27 @@ const COUNT = Number(values.count);
 const TIMEOUT_MS = Number(values["timeout-minutes"]) * 60_000;
 const TYPE = "PloventLatencyProbe";
 const NAME = "Latency probe";
+/** The one visitor every probe's exception comes from, erased after a run. */
+const DISTINCT_ID = "plovent-latency-probe";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The deployment's 5xx answers while polling, counted and said, not fatal: one
+ * a platform fault answers (a Durable Object reset, seen 2026-12-08) is asked
+ * again at the next poll, and the run reports how many there were.
+ */
+let serverErrors = 0;
+const tolerant = async <T>(ask: () => Promise<T>): Promise<T | null> => {
+	try {
+		return await ask();
+	} catch (error) {
+		if (!/: 5\d\d /u.test(String(error))) throw error;
+		serverErrors += 1;
+		console.log(`a poll answered ${String(error).slice(0, 160)}`);
+		return null;
+	}
+};
 
 // oxlint-disable-next-line no-explicit-any -- a probe reads each answer as the docs give it
 async function api(method: string, path: string, body?: unknown): Promise<any> {
@@ -92,6 +113,9 @@ interface Timing {
 	committed_ms: number | null;
 }
 
+/** Every probe begun, as it is begun: the teardown resolves the issue of one that died midway too. */
+const begun: Timing[] = [];
+
 async function probe(fn: string): Promise<Timing> {
 	const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 	const message = `latency probe ${id}`;
@@ -102,7 +126,7 @@ async function probe(fn: string): Promise<Timing> {
 		body: JSON.stringify({
 			api_key: PROJECT_TOKEN,
 			event: "$exception",
-			distinct_id: "plovent-latency-probe",
+			distinct_id: DISTINCT_ID,
 			properties: {
 				$lib: "plovent-latency-probe",
 				$exception_list: [
@@ -120,15 +144,18 @@ async function probe(fn: string): Promise<Timing> {
 		notice_ms: null,
 		committed_ms: null,
 	};
+	begun.push(timing);
 	const deadline = t0 + TIMEOUT_MS;
 	const after = new Date(sent - 5_000).toISOString();
 
 	const live = (async () => {
 		while (Date.now() < deadline && timing.live_ms === null) {
-			const listed = await api("GET", "/v0/error_tracking/issues?limit=50");
-			const issue = (
-				listed.issues as Array<{ id: string; name: string; description?: string }>
-			).find((i) => `${i.name} ${i.description ?? ""}`.includes(id));
+			const listed = await tolerant(() => api("GET", "/v0/error_tracking/issues?limit=50"));
+			const issue =
+				listed &&
+				(listed.issues as Array<{ id: string; name: string; description?: string }>).find((i) =>
+					`${i.name} ${i.description ?? ""}`.includes(id),
+				);
 			if (issue) {
 				timing.issue = issue.id;
 				timing.live_ms = Date.now() - t0;
@@ -137,28 +164,32 @@ async function probe(fn: string): Promise<Timing> {
 	})();
 	const notice = (async () => {
 		while (Date.now() < deadline && timing.notice_ms === null) {
-			const logs = await api(
-				"GET",
-				`/v0/hog_functions/${fn}/logs?search=${encodeURIComponent(id)}&after=${encodeURIComponent(after)}`,
+			const logs = await tolerant(() =>
+				api(
+					"GET",
+					`/v0/hog_functions/${fn}/logs?search=${encodeURIComponent(id)}&after=${encodeURIComponent(after)}`,
+				),
 			);
-			const entry = (logs.results as Array<{ timestamp: string }>)[0];
+			const entry = logs && (logs.results as Array<{ timestamp: string }>)[0];
 			if (entry) timing.notice_ms = Date.parse(entry.timestamp) - t0;
 			else await sleep(1_000);
 		}
 	})();
 	const committed = (async () => {
 		while (Date.now() < deadline && timing.committed_ms === null) {
-			const answer = await api("POST", "/v0/query", {
-				kind: "error_issues",
-				// Its own times: a relative window ends at the last whole five minutes.
-				window: {
-					from: new Date(sent - 3_600_000).toISOString(),
-					to: new Date(Date.now() + 60_000).toISOString(),
-				},
-				search: id,
-				refresh: true,
-			});
-			if ((answer.results?.issues as unknown[] | undefined)?.length)
+			const answer = await tolerant(() =>
+				api("POST", "/v0/query", {
+					kind: "error_issues",
+					// Its own times: a relative window ends at the last whole five minutes.
+					window: {
+						from: new Date(sent - 3_600_000).toISOString(),
+						to: new Date(Date.now() + 60_000).toISOString(),
+					},
+					search: id,
+					refresh: true,
+				}),
+			);
+			if ((answer?.results?.issues as unknown[] | undefined)?.length)
 				timing.committed_ms = Date.now() - t0;
 			else await sleep(10_000);
 		}
@@ -172,18 +203,43 @@ console.log(
 	`destination ${fn}; ${COUNT} probe(s) to ${BASE}, up to ${values["timeout-minutes"]} min each`,
 );
 const timings: Timing[] = [];
-for (let i = 0; i < COUNT; i++) {
-	const timing = await probe(fn);
-	const s = (ms: number | null) => (ms === null ? "never" : `${(ms / 1000).toFixed(2)} s`);
-	console.log(
-		`${timing.probe}: live ${s(timing.live_ms)}, notice ${s(timing.notice_ms)}, committed ${s(timing.committed_ms)}`,
+try {
+	for (let i = 0; i < COUNT; i++) {
+		const timing = await probe(fn);
+		const s = (ms: number | null) => (ms === null ? "never" : `${(ms / 1000).toFixed(2)} s`);
+		console.log(
+			`${timing.probe}: live ${s(timing.live_ms)}, notice ${s(timing.notice_ms)}, committed ${s(timing.committed_ms)}`,
+		);
+		timings.push(timing);
+	}
+} finally {
+	// Teardown, a failed probe's too, so runs never pile up: each probe's issue resolved, the
+	// probe's visitor erased (its events hidden at once, their rows gone at the next daily job),
+	// and with `--remove` the destination deleted. Each step is tried alone and said.
+	for (const { issue } of begun) {
+		if (!issue) continue;
+		await api("PATCH", `/v0/error_tracking/issues/${issue}`, { status: "resolved" }).catch(
+			(error: unknown) => console.log(`issue ${issue} not resolved: ${String(error)}`),
+		);
+	}
+	await api("POST", "/v0/persons/erase", { distinct_id: DISTINCT_ID }).then(
+		() => console.log(`${DISTINCT_ID} erased`),
+		(error: unknown) => console.log(`${DISTINCT_ID} not erased: ${String(error)}`),
 	);
-	timings.push(timing);
+	if (values.remove) {
+		await api("DELETE", `/v0/hog_functions/${fn}`)
+			.catch(() => api("PATCH", `/v0/hog_functions/${fn}`, { deleted: true }))
+			.then(
+				() => console.log(`destination ${fn} removed`),
+				(error: unknown) => console.log(`destination ${fn} not removed: ${String(error)}`),
+			);
+	}
 }
-if (values.remove) {
-	await api("DELETE", `/v0/hog_functions/${fn}`).catch(() =>
-		api("PATCH", `/v0/hog_functions/${fn}`, { deleted: true }),
-	);
-	console.log(`destination ${fn} removed`);
-}
-console.log(JSON.stringify({ at: new Date().toISOString(), base: BASE, timings }));
+console.log(
+	JSON.stringify({
+		at: new Date().toISOString(),
+		base: BASE,
+		server_errors: serverErrors,
+		timings,
+	}),
+);

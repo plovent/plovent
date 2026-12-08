@@ -2440,7 +2440,7 @@ at `73676d4` and cited there.
 | `window` | §3.4, and the relative dates below **[built]** | the last 7 days, `{"from": "-7d"}`; for `events`, the last 24 hours; for `retention`, the last `total_intervals` periods |
 | `timezone` | An IANA name **[built]** | the project's |
 | `filters` | §5.2. All must match **[built]** | none |
-| `filter_test_accounts` | Leave out internal and test users: the project's `test_account_filters` (§5.16) added to `filters`, as PostHog's `filterTestAccounts`. On every question but `recordings` **[built]** | `false` |
+| `filter_test_accounts` | Leave out internal and test users: the project's `test_account_filters` (§5.16) added to `filters`, as PostHog's `filterTestAccounts`. On every question but `recordings` **[built]** | the project's `test_account_filters_default_checked` (§5.16): on unless it is set false |
 | `person_properties` | How person properties are read **[built]**. `at_event` means as the person was when the event happened, from the snapshot each event carries. `current` means as the person is now, joined from the persons table. In PostHog this is a project setting: its code falls back to current properties, and PostHog Cloud switches event-time properties on with a feature flag | `at_event`, which costs no join |
 | `dry_run` | Price the question and read nothing (§3.9) **[built]** | `false` |
 | `max_bytes` | Refuse the question above this many bytes; at most the deployment's limit **[built]** | `QUERY_MAX_BYTES` |
@@ -3584,7 +3584,7 @@ record answers `not_configured`.
 | `actions` | Sessions holding these actions (§5.14): each `{"action", "filters"}`, its filters its own, PostHog's actions entity | none |
 | `filters` | PostHog's `properties` on its list, each matched as its kind is: below. At most 50, none nested | none |
 | `exposure` | Plovent's: `{"flag", "variant", "cookieless"}`, sessions with a block recorded in that experiment arm, as its row's `exposures` names it (§5.17), no events read. `@plovent/browser`'s recorder names its visitor's arms, and records at least 20 sessions an arm a day whatever its weight (REPLAY.md §6); posthog-js's, and rows written before the column, name none. A cookieless visitor's only with `cookieless` | none |
-| `filter_test_accounts` | Leaves out internal and test users: the project's test account filters (§5.16), each matched as `filters` are, and every one of them, whatever `operand` says | `false` |
+| `filter_test_accounts` | Leaves out internal and test users: the project's test account filters (§5.16), each matched as `filters` are, and every one of them, whatever `operand` says | the project's `test_account_filters_default_checked` (§5.16): on unless it is set false |
 | `console_log_filters` | Sessions with a console line that holds these, PostHog's `log_entry` filters: a line's `level` (`info`, `warn` or `error`) or `message`, by the text operators of §5.2 (`exact`, `is_not`, `icontains`, `regex`, …, `is_set`). Below | none |
 | `operand` | `and`: every event and action, every filter, and one console line holding every console filter, PostHog's default; or `or`: any one of them. `filters`' `recording` filters are joined by it among themselves, and must hold beside the rest; who and which sessions are asked, `filter_test_accounts` and `having_predicates` always hold | `and` |
 | `having_predicates` | PostHog's recording filters, all of which must hold: `duration`, `active_seconds`, `inactive_seconds` in seconds, or a count (`click_count`, `keypress_count`, `mouse_activity_count`, `console_log_count`, `console_warn_count`, `console_error_count`) with `gt`, `gte`, `lt`, `lte`, `exact` or `is_not`; or `snapshot_source`, `exact` or `is_not`, `web` or `mobile` | none |
@@ -4695,7 +4695,7 @@ Every kind takes:
 | `url_pattern` | A regular expression the whole page must match: `^` and `$` added where missing, each `*` not after a `.` made `.+` | any |
 | `viewport_width_min`, `viewport_width_max` | In pixels, each rounded half to even over 16, as PostHog compares them | any |
 | `aggregation` | `total_count` or `unique_visitors`: points, or the people behind them | `total_count` |
-| `filter_test_accounts` | Only sessions with an event in the window that passes the project's `test_account_filters` (§5.16) | `false` |
+| `filter_test_accounts` | Only sessions with an event in the window that passes the project's `test_account_filters` (§5.16) | the project's `test_account_filters_default_checked` (§5.16): on unless it is set false |
 | `events` | Up to 10 `{"event", "filters"}`: only sessions with each, a day either side of the window, its own event and element filters passed. PostHog's event filter | none |
 | `exposure` | Plovent's: `{"flag", "variant", "cookieless"}`, only the points taken in that experiment arm, by their `exposures`, no events read; a cookieless visitor's only with `cookieless` | none |
 | `timezone`, `dry_run`, `max_bytes`, `refresh` | §5.1 | |
@@ -8590,7 +8590,7 @@ step 5):
 | --- | --- | --- |
 | `window` | A trace is listed when it overlaps it: its first event before `to`, its last at or after `from`. Its events are read 10 minutes either side, PostHog's capture range | the last 7 days |
 | `filters` | One event of a trace must match them all, as one condition, as PostHog's `properties` do. Its totals stay the whole trace's | none |
-| `filter_test_accounts` | Every event read must pass them, so a test account's events leave the totals too | `false` |
+| `filter_test_accounts` | Every event read must pass them, so a test account's events leave the totals too | the project's `test_account_filters_default_checked` (§5.16): on unless it is set false |
 | `person_id` | Traces with an event of this person, merges applied | |
 | `group` | `{group_type_index, key}`: traces with an event in this group | |
 | `ai_session_id` | Traces any of whose events carry it, taken whole | |
