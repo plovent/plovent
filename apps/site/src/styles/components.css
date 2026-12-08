@@ -1550,3 +1550,30 @@
 	overflow: hidden;
 	mask-image: linear-gradient(to bottom, #000 72%, transparent);
 }
+/*
+ * A pair of pictures drawn for each theme (the robot P in principle-stash.tsx):
+ * only the one for the page's theme is shown.
+ */
+@utility theme-dark-only {
+	display: none;
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) & {
+			display: inline;
+		}
+	}
+	:root[data-theme="dark"] & {
+		display: inline;
+	}
+}
+@utility theme-light-only {
+	/* Set, not inherited: preflight makes an img a block. */
+	display: inline;
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) & {
+			display: none;
+		}
+	}
+	:root[data-theme="dark"] & {
+		display: none;
+	}
+}

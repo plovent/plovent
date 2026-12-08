@@ -6,22 +6,53 @@ import type { CSSProperties } from "react";
  * Fraunces at weight 520 and optical size 34. The letters are drawn rather than
  * set, so the footer loads no serif for them; they take the text's colour, and
  * the mascot keeps its own.
+ *
+ * The mascot is the robot P, one still per theme as principlestash.com ships
+ * them (theme-light-only / theme-dark-only, styles/components.css). Each is cut
+ * at exactly the size it is shown (15x25 beside the 16px body type), one file
+ * per pixel density, so the browser never scales it: an <img> with a srcset,
+ * which an svg <image> can't take, so the mascot sits in front of the drawn
+ * letters rather than inside their svg. Its antenna rises above the letter's
+ * 1.32em; the negative margin keeps that from making the line taller. The link
+ * around it carries the name, so the pictures and the letters are hidden.
+ *
+ * One inline-block, so a flex parent (ProofSites) treats the lockup as one item.
  */
 export function PrincipleStash() {
+	// No display utility here: theme-*-only owns display.
+	const mark = "align-baseline mt-[calc(1.32em_-_25px)]";
 	return (
-		// Sits in the line with its baseline, not its foot, on the line's: the box runs
-		// 0.2335em below the baseline, for the p's descender.
-		<svg
-			className="inline overflow-visible align-(--descent)"
-			style={{ "--descent": "-0.2335em" } as CSSProperties}
-			viewBox="0 -2640 14820 3107"
-			width="7.4100em"
-			height="1.5535em"
-			aria-hidden="true"
-		>
-			<image href="/principle-stash-mark.svg" x="0" y="-2640" width="1894" height="2640" />
-			<path d={LETTERS} fill="currentColor" />
-		</svg>
+		<span className="inline-block whitespace-nowrap">
+			<img
+				className={`theme-light-only ${mark}`}
+				src="/principle-stash-mark-light@1x.png"
+				srcSet="/principle-stash-mark-light@2x.png 2x, /principle-stash-mark-light@3x.png 3x"
+				alt=""
+				width={15}
+				height={25}
+			/>
+			<img
+				className={`theme-dark-only ${mark}`}
+				src="/principle-stash-mark-dark@1x.png"
+				srcSet="/principle-stash-mark-dark@2x.png 2x, /principle-stash-mark-dark@3x.png 3x"
+				alt=""
+				width={15}
+				height={25}
+			/>
+			{/* Sits in the line with its baseline, not its foot, on the line's: the box runs
+			    0.2335em below the baseline, for the p's descender. It starts where the
+			    mascot's 1894 units used to end, so the letters keep their place. */}
+			<svg
+				className="inline overflow-visible align-(--descent)"
+				style={{ "--descent": "-0.2335em" } as CSSProperties}
+				viewBox="1894 -2640 12926 3107"
+				width="6.4630em"
+				height="1.5535em"
+				aria-hidden="true"
+			>
+				<path d={LETTERS} fill="currentColor" />
+			</svg>
+		</span>
 	);
 }
 
