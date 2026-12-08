@@ -1,3 +1,5 @@
+import { runInNewContext } from "node:vm";
+
 import { describe, expect, it } from "vitest";
 
 import { THEME_BOOT, THEME_KEY, toggled } from "./theme.ts";
@@ -32,8 +34,8 @@ describe("the theme switch", () => {
 					return key === THEME_KEY ? kept : null;
 				},
 			};
-			// oxlint-disable-next-line no-new-func -- the head's own script, run as the page runs it
-			new Function("localStorage", "document", THEME_BOOT)(storage, { documentElement: root });
+			// The head's own script, run as the page runs it, with only what it reads.
+			runInNewContext(THEME_BOOT, { localStorage: storage, document: { documentElement: root } });
 			return root.dataset.theme;
 		};
 		expect(run("dark")).toBe("dark");

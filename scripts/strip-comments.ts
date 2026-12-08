@@ -11,7 +11,7 @@
  * alone. A file the parser cannot read is returned as it is.
  */
 
-import { parseSync } from "rolldown/experimental";
+import { parseSync } from "rolldown/utils";
 
 /** Spaces for everything but the line breaks, one for each UTF-16 unit, so nothing after it moves. */
 const blank = (comment: string) =>
