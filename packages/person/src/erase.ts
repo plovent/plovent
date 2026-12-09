@@ -179,6 +179,15 @@ export interface ErasureOptions {
 	/** Has the count table count these hours again. */
 	recount?: (hours: number[]) => Promise<void>;
 	/**
+	 * Asks for the second hiding to run `afterMs` from now (`rehideTick`), so
+	 * what was still in Pipelines when this request hid them is hidden once it
+	 * lands, minutes after it, rather than at the hourly cron's next pass: an
+	 * hour at worst before, ten minutes and a little now. Best effort: the cron
+	 * still runs every hour, and a request is hidden a second time once
+	 * however it is reached (`dueForRehide`).
+	 */
+	scheduleRehide?: (afterMs: number) => Promise<void>;
+	/**
 	 * Erases every recording these person ids made: the blocks deleted, then
 	 * the rows hidden (`eraseRecordings`), within the invocation's `Allowance`;
 	 * with `arrivedBy`, those that arrived by what the erasure reaches alone.
@@ -245,6 +254,8 @@ export interface ErasureOptions {
  * Pipelines when it ran: once they have landed (`IN_FLIGHT_MS`).
  */
 export const REHIDE_AFTER_MS = IN_FLIGHT_MS;
+/** How much past `REHIDE_AFTER_MS` a scheduled second hiding runs: the request is due by then. */
+export const REHIDE_SLACK_MS = 60_000;
 
 /** How long a batch's report spends on its last looks for recordings, in all: well inside what the batch waits. */
 const LAST_LOOKS_MS = 4 * 60_000;
@@ -430,6 +441,15 @@ export async function requestErasure(
 	// The hiding is committed: the project's epoch moves past it, so no location reads again
 	// an answer it computed while the tables still showed them, nor this one what it kept before.
 	await epochMovedSafely(queue, PROJECT_ID, options);
+	// What was in flight, hidden once it has landed: the second hiding, asked for now.
+	if (queued && options.scheduleRehide) {
+		await options.scheduleRehide(REHIDE_AFTER_MS + REHIDE_SLACK_MS).catch((error: unknown) => {
+			console.error(
+				"second hiding not scheduled; the hourly pass hides it",
+				error instanceof Error ? error.name : "error",
+			);
+		});
+	}
 	// Hidden, the events table has lost them already; without a queue, nothing
 	// will say when the tables do. Either way, counted again now.
 	if (hidden || !queue) await recountSafely(options, hours);
@@ -931,12 +951,14 @@ async function hideSafely(
  * were in flight when it ran to have landed, and not done by the batch yet,
  * hidden once more, `REHIDES_PER_TICK` at most, the rest at the next. Each
  * request's ids are read a page at a time, then hidden at once, as the
- * route hid them; all share the pass's `Allowance`. From the hourly cron.
+ * route hid them; all share the pass's `Allowance`.
  * Returns how many it hid. Only what the request reaches (`arrivedBy`): by
  * now the same visitor may be back, a new person under the same id, and
  * what they have sent since is neither hidden nor deleted. Each one's
  * project's erasure epoch moves once it is hidden, as after the route's
- * hiding: an answer kept between the two may hold what landed since.
+ * hiding: an answer kept between the two may hold what landed since. Run by
+ * the message each request asks for (`scheduleRehide`), eleven minutes on,
+ * and by the hourly cron as a backstop.
  */
 export async function rehideTick(
 	env: Pick<ErasureEnv, "ERASURE_QUEUE">,

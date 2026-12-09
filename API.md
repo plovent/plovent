@@ -18420,7 +18420,11 @@ each issue's latest occurrence was.
   firsts and revenue and `slice` for the rollup, whose hour began by then
   (a visitor back inside that same hour loses that hour's rollup row, which
   reconciliation mends from the events). The hiding at the request cannot
-  touch what lands after it. The second hiding leaves whole to the daily job
+  touch what lands after it: the second hiding does, eleven minutes on, as
+  the request asks for it by a message the destinations queue holds that
+  long, and the hourly cron's pass besides, should the message not be sent;
+  either hides a request once (since 2026-12-09; it was the hourly pass
+  alone, up to an hour and ten minutes). The second hiding leaves whole to the daily job
   any day holding something of theirs that arrived later (`newer_partitions`
   in its log), and finds recordings by the blocks that arrived by then, never
   by the person's id. The daily job deletes row by row by that time, and

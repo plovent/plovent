@@ -33,7 +33,8 @@
  *   autocapture, both exceptions and the flag's call, under the one person;
  * - the experiment counts the visitor's exposure, in the variant they got;
  * - its clicks are heatmap points on the run's own pages;
- * - its session recording is listed.
+ * - its session recording is listed;
+ * - once its teardown erases the visitor, none of its events is left to any question.
  *
  * Deterministic and idempotent: every name is the run's own (`plovent-e2e-<run>`),
  * so nothing another run left can pass or fail a check. Whatever happens,
@@ -158,6 +159,8 @@ const check = (name: string, ok: boolean, detail: string) => {
 /** What the run made, for its teardown. */
 const made = {
 	flag: false,
+	/** Whether the run's events reached the tables: its erasure is then checked against them. */
+	landed: false,
 	experiment: null as string | null,
 	issues: new Set<string>(),
 	recordings: new Set<string>(),
@@ -566,6 +569,7 @@ async function run() {
 				paths.has(FIRST) &&
 				paths.has(SECOND) &&
 				exposed !== null;
+			if (Object.keys(seen).length > 0) made.landed = true;
 			return complete ? true : null;
 		},
 		TIMEOUT_MS,
@@ -694,6 +698,31 @@ async function teardown() {
 	await step(`${DISTINCT_ID} erased`, () =>
 		api("POST", "/v0/persons/erase", { distinct_id: DISTINCT_ID }),
 	);
+	// Erasure, checked: what had landed is hidden from every question at once (API.md §7.4).
+	if (made.landed) {
+		const left = await until(
+			"erased",
+			async () => {
+				const answer = await api("POST", "/v0/query", {
+					kind: "events",
+					filters: [{ type: "event", key: "$pathname", operator: "icontains", value: RUN }],
+					filter_test_accounts: false,
+					window: { from: new Date(STARTED - 3_600_000).toISOString() },
+					columns: ["event"],
+					limit: 10,
+				});
+				const rows = (answer.results?.rows ?? []) as unknown[];
+				return rows.length === 0 ? "none" : null;
+			},
+			90_000,
+			10_000,
+		);
+		check(
+			"the erased visitor's events are hidden",
+			left === "none",
+			left === "none" ? "none left in the tables" : why("erased", "still there after 90 s"),
+		);
+	}
 }
 
 if (values.clean) {

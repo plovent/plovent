@@ -22,7 +22,15 @@ import { personKeyFor } from "@plovent/schema";
 import type { WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { personCell } from "./pool.ts";
-import { erasePerson, erasureStatus, handleErasure, rehideTick, requestErasure } from "./erase.ts";
+import {
+	erasePerson,
+	erasureStatus,
+	handleErasure,
+	REHIDE_AFTER_MS,
+	REHIDE_SLACK_MS,
+	rehideTick,
+	requestErasure,
+} from "./erase.ts";
 import { ErasedGate, erasedKey } from "./erased.ts";
 import { erasureEpoch } from "./epoch.ts";
 import { type ErasedPage, IN_FLIGHT_MS } from "./queue.ts";
@@ -356,6 +364,44 @@ describe("the queue of erasures owed to the tables", () => {
 	const landed = () => {
 		clock += IN_FLIGHT_MS;
 	};
+
+	it("asks for its second hiding once what was in flight has landed, and erases whether or not it can", async () => {
+		const { user } = await identified();
+		const asked: number[] = [];
+		const body = await requestErasure(queueEnv(), user, {
+			now: () => clock,
+			scheduleRehide: async (afterMs) => {
+				asked.push(afterMs);
+			},
+		});
+		expect(body.request_id).toEqual(expect.any(String));
+		// Due by the time it runs: past the in-flight window, as `dueForRehide` asks.
+		expect(asked).toEqual([REHIDE_AFTER_MS + REHIDE_SLACK_MS]);
+		expect(asked[0]).toBeGreaterThan(IN_FLIGHT_MS);
+
+		const again = await identified();
+		const refused = await requestErasure(queueEnv(), again.user, {
+			now: () => clock,
+			scheduleRehide: async () => {
+				throw new Error("the queue refused the message");
+			},
+		});
+		// The hourly pass hides it all the same: the erasure itself is whole.
+		expect(refused.request_id).toEqual(expect.any(String));
+		expect((await described(again.user)).person).toBeNull();
+	});
+
+	it("asks for no second hiding where nothing was queued to hide again", async () => {
+		const { user } = await identified();
+		const asked: number[] = [];
+		const unqueued = { PERSON: env.PERSON, PROJECT_ID: project, ERASURE_TOKEN: SECRET };
+		await requestErasure(unqueued, user, {
+			scheduleRehide: async (afterMs) => {
+				asked.push(afterMs);
+			},
+		});
+		expect(asked).toEqual([]);
+	});
 
 	it("queues each erasure for the tables, and says so", async () => {
 		const { user } = await identified();

@@ -454,6 +454,27 @@ class WatchedIssuesDO extends IssuesDO<Env> {
 /** Kept by a shard whose outbox the health check watches. */
 const NOTICES_WATCHED = "notices_watched";
 
+/** The message an erasure sends itself, delayed, for its second hiding (`rehideNow`). */
+const REHIDE_MESSAGE = { kind: "erasure_rehide" } as const;
+const isRehideMessage = (body: unknown): boolean =>
+	(body as { kind?: unknown } | null)?.kind === REHIDE_MESSAGE.kind;
+
+/**
+ * The second hiding of every erasure due one (`rehideTick`), with what the
+ * cron and the queue give it alike; null where nothing here can hide.
+ */
+function rehideNow(env: Env): Promise<number> | null {
+	const hide = hider(env);
+	if (!hide) return null;
+	const replay = replayOf(env);
+	// Its cache: each one's erasure epoch moves once it is hidden, and this location's copy with it.
+	return rehideTick(env, hide, Date.now(), {
+		...recounting(env),
+		...(replay ? { recordings: replay.erase } : {}),
+		cache: cacheOf(env),
+	});
+}
+
 // Every object, Workflow and entrypoint is placed: its Durable Object
 // bindings scoped to the deployment's JURISDICTION (jurisdiction.ts).
 const PlacedCookielessDO = placed(CookielessDO);
@@ -2633,7 +2654,9 @@ interface Env {
 	 *   wrangler queues create <name>-destinations-dlq [--jurisdiction <JURISDICTION>] \
 	 *     --message-retention-period-secs 1209600
 	 */
-	DESTINATIONS_QUEUE?: Queue<DestinationMessage | IssueNoticeMessage | CloudflareReadJob>;
+	DESTINATIONS_QUEUE?: Queue<
+		DestinationMessage | IssueNoticeMessage | CloudflareReadJob | typeof REHIDE_MESSAGE
+	>;
 	ENCRYPTION_KEY?: string;
 	/**
 	 * Email destinations (API.md §5.25), through Cloudflare's Email Service:
@@ -3242,9 +3265,21 @@ const worker = {
 		const hide = hider(env);
 		const replay = replayOf(env);
 		const { ISSUES } = env;
+		const { DESTINATIONS_QUEUE: REHIDE_QUEUE } = env;
 		const erasing: ErasureOptions = {
 			cache: cacheOf(env),
 			...(hide ? { hide } : {}),
+			// Its second hiding, ten minutes on, by a message on the destinations queue, whose consumer
+			// is this Worker's: what was in flight is hidden once it lands, not at the next hour.
+			...(hide && REHIDE_QUEUE
+				? {
+						scheduleRehide: async (afterMs: number) => {
+							await REHIDE_QUEUE.send(REHIDE_MESSAGE, {
+								delaySeconds: Math.ceil(afterMs / 1000),
+							});
+						},
+					}
+				: {}),
 			...(replay ? { recordings: replay.erase } : {}),
 			// The project's error tracking forgets them too: the links between their ids and
 			// sessions and the Worker's errors at Cloudflare.
@@ -3870,6 +3905,15 @@ const worker = {
 			await runCloudflareReads(env, ctx, reads as Array<Message<CloudflareReadJob>>);
 			if (reads.length === batch.messages.length) return;
 		}
+		// An erasure's second hiding, asked for by its request ten minutes on (person/erase.ts).
+		const rehides = batch.messages.filter((message) => isRehideMessage(message.body));
+		if (rehides.length > 0) {
+			// Every due erasure at once, however many asked: one pass for all of them. Failed, the
+			// messages come again, and the hourly pass is there besides.
+			await (rehideNow(env) ?? Promise.resolve(0));
+			for (const message of rehides) message.ack();
+			if (rehides.length === batch.messages.length) return;
+		}
 		// A shard's notices its alarm sent (§5.22): handed to the project's internal destinations.
 		const notices = batch.messages.filter((message) => isIssueNoticeMessage(message.body));
 		if (notices.length > 0) {
@@ -3897,7 +3941,10 @@ const worker = {
 			if (notices.length === batch.messages.length) return;
 		}
 		const invocations = batch.messages.filter(
-			(message) => !isIssueNoticeMessage(message.body) && !isCloudflareReadJob(message.body),
+			(message) =>
+				!isIssueNoticeMessage(message.body) &&
+				!isCloudflareReadJob(message.body) &&
+				!isRehideMessage(message.body),
 		);
 		const { FLAGS, DESTINATIONS, TABLES } = env;
 		if (!FLAGS || !DESTINATIONS) {
@@ -4037,18 +4084,11 @@ const worker = {
 		);
 
 		// Erasures hidden once more, for the events that were still in Pipelines
-		// when the route hid them.
-		const hide = hider(env);
-		if (hide) {
-			const replay = replayOf(env);
-			// Its cache: each one's erasure epoch moves once it is hidden, and this location's copy with it.
-			const options = {
-				...recounting(env),
-				...(replay ? { recordings: replay.erase } : {}),
-				cache: cacheOf(env),
-			};
+		// when the route hid them: a backstop to the pass each request asks for itself.
+		const rehiding = rehideNow(env);
+		if (rehiding) {
 			ctx.waitUntil(
-				run.part("rehide", rehideTick(env, hide, Date.now(), options)).catch((error: unknown) => {
+				run.part("rehide", rehiding).catch((error: unknown) => {
 					console.error("erasures not hidden again", error instanceof Error ? error.name : "error");
 				}),
 			);
