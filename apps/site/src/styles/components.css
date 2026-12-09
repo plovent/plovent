@@ -1577,3 +1577,13 @@
 		display: none;
 	}
 }
+
+/*
+ * The Principle Stash mascot beside body type: 25px tall where the letter it
+ * stands for is 1.32em, so its antenna rises above the line without making the
+ * line taller.
+ */
+@utility lockup-mark {
+	vertical-align: baseline;
+	margin-top: calc(1.32em - 25px);
+}

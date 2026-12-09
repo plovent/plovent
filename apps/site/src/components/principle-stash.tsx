@@ -20,7 +20,7 @@ import type { CSSProperties } from "react";
  */
 export function PrincipleStash() {
 	// No display utility here: theme-*-only owns display.
-	const mark = "align-baseline mt-[calc(1.32em_-_25px)]";
+	const mark = "lockup-mark";
 	return (
 		<span className="inline-block whitespace-nowrap">
 			<img
