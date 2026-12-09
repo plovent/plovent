@@ -26,3 +26,42 @@ export const isLocalDevelopmentFilter = (filter: unknown): boolean => {
 		one.value === LOCAL_DEVELOPMENT_FILTER.value
 	);
 };
+
+/**
+ * The question kinds that take `filter_test_accounts`, by name, for the app's
+ * page, which takes no schema: the settings' `TEST_FILTERED_KINDS`, read off
+ * the schemas, is held to it by a test, so a kind that gains the field fails
+ * that test until it is named here too.
+ */
+export const TEST_FILTERED_KIND_NAMES: readonly string[] = Object.freeze([
+	"ai_evaluation_runs",
+	"ai_evaluation_summary",
+	"ai_sessions",
+	"ai_trace",
+	"ai_traces",
+	"ai_users",
+	"error_issue_breakdowns",
+	"error_issue_releases",
+	"error_issues",
+	"events",
+	"experiment",
+	"experiment_exposures",
+	"experiment_heatmap",
+	"experiment_replays",
+	"funnel",
+	"heatmap",
+	"heatmap_events",
+	"lifecycle",
+	"paths",
+	"paths_v1",
+	"persons",
+	"recordings",
+	"retention",
+	"scroll_depth",
+	"stickiness",
+	"trend",
+	"web_ai_bots",
+	"web_overview",
+	"web_stats",
+	"web_vitals",
+]);

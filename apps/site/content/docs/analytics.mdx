@@ -89,7 +89,7 @@ A [connected agent](/docs/agents) asks the same questions over MCP, and each ans
 ## What to know
 
 - **Numbers are a few minutes behind.** Events are written to your tables on a five-minute roll, and the same question is answered from a cache for five minutes, or for an hour once its window has ended.
-- **Local development is left out.** Unless you change the project's test account filters, events from `localhost`, `*.localhost`, `*.test`, `127.0.0.1` and `::1` are not counted. To count them while you build, turn on **Count events from local development** on the dashboard's Install page, and turn it off again before your site goes live. While a project's only events are local, every page says so, with a button to count them.
+- **Local development is left out.** Unless you change the project's test account filters, events from `localhost`, `*.localhost`, `*.test`, `127.0.0.1` and `::1` are not counted. To count them while you build, turn on **Count events from local development** on the dashboard's Install page, and turn it off again before your site goes live. While a project's only events are local, every page says so, with a button to show them in that browser tab alone, which changes no one else's counts.
 - **Visitors who haven't answered the consent banner** are counted without cookies, and in most of Europe page by page with no visitor at all. They add to page views but not to visitors, funnels or retention. See [Consent](/docs/consent).
 - **Past the monthly budget, visitors are sampled**, and every count is weighted to stand for the ones left out. See [Usage and limits](/docs/volume-limits).
 - **Names are case-sensitive.** A misspelt event name is not an error. It is a question about nothing, answered with zeros.

@@ -2,19 +2,28 @@
  * Local development, said where it changes what the pages show: a notice
  * above every page while the project's only events are a site tried on
  * `localhost` and left out as test traffic, so its pages are empty for want
- * of nothing it can see; and while local development is counted beside a
- * live site's visitors, which it would inflate. Each offers the change, as
- * the Install page's switch makes it, and hides for this browser.
+ * of nothing it can see, offering to show them in this tab alone, and
+ * saying so while it does; and while the project counts local development
+ * beside a live site's visitors, which it would inflate, offering to leave
+ * it out as the Install page's switch does. Either hides for this browser.
  */
 
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { InfoIcon } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 
 import { changeTestAccounts, mayChange, type Settings } from "../lib/api.ts";
 import { formatCount } from "../lib/format.ts";
-import { countLocal, LOCAL_DAYS, leavesOutLocal, localNotice } from "../lib/local.ts";
+import {
+	countLocal,
+	LOCAL_DAYS,
+	leavesOutLocal,
+	localNotice,
+	localShown,
+	onLocalShown,
+	showLocal,
+} from "../lib/local.ts";
 import { localEvents, settings } from "../lib/queries.ts";
 
 const HIDDEN = "plovent.local-development-hidden";
@@ -36,21 +45,43 @@ export function useCountLocal(project: string) {
 	});
 }
 
+/** Whether this tab shows the project's local development, kept in step with the choice. */
+export function useLocalShown(project: string): boolean {
+	return useSyncExternalStore(onLocalShown, () => localShown(project));
+}
+
 /** The notice for a project, or null: the shell shows it above the page. */
 export function useLocalNotice(project: string): ReactNode {
+	const queryClient = useQueryClient();
 	const known = useQuery({ ...settings(project), retry: false, throwOnError: false });
 	const events = useQuery({
 		...localEvents(project),
 		enabled: known.data !== undefined,
 		throwOnError: false,
 	});
+	const shownHere = useLocalShown(project);
 	const [hidden, setHidden] = useState(() => readHidden());
 	const counting = useCountLocal(project);
-	if (!known.data || !events.data) return null;
-	const leftOut = leavesOutLocal(known.data);
-	const kind = localNotice(leftOut, events.data.local, events.data.others);
-	if (kind === null || hidden.includes(`${project} ${kind}`)) return null;
 
+	// Shown here, or not, and every answer on screen asked again as this tab now asks it.
+	const show = (on: boolean) => {
+		showLocal(project, on);
+		void queryClient.invalidateQueries({ queryKey: ["answer", project] });
+	};
+	if (shownHere) {
+		return (
+			<Banner
+				icon={<InfoIcon weight="fill" />}
+				title="Local development shown in this tab"
+				description={`Counts here include events from ${LOCAL_HOSTS}. Nobody else's do: the project still leaves them out.`}
+				action={<Banner.Action onClick={() => show(false)}>Stop showing</Banner.Action>}
+			/>
+		);
+	}
+
+	if (!known.data || !events.data) return null;
+	const kind = localNotice(leavesOutLocal(known.data), events.data.local, events.data.others);
+	if (kind === null || hidden.includes(`${project} ${kind}`)) return null;
 	const hide = () => {
 		const next = [...hidden, `${project} ${kind}`];
 		setHidden(next);
@@ -61,38 +92,46 @@ export function useLocalNotice(project: string): ReactNode {
 		}
 	};
 	const local = formatCount(events.data.local);
-	const action = (
-		<>
-			{mayChange("project:write") && (
-				<Banner.Action
-					disabled={counting.isPending}
-					onClick={() => counting.mutate({ known: known.data, count: kind === "only-local" })}
-				>
-					{kind === "only-local" ? "Count local development" : "Leave it out"}
-				</Banner.Action>
-			)}
-			<Banner.Action onClick={hide}>Hide</Banner.Action>
-		</>
-	);
+	const hideAction = <Banner.Action onClick={hide}>Hide</Banner.Action>;
+
+	if (kind === "only-local") {
+		return (
+			<Banner
+				icon={<InfoIcon weight="fill" />}
+				title="Only local development so far"
+				description={`${local} events in the last ${LOCAL_DAYS} days came from ${LOCAL_HOSTS}, which every count leaves out as test traffic. Show them in this tab, or count them for the whole project on the Install page.`}
+				action={
+					<>
+						<Banner.Action onClick={() => show(true)}>Show them here</Banner.Action>
+						{hideAction}
+					</>
+				}
+			/>
+		);
+	}
 	return (
 		<Banner
 			variant={counting.isError ? "error" : "default"}
 			icon={<InfoIcon weight="fill" />}
-			title={
-				counting.isError
-					? "Not changed"
-					: kind === "only-local"
-						? "Only local development so far"
-						: "Local development is counted"
-			}
+			title={counting.isError ? "Not changed" : "Local development is counted"}
 			description={
 				counting.isError
 					? counting.error.message
-					: kind === "only-local"
-						? `${local} events in the last ${LOCAL_DAYS} days came from ${LOCAL_HOSTS}, which every count leaves out as test traffic. Count them while you build, and leave them out again on the Install page before your site goes live.`
-						: `${local} events in the last ${LOCAL_DAYS} days came from ${LOCAL_HOSTS}, and are counted beside your site's ${formatCount(events.data.others)}.`
+					: `${local} events in the last ${LOCAL_DAYS} days came from ${LOCAL_HOSTS}, and the project counts them beside your site's ${formatCount(events.data.others)}.`
 			}
-			action={action}
+			action={
+				<>
+					{mayChange("project:write") && (
+						<Banner.Action
+							disabled={counting.isPending}
+							onClick={() => counting.mutate({ known: known.data, count: false })}
+						>
+							Leave it out
+						</Banner.Action>
+					)}
+					{hideAction}
+				</>
+			}
 		/>
 	);
 }

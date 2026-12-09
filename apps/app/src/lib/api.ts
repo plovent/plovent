@@ -106,6 +106,8 @@ import type {
 } from "@plovent/api/schema";
 import type * as v from "valibot";
 
+import { asShown } from "./local.ts";
+
 const meta = (name: string) =>
 	document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content || undefined;
 
@@ -234,7 +236,7 @@ export const discover = (signal?: AbortSignal) => call<Discovery>("", { signal }
 
 /** A question about one project (API.md §5). */
 export const ask = <Q extends Question>(project: string, question: Q, signal?: AbortSignal) =>
-	call<AnswerTo<Q>>("/query", { project, body: question, signal });
+	call<AnswerTo<Q>>("/query", { project, body: asShown(project, question), signal });
 
 export type Settings = v.InferOutput<typeof ProjectSettings>;
 /** What the app changes of the settings: the test account filters alone (`@plovent/api/app-calls`). */

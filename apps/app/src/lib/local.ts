@@ -1,11 +1,17 @@
 /**
  * Local development, as a project's questions count it: left out by
  * default, as test traffic (API.md §5.16), so a site tried on `localhost`
- * shows no visitors. The pages say so where that is all there is, and the
- * Install page's switch counts it or leaves it out again.
+ * shows no visitors. The pages say so where that is all there is, and offer
+ * to show it in this tab alone, which changes no one else's counts; the
+ * Install page's switch counts it for the whole project, or leaves it out
+ * again.
  */
 
-import { isLocalDevelopmentFilter, LOCAL_DEVELOPMENT_FILTER } from "@plovent/api/test-accounts";
+import {
+	isLocalDevelopmentFilter,
+	LOCAL_DEVELOPMENT_FILTER,
+	TEST_FILTERED_KIND_NAMES,
+} from "@plovent/api/test-accounts";
 
 import type { Question, TestAccountsChange } from "./api.ts";
 
@@ -80,4 +86,59 @@ export function localNotice(
 	if (leftOut && others === 0) return "only-local";
 	if (!leftOut && others > 0) return "counted";
 	return null;
+}
+
+const SHOWN = "plovent.local-development-shown";
+const TEST_FILTERED = new Set(TEST_FILTERED_KIND_NAMES);
+
+/** The projects whose local development this tab shows: kept for the tab, as sessionStorage is. */
+let shown: ReadonlySet<string> = readShown();
+const listeners = new Set<() => void>();
+
+function readShown(): ReadonlySet<string> {
+	try {
+		const kept: unknown = JSON.parse(sessionStorage.getItem(SHOWN) ?? "[]");
+		return new Set(
+			Array.isArray(kept) ? kept.filter((one): one is string => typeof one === "string") : [],
+		);
+	} catch {
+		return new Set();
+	}
+}
+
+/** Whether this tab shows the project's local development. */
+export const localShown = (project: string): boolean => shown.has(project);
+
+/** Local development shown in this tab, or not; the answers on screen are asked again by the caller. */
+export function showLocal(project: string, on: boolean): void {
+	const next = new Set(shown);
+	if (on) next.add(project);
+	else next.delete(project);
+	shown = next;
+	try {
+		sessionStorage.setItem(SHOWN, JSON.stringify([...next]));
+	} catch {
+		// Storage refused: shown until the page is loaded again.
+	}
+	for (const listener of listeners) listener();
+}
+
+/** For useSyncExternalStore: told whenever a tab's choice changes. */
+export function onLocalShown(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+}
+
+/**
+ * A question as this tab asks it: with local development, where the tab
+ * shows it, its kind takes `filter_test_accounts` and the question says
+ * nothing of it, as the project's default would otherwise leave it out.
+ * One that says, a saved dashboard's filter, keeps its word.
+ */
+export function asShown<Q extends { kind: string }>(project: string, question: Q): Q {
+	if (!localShown(project) || !TEST_FILTERED.has(question.kind)) return question;
+	if ((question as { filter_test_accounts?: unknown }).filter_test_accounts !== undefined) {
+		return question;
+	}
+	return { ...question, filter_test_accounts: false };
 }

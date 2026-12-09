@@ -4468,7 +4468,8 @@ and Plovent knows no creator. Set to `[]`, nothing is left out. The dashboard's 
 development by taking that one filter out of the project's list, its others
 kept, and leaves it out again by putting it back (with the default on, where
 it was off); while a project's only events in a week are local and left out,
-every page says so. And
+every page says so, and can show them in that tab alone, asking each question that says
+nothing of it with `filter_test_accounts: false`. And
 `test_account_filters_default_checked`, PostHog's, **on until set false**,
 where PostHog's is off: whether a question that says nothing of
 `filter_test_accounts` leaves them out (below). The MCP
