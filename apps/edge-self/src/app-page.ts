@@ -40,6 +40,7 @@
 
 import type { Caller } from "@plovent/api";
 import {
+	APP_CHANGE_SCOPES,
 	APP_CHANGES,
 	APP_PROXY_SECRETS,
 	APP_READS,
@@ -58,25 +59,6 @@ export const forAppChange = (method: string, pathname: string): boolean => {
 	const route = routeUnderV0(pathname);
 	return route !== null && callAt(APP_CHANGES, method, route) !== undefined;
 };
-
-/** What the app's changes' token may carry, as the auth Worker makes it (`apps/auth/src/changes.ts`). */
-const CHANGE_SCOPES = [
-	"error_tracking:write",
-	"feature_flag:write",
-	// Cohorts and a static one's people; a person erased, confirmed on the page.
-	"cohort:write",
-	"person:write",
-	// Experiments made and run.
-	"experiment:write",
-	// Insights saved and dashboards kept.
-	"insight:write",
-	"dashboard:write",
-	// A change request decided by an approver, and commented on by whoever reads the record (§5.45).
-	"change_request:write",
-	"activity_log:read",
-	// A slot's props edited by hand in the props editor, as drafts a person approves (§5.67).
-	"slot_draft:write",
-] as const;
 
 /**
  * A person's template, by what their token carries (API.md §3.2): full
@@ -269,7 +251,7 @@ export async function appChangerOf(request: Request, oauth: OAuthResource): Prom
 	if (!claims?.sub || claims.purpose !== "app_change") return null;
 	const granted = (typeof claims.scope === "string" ? claims.scope : "").split(" ");
 	const full = granted.includes(FULL_ACCESS);
-	const scopes = CHANGE_SCOPES.filter((scope) => granted.includes(scope));
+	const scopes = APP_CHANGE_SCOPES.filter((scope) => granted.includes(scope));
 	return {
 		id: `oauth:${claims.sub}`,
 		label: typeof claims.name === "string" && claims.name !== "" ? claims.name : "a person",

@@ -44,39 +44,28 @@
  *   while it lasts.
  */
 
-import { APP_CHANGES, callAt } from "@plovent/api/app-calls";
+import { APP_CHANGE_SCOPES, APP_CHANGES, callAt } from "@plovent/api/app-calls";
 import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
-import { capOf, DECIDE, EDIT_PROPS, FULL } from "./scopes.ts";
+import { capOf, FULL } from "./scopes.ts";
 import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
 /** A change's body, at most: a flag's rules, an experiment's metrics or an insight's SQL, as a question's is. */
 const MAX_BODY = 64 * 1024;
 
-/** What a change's token may carry, each only where the person holds it. */
+/**
+ * What a change's token may carry, each only where the person holds it:
+ * the app's changes' scopes, which the API takes (`@plovent/api/app-calls`),
+ * and full access, which it reads apart, as the person's template.
+ */
 export const CHANGE_SCOPES = [
-	"error_tracking:write",
-	"feature_flag:write",
+	...APP_CHANGE_SCOPES.slice(0, 2),
+	// Where the scopes have always put it, so a token and the page's list read as they did.
 	FULL,
-	// Cohorts made, changed and deleted, and a static one's people (FLAGS.md §5).
-	"cohort:write",
-	// A person erased (API.md §7.4): only a cap holding everything holds it (`capOf`).
-	"person:write",
-	// Experiments made and run (API.md §5.39).
-	"experiment:write",
-	// Insights saved and dashboards kept (API.md §5.28).
-	"insight:write",
-	"dashboard:write",
-	// A change request decided by an approver, and commented on by whoever reads the record (§5.45).
-	DECIDE,
-	"activity_log:read",
-	// A slot's props edited by hand in the props editor, as drafts a person approves (§5.67).
-	EDIT_PROPS,
-	// Local development counted or left out: the project's test account filters (§5.16).
-	"project:write",
+	...APP_CHANGE_SCOPES.slice(2),
 ] as const;
 
 /** The change a route under `/v0` is, by its path (`@plovent/api/app-calls`): undefined where it is none. */

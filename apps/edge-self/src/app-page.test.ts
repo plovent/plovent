@@ -402,6 +402,17 @@ describe("the app's token for changes", () => {
 		});
 	});
 
+	it("carries project:write, for the Install page's local development switch (§5.16)", async () => {
+		const owner = await token({
+			...CHANGER,
+			scope: "project:write feature_flag:write full_access",
+		});
+		expect(await appChangerOf(at(owner, "PATCH", "/v0/project/settings"), oauth)).toMatchObject({
+			scopes: ["feature_flag:write", "project:write"],
+			template: "full_access",
+		});
+	});
+
 	it("names the API token its person signed in as, where the auth Worker says one (§5.45)", async () => {
 		const signedIn = await token({
 			...CHANGER,

@@ -100,6 +100,34 @@ export const APP_READS: readonly AppCall[] = [
 ];
 
 /**
+ * The scopes the app's changes' token may carry (`purpose: "app_change"`),
+ * each only where the person holds it: what the auth Worker puts in it
+ * (`apps/auth/src/changes.ts`, with full access beside them) and what the
+ * API takes from it (`apps/edge-self/src/app-page.ts`), named once here so
+ * neither drops one the other sends.
+ */
+export const APP_CHANGE_SCOPES = [
+	"error_tracking:write",
+	"feature_flag:write",
+	// Cohorts made, changed and deleted, and a static one's people (FLAGS.md §5).
+	"cohort:write",
+	// A person erased (API.md §7.4), confirmed on the page.
+	"person:write",
+	// Experiments made and run (§5.39).
+	"experiment:write",
+	// Insights saved and dashboards kept (§5.28).
+	"insight:write",
+	"dashboard:write",
+	// A change request decided by an approver, and commented on by whoever reads the record (§5.45).
+	"change_request:write",
+	"activity_log:read",
+	// A slot's props edited by hand in the props editor, as drafts a person approves (§5.67).
+	"slot_draft:write",
+	// Local development counted or left out: the project's test account filters (§5.16).
+	"project:write",
+] as const;
+
+/**
  * What the app changes, with a token of its own (`purpose: "app_change"`):
  * an issue's status or severity, an issue diagnosed again, a flag turned
  * on or off, made, changed, deleted or rolled out, an experiment through its
