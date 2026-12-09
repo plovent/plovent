@@ -100,6 +100,7 @@ import {
 	SqlOutboxTables,
 } from "./outbox.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
+import { REPEATABLE_CALLS } from "./repeat.ts";
 import { type RuleKind, ruleOrder, type StoredRule } from "./rules.ts";
 import {
 	isKind,
@@ -2377,44 +2378,11 @@ export class IssuesDO<Env = Cloudflare.Env>
 		return this.project().cloudflareOccurrences(query);
 	}
 
-	// Safe to run again where the runtime cannot tell a call arrived: `link`,
-	// which answers an event it linked before with its issue, counting nothing
-	// again, and reads. Not the claims (a diagnosis's, a Cloudflare delivery's),
-	// whose second run would find the first's claim and refuse.
+	// Safe to run again where the runtime cannot tell a call arrived, and
+	// tried again by the stubs on a transient fault (`repeat.ts`).
 	static {
 		const p = this.prototype;
-		retryable(
-			p.link,
-			p.projectBuckets,
-			p.issueOfFingerprint,
-			p.getIssue,
-			p.listIssues,
-			p.fingerprints,
-			p.overrides,
-			p.live,
-			p.incidents,
-			p.issueHour,
-			p.drift,
-			p.spikeEvents,
-			p.activitySessions,
-			p.occurrenceSessions,
-			p.spikeConfig,
-			p.thresholdConfig,
-			p.rules,
-			p.framesFor,
-			p.symbolSets,
-			p.symbolSet,
-			p.releases,
-			p.release,
-			p.releaseByHash,
-			p.batchGetFrames,
-			p.cloudflareConnection,
-			p.diagnosisConfig,
-			p.diagnosis,
-			p.diagnosisDay,
-			p.alertException,
-			p.cloudflareOccurrences,
-		);
+		retryable(...REPEATABLE_CALLS.map((name) => p[name]));
 	}
 }
 

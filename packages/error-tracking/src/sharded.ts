@@ -49,6 +49,7 @@ import {
 } from "./lifecycle.ts";
 import { MapOutboxTables } from "./outbox.ts";
 import { isRest, pastLimit } from "./overlimit.ts";
+import { repeating } from "./repeat.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import type { StoredRule } from "./rules.ts";
 import {
@@ -703,7 +704,8 @@ export function objectIssueStore(
 	namespace: DurableObjectNamespace<IssuesDO>,
 	project: string,
 ): IssueStore {
-	const stub = () => namespace.getByName(projectObjectName(project));
+	// Each call's stub, its repeatable calls tried again on a transient fault (`repeat.ts`).
+	const stub = () => repeating(() => namespace.getByName(projectObjectName(project)));
 	const projectCalls: ProjectObject = {
 		settleNotices: async (asks, now) =>
 			(await stub().settleNotices(structuredClone([...asks]), now)) as NoticesSettled,
@@ -814,7 +816,9 @@ export function objectIssueStore(
 	return shardedIssueStore({
 		project: projectCalls,
 		shard: (slot) =>
-			namespace.getByName(shardName(project, slot, ISSUE_SHARDS)) as unknown as ShardCalls,
+			repeating(() =>
+				namespace.getByName(shardName(project, slot, ISSUE_SHARDS)),
+			) as unknown as ShardCalls,
 		shards: ISSUE_SHARDS,
 		memory: memoryOf(namespace, project),
 		name: project,
