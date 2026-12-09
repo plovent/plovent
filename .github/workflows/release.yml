@@ -51,7 +51,11 @@ jobs:
       - name: Pack and check
         run: node --experimental-strip-types --no-warnings scripts/release-site-packages.ts --dry-run
 
+      # Verbose, so a refused OIDC exchange says why: at its default level npm
+      # only answers ENEEDAUTH, as the first run by trusted publishing did.
       - name: Publish
+        env:
+          NPM_CONFIG_LOGLEVEL: verbose
         run: |
           for name in browser worker vite astro openfeature; do
             version=$(node -p "require('./packages/$name/package.json').version")
