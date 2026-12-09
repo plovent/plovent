@@ -32,7 +32,8 @@ export const SCOPES: readonly string[] = [...API_SCOPES, FULL, OFFLINE];
 /**
  * The app's own writes, which a person's cap may hold beside what OAuth
  * offers, and OAuth never offers: managing the project's proxy secrets in
- * the app (API.md §8), which the API asks both of. Granted to no assistant:
+ * the app (API.md §8), which the API asks both of, and counting local
+ * development or leaving it out (§5.16, `project:write`). Granted to no assistant:
  * the consent page and every token OAuth issues leave them out.
  */
 export const APP_WRITES: readonly Scope[] = ["token:write", "project:write"];

@@ -94,6 +94,9 @@ export const APP_READS: readonly AppCall[] = [
 	// page and its versions.
 	{ method: "GET", path: /^\/pages(\/sections)?$/ },
 	{ method: "GET", path: new RegExp(`^/pages/${PAGE}(/versions)?$`) },
+	// The project's settings (§5.16): whether local development is left out, which the pages and
+	// the Install page's switch say.
+	{ method: "GET", path: /^\/project\/settings$/ },
 ];
 
 /**
@@ -134,6 +137,13 @@ export const APP_CHANGES: readonly AppChange[] = [
 		fields: ["person_ids", "distinct_ids"],
 	},
 	{ method: "POST", path: /^\/persons\/erase$/, fields: ["distinct_id"] },
+	// Local development counted or left out (§5.16), with `project:write`: the test account filters
+	// alone, never the rest of the settings.
+	{
+		method: "PATCH",
+		path: /^\/project\/settings$/,
+		fields: ["test_account_filters", "test_account_filters_default_checked"],
+	},
 	// A flag made, changed or deleted, its rollout widened or narrowed, and its guardrails set
 	// (FLAGS.md §5, API.md §5.45).
 	{

@@ -75,6 +75,8 @@ export const CHANGE_SCOPES = [
 	"activity_log:read",
 	// A slot's props edited by hand in the props editor, as drafts a person approves (§5.67).
 	EDIT_PROPS,
+	// Local development counted or left out: the project's test account filters (§5.16).
+	"project:write",
 ] as const;
 
 /** The change a route under `/v0` is, by its path (`@plovent/api/app-calls`): undefined where it is none. */

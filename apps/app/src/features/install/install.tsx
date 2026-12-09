@@ -1,20 +1,25 @@
 /**
  * Getting events in: where a site sends them and with what token, the
- * project's proxy secrets, and whether any events are arriving.
+ * project's proxy secrets, whether local development is counted, and
+ * whether any events are arriving.
  */
 
+import { Banner } from "@cloudflare/kumo/components/banner";
 import { ClipboardText } from "@cloudflare/kumo/components/clipboard-text";
 import { Link } from "@cloudflare/kumo/components/link";
+import { Switch } from "@cloudflare/kumo/components/switch";
 import { Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 
 import { Card } from "../../components/cards.tsx";
+import { LOCAL_HOSTS, useCountLocal } from "../../components/local-development.tsx";
 import { LineChart } from "../../components/line-chart.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Placeholder } from "../../components/states.tsx";
-import { DEPLOYMENT } from "../../lib/api.ts";
+import { DEPLOYMENT, mayChange } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
-import { answer } from "../../lib/queries.ts";
+import { leavesOutLocal } from "../../lib/local.ts";
+import { answer, settings } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { ProxySecrets } from "./proxy-secrets.tsx";
 
@@ -68,6 +73,11 @@ export function Install() {
 						</Asked>
 					</Stack>
 				</Card>
+				<Card title="Local development" wide>
+					<Asked fallback={<Placeholder height="kpi" />}>
+						<LocalDevelopment />
+					</Asked>
+				</Card>
 				<Card title="Arriving" wide>
 					<Asked fallback={<Placeholder height="chart" />}>
 						<Arriving />
@@ -89,6 +99,37 @@ function Field({ label, value }: { label: string; value: string }) {
 	);
 }
 
+/**
+ * Whether the project counts its site tried on a development host: left out
+ * by default, as test traffic, so testing is never counted as visitors.
+ */
+function LocalDevelopment() {
+	const project = useProject();
+	const { data: known } = useSuspenseQuery(settings(project.id));
+	const counting = useCountLocal(project.id);
+	const counted = !leavesOutLocal(known);
+	return (
+		<Stack gap="m">
+			<Switch
+				label="Count events from local development"
+				checked={counted}
+				disabled={counting.isPending || !mayChange("project:write")}
+				transitioning={counting.isPending}
+				onCheckedChange={(count) => counting.mutate({ known, count })}
+			/>
+			<Text variant="small" tone="muted">
+				Events from {LOCAL_HOSTS} are test traffic, left out of every count until you count them
+				here: useful while you build, and best left out once your site is live. Each question can
+				still ask with them or without them.
+			</Text>
+			{counting.isError && (
+				<Banner variant="error" title="Not changed" description={counting.error.message} />
+			)}
+		</Stack>
+	);
+}
+
+/** Every event arriving, local development's too: whether the site sends, not what it counts. */
 function Arriving() {
 	const project = useProject();
 	const { data } = useSuspenseQuery(
@@ -97,6 +138,7 @@ function Arriving() {
 			series: [{ event: null, math: "total" }],
 			interval: "hour",
 			window: { from: "-24h" },
+			filter_test_accounts: false,
 		}),
 	);
 	const line = data.results?.series[0];

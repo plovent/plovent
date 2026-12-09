@@ -54,6 +54,7 @@ describe("a person's cap as it stands today", () => {
 			"change_request:write",
 			"activity_log:read",
 			"slot_draft:write",
+			"project:write",
 		]);
 	});
 
@@ -74,7 +75,7 @@ describe("a person's cap as it stands today", () => {
 			expect(changesOf({ scopes: text }), text).not.toContain("person:write");
 		}
 		const three = ["query:read", "feature_flag:write", FULL, ...APP_WRITES, OFFLINE].join(" ");
-		expect(changesOf({ scopes: three })).toEqual(["feature_flag:write", FULL]);
+		expect(changesOf({ scopes: three })).toEqual(["feature_flag:write", FULL, "project:write"]);
 	});
 
 	it("reads a cap stored before the mark as everything only where everything had been given it", () => {
@@ -102,7 +103,7 @@ describe("a person's cap as it stands today", () => {
 		expect(capOf(editor.join(" "))).toEqual(editor);
 		const viewer = ["query:read", "project:read", ...APP_WRITES, FULL, OFFLINE];
 		expect(capOf(viewer.join(" "))).toEqual(viewer);
-		expect(changesOf({ scopes: viewer.join(" ") })).toEqual([FULL]);
+		expect(changesOf({ scopes: viewer.join(" ") })).toEqual([FULL, "project:write"]);
 		// And as Access and a token's sign-in stored the same scopes, neither naming the app's
 		// writes before full access: what is stored, until the next sign-in stores it marked.
 		for (const stored of [

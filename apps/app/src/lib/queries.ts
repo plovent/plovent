@@ -7,6 +7,7 @@ import {
 	latestFindings,
 	discover,
 	eventsToday,
+	projectSettings,
 	estimateSavedExperiment,
 	experimentActivity,
 	experimentGuardrails,
@@ -52,6 +53,7 @@ import {
 	listPageSections,
 	listPageVersions,
 } from "./api.ts";
+import { localTraffic } from "./local.ts";
 
 /** What the deployment has: read once a session, as it changes with a deploy. */
 export const discovery = () =>
@@ -104,7 +106,11 @@ export const agents = () =>
 		staleTime: 0,
 	});
 
-/** Whether the project has had an event, ever: of every kind, by week, from its first. */
+/**
+ * Whether the project has had an event, ever: of every kind, by week, from
+ * its first, local development's too, so a site tried only on `localhost`
+ * has had its first event, and the pages say why they count none of it.
+ */
 export const everSent = (project: string) =>
 	queryOptions({
 		...answer(project, {
@@ -112,8 +118,27 @@ export const everSent = (project: string) =>
 			series: [{ event: null, math: "total" }],
 			interval: "week",
 			window: { from: "all" },
+			filter_test_accounts: false,
 		}),
 		select: (data) => (data.results?.series[0]?.total ?? 0) > 0,
+	});
+
+/** The project's settings: they change by hand, here or by an agent. */
+export const settings = (project: string) =>
+	queryOptions({
+		queryKey: ["settings", project],
+		queryFn: ({ signal }) => projectSettings(project, signal),
+		staleTime: 60_000,
+	});
+
+/** The last week's events from local development, and every other, whatever the project leaves out. */
+export const localEvents = (project: string) =>
+	queryOptions({
+		...answer(project, localTraffic),
+		select: (data) => ({
+			local: data.results?.series[0]?.total ?? 0,
+			others: data.results?.series[1]?.total ?? 0,
+		}),
 	});
 
 /** The project's events today, as its ingest counts them: asked again while the first steps wait. */

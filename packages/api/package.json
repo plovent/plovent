@@ -8,7 +8,8 @@
     "./schema": "./src/schema.ts",
     "./experiments": "./src/experimentschema.ts",
     "./scopes": "./src/scopes.ts",
-    "./app-calls": "./src/app-calls.ts"
+    "./app-calls": "./src/app-calls.ts",
+    "./test-accounts": "./src/test-accounts.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

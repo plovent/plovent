@@ -579,6 +579,8 @@ describe("the app's changes", () => {
 			"full_access",
 			"insight:write",
 			"person:write",
+			// Local development counted or left out (§5.16), one of the app's own writes.
+			"project:write",
 			// The props editor, which `admin` holds as everything does (§5.67).
 			"slot_draft:write",
 		]);
@@ -937,6 +939,7 @@ describe("a cap that holds everything, in the app", () => {
 		"full_access",
 		"insight:write",
 		"person:write",
+		"project:write",
 		"slot_draft:write",
 	];
 	/** The three a cap was read as everything by, until 2026-11-12, beside a read and a write. */
@@ -978,9 +981,9 @@ describe("a cap that holds everything, in the app", () => {
 		// Each write's read with it, as the API reads a write, and no other.
 		expect(await reads(go)).toEqual(["feature_flag:read", "project:read", "query:read"]);
 		// No issue's write, which it was never given, and no erasure.
-		expect(await changes(go)).toEqual(["feature_flag:write", "full_access"]);
+		expect(await changes(go)).toEqual(["feature_flag:write", "full_access", "project:write"]);
 		expect(await (await go("/")).text()).toContain(
-			'<meta name="plovent-changes" content="feature_flag:write full_access" />',
+			'<meta name="plovent-changes" content="feature_flag:write full_access project:write" />',
 		);
 		// What the two are for is theirs still.
 		expect((await go("/v0/tokens", { headers: same })).status).toBe(200);
@@ -1001,7 +1004,7 @@ describe("a cap that holds everything, in the app", () => {
 			"query:read feature_flag:read project:read feature_flag:write full_access token:write project:write",
 		);
 		expect(await reads(keeper)).toEqual(["feature_flag:read", "project:read", "query:read"]);
-		expect(await changes(keeper)).toEqual(["feature_flag:write", "full_access"]);
+		expect(await changes(keeper)).toEqual(["feature_flag:write", "full_access", "project:write"]);
 		expect((await keeper("/v0/tokens", { headers: same })).status).toBe(200);
 
 		// A token on the `admin` template: everything, marked so.
@@ -1093,7 +1096,7 @@ describe("a cap that holds everything, in the app", () => {
 		const viewer = "query:read project:read token:write project:write full_access offline_access";
 		await store(user.id, viewer);
 		expect(await reads(go)).toEqual(["project:read", "query:read"]);
-		expect(await changes(go)).toEqual(["full_access"]);
+		expect(await changes(go)).toEqual(["full_access", "project:write"]);
 		// And put right by whoever runs the deployment: the mark, added to what is stored, as
 		// the README's statement adds it.
 		await env.AUTH_DB.prepare("UPDATE user SET scopes = scopes || ' *' WHERE id = ?")

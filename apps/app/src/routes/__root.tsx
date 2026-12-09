@@ -32,6 +32,7 @@ import {
 } from "@tanstack/react-router";
 
 import { Commands } from "../components/command-palette.tsx";
+import { useLocalNotice } from "../components/local-development.tsx";
 import { AppFrame } from "../components/shell.tsx";
 import { Failed } from "../components/states.tsx";
 import { ACCOUNT, DEPLOYMENT } from "../lib/api.ts";
@@ -85,6 +86,8 @@ function Root() {
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
 	const { data: noWayIn } = useQuery(waysIn());
+	// Local development left out where it is all there is, or counted beside a live site's.
+	const local = useLocalNotice(project.id);
 	const projects = data.projects ?? [{ id: project.id, name: project.name ?? project.id }];
 	const under = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
 	const chooseProject = (id: string) => {
@@ -165,7 +168,9 @@ function Root() {
 							</Banner.Action>
 						}
 					/>
-				) : null
+				) : (
+					local
+				)
 			}
 		>
 			{/*

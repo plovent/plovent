@@ -33,6 +33,7 @@ import { checkFilters } from "./filters.ts";
 import { type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
 import { type ProjectSettingsRequest, Question } from "./schema.ts";
 import { type SlotCheckSettings, slotCheckSettingsOf } from "./slotgates.ts";
+import { LOCAL_DEVELOPMENT_FILTER } from "./test-accounts.ts";
 import type { Clock } from "./time.ts";
 
 /** The project's settings, as a question reads them. */
@@ -216,12 +217,7 @@ function revenueAnalyticsOf(stored: unknown): RevenueAnalytics {
  * Set to `[]`, a project excludes nothing.
  */
 export const DEFAULT_TEST_ACCOUNT_FILTERS: readonly unknown[] = Object.freeze([
-	{
-		type: "event",
-		key: "$host",
-		operator: "not_regex",
-		value: "^((.+\\.)?localhost|.+\\.test|127\\.0\\.0\\.1|\\[::1\\]|::1)(:\\d+)?$",
-	},
+	LOCAL_DEVELOPMENT_FILTER,
 ]);
 
 /**

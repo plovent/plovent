@@ -86,6 +86,8 @@ import type {
 	Paths,
 	PathsAnswer,
 	PrincipalList,
+	ProjectSettings,
+	ProjectSettingsRequest,
 	PropertyList,
 	Retention,
 	RetentionAnswer,
@@ -137,6 +139,7 @@ export const mayChange = (
 		| "insight:write"
 		| "dashboard:write"
 		| "change_request:write"
+		| "project:write"
 		| "full_access",
 ) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
@@ -232,6 +235,21 @@ export const discover = (signal?: AbortSignal) => call<Discovery>("", { signal }
 /** A question about one project (API.md §5). */
 export const ask = <Q extends Question>(project: string, question: Q, signal?: AbortSignal) =>
 	call<AnswerTo<Q>>("/query", { project, body: question, signal });
+
+export type Settings = v.InferOutput<typeof ProjectSettings>;
+/** What the app changes of the settings: the test account filters alone (`@plovent/api/app-calls`). */
+export type TestAccountsChange = Pick<
+	v.InferInput<typeof ProjectSettingsRequest>,
+	"test_account_filters" | "test_account_filters_default_checked"
+>;
+
+/** The project's settings (API.md §5.16). */
+export const projectSettings = (project: string, signal?: AbortSignal) =>
+	call<Settings>("/project/settings", { project, signal });
+
+/** The project's test account filters changed, the rest of its settings kept. */
+export const changeTestAccounts = (project: string, change: TestAccountsChange) =>
+	call<Settings>("/project/settings", { project, body: change, method: "PATCH" });
 
 /** The project's events, busiest in the last 30 days first, as pickers list them (API.md §4.2). */
 export const listEvents = async (project: string, signal?: AbortSignal) =>
