@@ -1,6 +1,6 @@
 {
   "name": "@plovent/openfeature",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Experiments on flags Plovent does not keep: Cloudflare Flagship's Workers binding, or any OpenFeature provider, decides who sees which variant, and each of those decisions is sent to Plovent as an exposure for its experiment questions to measure.",
   "keywords": [
     "analytics",

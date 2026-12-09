@@ -1,5 +1,10 @@
 # @plovent/vite
 
+## 0.1.1
+
+- **Licence:** still Apache-2.0, now licensed by Principle Stash Inc., which the package names as its author and its `LICENSE` and `NOTICE` name as the licensor.
+- **Dependencies:** `@plovent/browser` and `@plovent/worker` 0.1.1.
+
 ## 0.1.0
 
 The first release.

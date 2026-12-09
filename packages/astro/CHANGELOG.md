@@ -1,5 +1,10 @@
 # @plovent/astro
 
+## 0.1.1
+
+- **Licence:** still Apache-2.0, now licensed by Principle Stash Inc., which the package names as its author and its `LICENSE` and `NOTICE` name as the licensor.
+- **Dependencies:** `@plovent/vite` and `@plovent/worker` 0.1.1.
+
 ## 0.1.0
 
 The first release.
@@ -32,5 +37,4 @@ The first release.
   visitor; `snapshot()`, the visitor's own, which makes the page theirs; each had only when a
   page asks. `<Exposure flag>` renders from the view and reports the visitor's own decision,
   their head's, in the browser where the page shows a variant.
-- **The `plovent` command** (`plovent types`, `plovent brand`): `@plovent/vite`'s, named by this
   package too, so `pnpm exec plovent` runs in a site that has `@plovent/astro` alone.

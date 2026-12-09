@@ -1,5 +1,10 @@
 # @plovent/browser
 
+## 0.1.1
+
+- **Licence:** still Apache-2.0, now licensed by Principle Stash Inc., which the package names as its author and its `LICENSE` and `NOTICE` name as the licensor.
+- **Session replay:** rrweb's recorder 2.2.2, from 2.1.6, bundled as before.
+
 ## 0.1.0
 
 The first release.

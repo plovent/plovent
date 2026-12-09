@@ -1,6 +1,6 @@
 {
   "name": "@plovent/worker",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Plovent in a site's own Cloudflare Worker: which visitor each request serves, set on its span for Cloudflare's Issues and traces; a returning visitor's flags written into the page; and each response's Ray ID named for session recordings.",
   "keywords": [
     "analytics",
