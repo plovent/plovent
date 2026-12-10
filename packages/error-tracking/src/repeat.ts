@@ -99,18 +99,20 @@ export function repeating<T extends object>(
 	open: () => T,
 	wait?: (ms: number) => Promise<void>,
 ): T {
-	type Calls = Record<string | symbol, (...args: unknown[]) => Promise<unknown>>;
+	type Call = (...args: unknown[]) => Promise<unknown>;
+	// Called as `stub.name(...)` is: a stub answers every name, `bind` too, as a remote call.
+	const call = (stub: T, name: string | symbol, args: unknown[]) =>
+		Reflect.apply(Reflect.get(stub, name) as Call, stub, args) as Promise<unknown>;
 	const first = open();
 	return new Proxy(first, {
 		get(target, name) {
 			const own: unknown = Reflect.get(target, name);
 			if (typeof own !== "function") return own;
-			// Called as `stub.name(...)` is: a stub answers every name, `bind` too, as a remote call.
 			if (typeof name !== "string" || !REPEATABLE.has(name)) {
-				return (...args: unknown[]) => (target as Calls)[name](...args);
+				return (...args: unknown[]) => call(target, name, args);
 			}
 			return (...args: unknown[]) =>
-				again((attempt) => ((attempt === 0 ? target : open()) as Calls)[name](...args), wait);
+				again((attempt) => call(attempt === 0 ? target : open(), name, args), wait);
 		},
 	});
 }
