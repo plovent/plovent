@@ -5,7 +5,7 @@
  * project's issues listed whole through a shard's passing fault.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { again, CALL_ATTEMPTS, isTransient, REPEATABLE_CALLS, repeating } from "./repeat.ts";
 import { ISSUE_SHARDS } from "./shards.ts";
 import { IssuesDO } from "./store.ts";
@@ -48,6 +48,23 @@ describe("again", () => {
 		expect(answer).toBe("listed");
 		expect(calls).toBe(CALL_ATTEMPTS);
 		expect(waits).toEqual([99, 198]);
+	});
+
+	it("says in the log what a recovered call came through, and nothing for a clean one", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			let calls = 0;
+			await again(async () => (++calls === 1 ? Promise.reject(reset()) : "listed"), noWait);
+			await again(async () => "listed", noWait);
+			expect(warn.mock.calls).toEqual([
+				[
+					"issues call recovered on try 2",
+					["Internal error in Durable Object storage caused object to be reset."],
+				],
+			]);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 
 	it("throws the last fault once the attempts are spent", async () => {

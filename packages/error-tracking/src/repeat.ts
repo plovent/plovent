@@ -74,17 +74,25 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * A call made again while it fails transiently, up to `CALL_ATTEMPTS` in
  * all, waiting a random time up to 100 ms, then 200 ms, between; `attempt`
  * says which try this is, from 0. Any other failure, or the last, is thrown.
+ * A call that succeeds after a fault says so in the Worker's log, with the
+ * fault, so the logs show what the retry saved a page from.
  */
 export async function again<T>(
 	call: (attempt: number) => Promise<T>,
 	wait: (ms: number) => Promise<void> = sleep,
 	random: () => number = Math.random,
 ): Promise<T> {
+	const faults: string[] = [];
 	for (let attempt = 0; ; attempt++) {
 		try {
-			return await call(attempt);
+			const answer = await call(attempt);
+			if (faults.length > 0) {
+				console.warn(`issues call recovered on try ${attempt + 1}`, faults);
+			}
+			return answer;
 		} catch (error) {
 			if (attempt + 1 >= CALL_ATTEMPTS || !isTransient(error)) throw error;
+			faults.push(error instanceof Error ? error.message : String(error));
 			await wait(Math.floor(random() * BASE_WAIT_MS * 2 ** attempt));
 		}
 	}
