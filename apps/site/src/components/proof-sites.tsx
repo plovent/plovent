@@ -52,6 +52,17 @@ export function ProofSites({
 					<span className="font-display font-medium tracking-head">obrigado.dev</span>
 				</a>
 			</li>
+			<li>
+				<a
+					className={link}
+					href="https://biochrome.design"
+					data-plovent-no-autocapture={onVisit !== undefined || undefined}
+					onClick={(event) => onVisit?.("biochrome.design", event.currentTarget)}
+				>
+					<img className="size-6" src="/biochrome-mark.webp" alt="" width={24} height={24} />
+					<span className="font-display font-medium tracking-head">biochrome.design</span>
+				</a>
+			</li>
 			<li className="text-small text-muted">{thisPage}</li>
 		</ul>
 	);
