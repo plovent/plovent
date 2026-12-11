@@ -32,7 +32,7 @@ The near-term goal is one workflow done well: sites and apps built with Vite on 
 
 After the loop, in no promised order:
 
-- **Links and attribution.** Campaign links on custom domains and click ids carried from the visit to signup, activation and revenue, with stated attribution windows and first- and last-touch rules.
+- **Links and attribution.** Much of the ground is built: every visit records where it came from (UTM tags, referrer, channel type) and the ad click id it carried; a person keeps their first and latest touch; ad spend is read against the visits and revenue it sent, within the same session (API.md §5.64); and conversions are sent on to Meta, Google Ads, Microsoft Advertising and OpenAI (§5.63). Next: an attribution answer that credits a signup or sale to the visits that led to it, across sessions and days, within a stated window (90 days unless a project says otherwise), under first touch, last touch, linear, time decay and position based side by side; and campaign links that redirect from the deployment or the site's own domain, count each click, and can be a breakdown of that answer. Later: links on a short domain of their own, and a per-click id as an opt-in.
 - **Search and SEO.** Search Console's clicks, impressions and positions beside the site's own analytics, and technical checks (canonical URLs, redirects, indexability, sitemaps, structured data). Search Console's query data is aggregate: no join from a search keyword to an individual visitor is made.
 - **The parked products**, each as its workflow is validated on a live deployment.
 - **Live reactions for events other than errors**, by the urgent path below.
