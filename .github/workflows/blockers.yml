@@ -1,0 +1,80 @@
+# Asks weekly whether a content blocker's default list now blocks an address
+# the browser client or the beacon asks for (scripts/check-blockers.ts), and
+# opens an issue when one does. On 2026-12-13 EasyPrivacy, on by default in
+# uBlock Origin, Brave and AdGuard, was found blocking every event the client
+# sent, through a site's own first-party path too, and nothing had said so.
+# The lists change every few days and name new paths as they meet them.
+#
+# It fetches the lists from their makers (some 50 MB) and needs no secret.
+
+name: Blockers
+
+on:
+  schedule:
+    # Mondays, 06:17 UTC.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: blockers
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Node the repository pins (package.json's devEngines). The script imports nothing installed.
+      - id: node
+        run: echo "version=$(node -p "require('./package.json').devEngines.runtime.version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+
+      - name: Ask the lists
+        id: ask
+        run: |
+          set -o pipefail
+          node --experimental-strip-types --no-warnings scripts/check-blockers.ts 2>&1 | tee "$RUNNER_TEMP/answer.txt"
+
+      - name: Say what they answered
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/answer.txt" ] || exit 0
+          { echo '```'; cat "$RUNNER_TEMP/answer.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open an issue on a block
+        if: failure() && steps.ask.conclusion == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="A content blocker's list blocks an address the browser client asks for"
+          grep -A5 '^BLOCKED' "$RUNNER_TEMP/answer.txt" > "$RUNNER_TEMP/blocked.txt" || tail -n 20 "$RUNNER_TEMP/answer.txt" > "$RUNNER_TEMP/blocked.txt"
+          # The same block is said once: a week's run adds to an open issue only what it has not said.
+          mark="blocked-$(grep '^BLOCKED' "$RUNNER_TEMP/blocked.txt" | sha256sum | cut -c1-16)"
+          {
+            echo "\`scripts/check-blockers.ts\` matched what the browser client and the beacon ask for against the blockers' default lists, and these are blocked. A visitor with that blocker sends nothing there. Move the path in the code (\`PATHS\` in the script names where each is), keep the old one answering on the deployment, and run the script again."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/blocked.txt"
+            echo '```'
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "<!-- $mark -->"
+          } > "$RUNNER_TEMP/body.md"
+          number=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            gh issue create --title "$title" --label bug --body-file "$RUNNER_TEMP/body.md"
+          elif ! gh issue view "$number" --json body,comments --jq '.body, .comments[].body' | grep -q "$mark"; then
+            gh issue comment "$number" --body-file "$RUNNER_TEMP/body.md"
+          else
+            echo "Issue #$number already says this."
+          fi

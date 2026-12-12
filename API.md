@@ -1076,7 +1076,14 @@ client and the beacon ask for, only that one and the beacon's former
 `/beacon.js` were blocked. A client of 0.2.1 sent to a deployment from before
 is answered 404 there, and sends the same batch to PostHog's path at once and
 for the rest of the page, so a site may move first. PostHog's SDKs keep
-PostHog's path; posthog-js's own `/i/v0/e/` is on EasyPrivacy too.
+PostHog's path; posthog-js's own `/i/v0/e/` is on EasyPrivacy too. The lists
+change every few days, so `scripts/check-blockers.ts` matches every address
+the client and the beacon ask for, on a site's own `/_p` and from the
+deployment, against them as they stand, and `.github/workflows/blockers.yml`
+runs it each Monday and opens an issue on a block. A filter that names no
+address and blocks a whole kind of request to another site passes it, as
+EasyPrivacy's `*$ping,third-party` does a recording's last part sent by
+`sendBeacon` straight to the deployment: what a site's own `/_p` is for.
 
 **Public ingest's limits [built]**, since 2026-10-16. A project token ships
 in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
