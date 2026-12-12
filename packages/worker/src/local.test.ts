@@ -31,6 +31,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
 	cookielessIdOf,
+	countingOf,
 	isBotRequest,
 	localFlags,
 	pageFactsOf,
@@ -259,7 +260,11 @@ async function server(
 	return v3Records(evaluation.flags);
 }
 
-const feedOf = (definitions: Definitions, carryKey?: string) =>
+const feedOf = (
+	definitions: Definitions,
+	carryKey?: string,
+	beforeAnswer: "hash" | "by_country" = "hash",
+) =>
 	readLocalFeed(
 		JSON.parse(
 			JSON.stringify(
@@ -268,7 +273,7 @@ const feedOf = (definitions: Definitions, carryKey?: string) =>
 					timezone: "UTC",
 					weekStart: "sunday",
 					carryKey,
-					consent: consentRuleOf(null, true),
+					consent: consentRuleOf(null, true, "count", null, null, null, beforeAnswer),
 				}),
 			),
 		),
@@ -552,7 +557,10 @@ describe("a page's flags, decided from the local flags feed", () => {
 			"108": { mode: "control", control: "control" },
 			"109": { mode: "visit_days", control: "control" },
 		});
-		const plain = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		// A project counting by country before an answer, Germany read strictly.
+		const plain = feedOf(definitions, undefined, "by_country") as NonNullable<
+			ReturnType<typeof feedOf>
+		>;
 		const feed = {
 			...plain,
 			cookieless: { mode: 2, salts: await projectSaltsFor(store, "site", NOW), strict: ["DE"] },
@@ -631,11 +639,75 @@ describe("a page's flags, decided from the local flags feed", () => {
 		expect(strictlyHeld(feed, "GB").toSorted((a, b) => a - b)).toEqual([107, 108, 109]);
 		expect(strictlyHeld(feed, "GB", "countcookie-00000001")).toEqual([]);
 		expect(strictlyHeld(plain, "DE")).toEqual([]);
+		// A project counting as PostHog's cookieless mode does, the default, holds no one for where
+		// they are: its feed names no strict country, and everyone is a visitor by the hash.
+		const hashed = {
+			...(feedOf(definitions) as typeof plain),
+			cookieless: { mode: 2, salts: await projectSaltsFor(store, "site", NOW), strict: [] },
+		} as typeof plain;
+		for (const country of ["DE", "FR", "US", "BE", "GB", null]) {
+			expect(strictlyHeld(hashed, country), String(country)).toEqual([]);
+		}
 	});
 
-	it("counts a cookieless visitor as ingest and /flags do: by the count cookie, the cut address, or none", async () => {
+	it("counts everyone by the whole address's daily hash where the project counts as PostHog's cookieless mode does, as ingest and /flags do", async () => {
 		const store = new MemoryCookielessStore();
 		const plain = feedOf(definitionsOf(flagsFor(1), {})) as NonNullable<ReturnType<typeof feedOf>>;
+		const feed = {
+			...plain,
+			cookieless: { mode: 2, salts: await projectSaltsFor(store, "site", NOW), strict: [] },
+		} as typeof plain;
+		const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/141.0.0.0 Safari/537.36";
+		const page = (ip: string) => {
+			const request = new Request("https://www.shop.example/", {
+				headers: { "cf-connecting-ip": ip, "user-agent": UA },
+			});
+			Object.defineProperty(request, "cf", { value: { timezone: "UTC" } });
+			return request;
+		};
+		const ingest = await cookielessDistinctId(
+			{
+				distinctId: "$posthog_cookieless",
+				project: "site",
+				mode: 2,
+				timezone: "UTC",
+				ip: "198.51.100.7",
+				network: null,
+				origin: "https://www.shop.example",
+				userAgent: UA,
+				eventTimeZone: "UTC",
+				sentAt: null,
+				now: NOW,
+			},
+			store,
+		);
+		for (const country of ["GB", "FR", "DE", "BE", "US", null]) {
+			expect(countingOf(feed, country), String(country)).toEqual({
+				counting: "hash",
+				truncate: false,
+			});
+			const id = await cookielessIdOf(feed, page("198.51.100.7"), NOW, country);
+			expect({ distinctId: id }, String(country)).toEqual(ingest);
+			// The address whole: another on the same network is another visitor.
+			expect(await cookielessIdOf(feed, page("198.51.100.200"), NOW, country)).not.toBe(id);
+			// A count cookie's id from before changes nothing.
+			expect(
+				await cookielessIdOf(feed, page("198.51.100.7"), NOW, country, "countcookie-00000001"),
+			).toBe(id);
+		}
+		// A feed from a deployment before the setting names none: by country, as that deployment counts.
+		const { before_answer: _, ...before } = plain.consent as Record<string, unknown>;
+		const older = { ...feed, consent: before } as typeof plain;
+		expect(countingOf(older, "GB").counting).toBe("cookie");
+		expect(countingOf(older, "FR")).toEqual({ counting: "hash", truncate: true });
+		expect(countingOf(older, "BE").counting).toBe("pages");
+	});
+
+	it("counts a cookieless visitor as ingest and /flags do where the project counts by country: by the count cookie, the cut address, or none", async () => {
+		const store = new MemoryCookielessStore();
+		const plain = feedOf(definitionsOf(flagsFor(1), {}), undefined, "by_country") as NonNullable<
+			ReturnType<typeof feedOf>
+		>;
 		const feed = {
 			...plain,
 			cookieless: { mode: 2, salts: await projectSaltsFor(store, "site", NOW), strict: ["DE"] },

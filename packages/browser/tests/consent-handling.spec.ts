@@ -66,6 +66,8 @@ interface Deployment {
 				required: boolean;
 				country: string | null;
 				rule?: Record<string, unknown>;
+				count?: "hash" | "cookie" | "pages" | "none";
+				before_answer?: unknown;
 				advertising?: boolean;
 				advertising_partners?: unknown;
 				advertising_opt_out?: boolean;
@@ -508,6 +510,96 @@ describe("consent handling", () => {
 			const [event] = await sent();
 			expect(event?.properties).toHaveProperty("$screen_width");
 			expect(event?.properties).toHaveProperty("$timezone");
+		});
+
+		it("names what the page reads of the device before a yes where the deployment counts as PostHog's cookieless mode does, and only once it says so", async () => {
+			const DEVICE = [
+				"$screen_width",
+				"$viewport_height",
+				"$timezone",
+				"$timezone_offset",
+				"$raw_user_agent",
+				"$browser_language",
+			];
+			const before = async (
+				options: Partial<CorePostHogOptions>,
+				deployment: Deployment,
+			): Promise<CaptureV1Event | undefined> => {
+				const { posthog, sent } = await setup(
+					{
+						...options,
+						extensions: [createAnalytics({ flushAt: 1, flushInterval: 0 }), webAnalytics()],
+					},
+					deployment,
+				);
+				await settled(posthog);
+				posthog.capture("before");
+				const [event] = await sent();
+				expect(event?.distinct_id).toBe("$posthog_cookieless");
+				expect(posthog.getConsent()).toMatchObject({ mode: "cookieless", required: true });
+				return event;
+			};
+			// The deployment says the project counts so: what PostHog's cookieless mode sends is sent.
+			for (const consent of ["auto", "required"] as const) {
+				const hashed = await before(
+					{ consent },
+					{ consent: { required: true, country: "DE", count: "hash", before_answer: "hash" } },
+				);
+				for (const key of DEVICE)
+					expect(hashed?.properties, `${consent} ${key}`).toHaveProperty(key);
+				// Still nothing kept on the device.
+				expect(kept()).toEqual(NOTHING);
+			}
+			// It says by country, says nothing of it (a deployment from before), or says what it
+			// should not: nothing read of the device is named.
+			for (const before_answer of ["by_country", undefined, "everything", true]) {
+				const cut = await before(
+					{ consent: "auto" },
+					{
+						consent: {
+							required: true,
+							country: "DE",
+							count: "pages",
+							...(before_answer === undefined ? {} : { before_answer }),
+						},
+					},
+				);
+				for (const key of DEVICE) {
+					expect(cut?.properties, `${String(before_answer)} ${key}`).not.toHaveProperty(key);
+				}
+			}
+			// The page's own server said it, from the feed it keeps: no word is waited for.
+			const told = await before(
+				{
+					consent: "auto",
+					bootstrap: {
+						consent: { required: true, country: "DE", count: "hash", before_answer: "hash" },
+					} as never,
+				},
+				{ fail: true },
+			);
+			for (const key of DEVICE) expect(told?.properties, key).toHaveProperty(key);
+			// The deployment could not say, and the page's server said nothing: named by no one, nothing.
+			const unsaid = await before({ consent: "auto" }, { fail: true });
+			for (const key of DEVICE) expect(unsaid?.properties, key).not.toHaveProperty(key);
+		});
+
+		it("asks for a cookieless visitor's flags with the time zone their events name where the deployment counts as PostHog's cookieless mode does", async () => {
+			const { requests } = await setup(
+				{
+					consent: "auto",
+					extensions: [createAnalytics({ flushAt: 1, flushInterval: 0 }), flags()],
+				},
+				{ consent: { required: true, country: "DE", count: "hash", before_answer: "hash" } },
+			);
+			await vi.waitFor(() =>
+				expect(requests.some(({ url }) => url.pathname === "/flags/")).toBe(true),
+			);
+			const asked = requests.find(({ url }) => url.pathname === "/flags/")?.body;
+			expect(asked?.distinct_id).toBe("$posthog_cookieless");
+			// The deployment hashes the visitor's day by the zone given, for their events and flags alike.
+			expect(typeof asked?.timezone).toBe("string");
+			expect(asked).not.toHaveProperty("count_id");
 		});
 
 		it("asks for a cookieless visitor's flags as their events are sent: the time zone only where they name it", async () => {

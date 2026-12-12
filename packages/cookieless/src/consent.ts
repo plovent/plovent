@@ -120,6 +120,26 @@ export type PrivacySignalRule = "count" | "refuse";
 export const DEFAULT_PRIVACY_SIGNAL: PrivacySignalRule = "count";
 
 /**
+ * How a visitor who must be asked and has not answered is counted, and what
+ * is kept of their events, by the project's `consent_before_answer` (API.md
+ * §5.46). Either way nothing is stored on their device before a yes, and
+ * who is asked does not change.
+ * - `hash`: as PostHog's cookieless mode counts everyone, in every country:
+ *   by the daily hash of their whole address and browser, their events kept
+ *   as sent but for what was hashed (the page's whole address, the
+ *   referrer, campaign tags and click ids, and what the page read of the
+ *   device). No country is read strictly, hashed apart or counted by a
+ *   cookie: `consent_strict_countries`, `consent_strict_counting`,
+ *   `consent_hash_countries` and `consent_cookie_countries` do nothing.
+ * - `by_country`: by each country's regulators' reading (`countingFor`),
+ *   their events cut to what counting needs (`cookielessTreatment`).
+ */
+export type BeforeAnswer = "hash" | "by_country";
+
+/** As PostHog counts them, until the project says (the owner's decision, 2026-12-11). */
+export const DEFAULT_BEFORE_ANSWER: BeforeAnswer = "hash";
+
+/**
  * The project's rule, whole, as remote config's `consent.rule` and the local
  * flags feed carry it (API.md §5.46): `required`, `true` for everywhere,
  * `false` for nowhere, or the countries asked, the default list written out;
@@ -129,7 +149,8 @@ export const DEFAULT_PRIVACY_SIGNAL: PrivacySignalRule = "count";
  * (`VISIT_COUNTRIES` written out, unless set); and `hash` and `cookie`,
  * where a visitor not yet asked is counted by the daily hash or by the
  * count cookie (`HASH_COUNTRIES`, `COOKIE_COUNTRIES` written out, unless
- * set; `countingFor`). Not secret: it is the law's map, as the project reads it. A site's own
+ * set; `countingFor`); and `before_answer`, whether those lists are read at
+ * all (`BeforeAnswer`), always written. Not secret: it is the law's map, as the project reads it. A site's own
  * server keeps it, and decides for each visitor's country itself
  * (`consentFor`), never asking per country.
  */
@@ -140,6 +161,7 @@ export interface ConsentRule {
 	visit: string[];
 	hash: string[];
 	cookie: string[];
+	before_answer: BeforeAnswer;
 }
 
 /** The rule from the project's settings: null for `CONSENT_COUNTRIES`. */
@@ -150,6 +172,7 @@ export function consentRuleOf(
 	visit: readonly string[] | null | undefined = null,
 	hash: readonly string[] | null | undefined = null,
 	cookie: readonly string[] | null | undefined = null,
+	beforeAnswer: BeforeAnswer | undefined = DEFAULT_BEFORE_ANSWER,
 ): ConsentRule {
 	return {
 		required: typeof required === "boolean" ? required : [...(required ?? CONSENT_COUNTRIES)],
@@ -158,6 +181,7 @@ export function consentRuleOf(
 		visit: [...(visit ?? VISIT_COUNTRIES)],
 		hash: [...(hash ?? HASH_COUNTRIES)],
 		cookie: [...(cookie ?? COOKIE_COUNTRIES)],
+		before_answer: beforeAnswer ?? DEFAULT_BEFORE_ANSWER,
 	};
 }
 
@@ -165,7 +189,10 @@ export function consentRuleOf(
  * A rule as the wire carries it; null for anything that is not one. One
  * from before `signal` counts it; one from before `visit` keeps no visit,
  * as its deployment has no experiment that keeps them; one from before
- * `hash` and `cookie` reads as their defaults.
+ * `hash` and `cookie` reads as their defaults; and one from before
+ * `before_answer` counts by country, as its deployment does: every
+ * deployment that knows the setting writes it, so a rule without it is an
+ * older deployment's, which a site's Worker must count as.
  */
 export function readConsentRule(value: unknown): ConsentRule | null {
 	if (value === null || typeof value !== "object") return null;
@@ -176,6 +203,7 @@ export function readConsentRule(value: unknown): ConsentRule | null {
 		visit: listed,
 		hash: hashed,
 		cookie: kept,
+		before_answer: before,
 	} = value as Record<string, unknown>;
 	if (typeof unknown !== "boolean") return null;
 	const signal: PrivacySignalRule = said === "refuse" ? "refuse" : DEFAULT_PRIVACY_SIGNAL;
@@ -186,7 +214,15 @@ export function readConsentRule(value: unknown): ConsentRule | null {
 	const visit = codes(listed, []);
 	const hash = codes(hashed, HASH_COUNTRIES);
 	const cookie = codes(kept, COOKIE_COUNTRIES);
-	const rest = { unknown_country: unknown, signal, visit, hash, cookie };
+	const beforeAnswer: BeforeAnswer = before === "hash" ? "hash" : "by_country";
+	const rest = {
+		unknown_country: unknown,
+		signal,
+		visit,
+		hash,
+		cookie,
+		before_answer: beforeAnswer,
+	};
 	if (typeof required === "boolean") return { required, ...rest };
 	if (!Array.isArray(required)) return null;
 	const countries = required.map(countryCode);
@@ -308,6 +344,8 @@ export interface CookielessPolicy {
 	hashCountries?: readonly string[] | undefined;
 	/** `consent_cookie_countries`, written out; `COOKIE_COUNTRIES` where absent. */
 	cookieCountries?: readonly string[] | undefined;
+	/** `consent_before_answer`; `DEFAULT_BEFORE_ANSWER` where absent. */
+	beforeAnswer?: BeforeAnswer | undefined;
 }
 
 /** A project's policy until it sets any of it. */
@@ -319,12 +357,35 @@ export const DEFAULT_COOKIELESS_POLICY: CookielessPolicy = {
 	privacySignal: DEFAULT_PRIVACY_SIGNAL,
 	hashCountries: HASH_COUNTRIES,
 	cookieCountries: COOKIE_COUNTRIES,
+	beforeAnswer: DEFAULT_BEFORE_ANSWER,
 };
+
+/** Whether a policy counts by each country's reading: only where the project says `by_country`. */
+export const countsByCountry = (policy: Pick<CookielessPolicy, "beforeAnswer">): boolean =>
+	(policy.beforeAnswer ?? DEFAULT_BEFORE_ANSWER) === "by_country";
+
+/**
+ * The countries a project reads strictly, as what acts: its
+ * `consent_strict_countries` (`STRICT_COUNTRIES` unless set) where it counts
+ * by country, and none where it does not, since no country is then read
+ * apart. What `/flags`, the local flags feed and a kept visit read, so that
+ * a copy of the definitions from before the setting holds no one either.
+ */
+export function actingStrictCountries(
+	beforeAnswer: BeforeAnswer | undefined,
+	set: readonly string[] | null | undefined,
+): string[] {
+	return (beforeAnswer ?? DEFAULT_BEFORE_ANSWER) === "by_country"
+		? [...(set ?? STRICT_COUNTRIES)]
+		: [];
+}
 
 /**
  * How a visitor in `country` is counted before they answer (`CountingMode`),
- * by the project's policy. Where they are not asked, by the hash, as ever.
- * Where they are: in a strict country, as `consent_strict_counting` says
+ * by the project's policy. Where they are not asked, by the hash, as ever;
+ * and everywhere, by the hash, unless the project counts by country
+ * (`consent_before_answer: "by_country"`). Where it does and they are
+ * asked: in a strict country, as `consent_strict_counting` says
  * (`pages` unless set); in a hash country (`consent_hash_countries`, France
  * and Switzerland unless set), by the hash, the address cut; in a cookie
  * country (`consent_cookie_countries`, the UK, Italy, Spain and the
@@ -336,6 +397,7 @@ export const DEFAULT_COOKIELESS_POLICY: CookielessPolicy = {
  * and the hash list over the cookie list.
  */
 export function countingFor(country: string | null, policy: CookielessPolicy): CountingMode {
+	if (!countsByCountry(policy)) return "hash";
 	if (!consentFor(country, policy.required, policy.unknownCountry).required) return "hash";
 	if (country === null) return "pages";
 	if (policy.strictCountries.includes(country)) return policy.strictCounting;
@@ -390,7 +452,11 @@ export function truncatedAddress(ip: string): string {
 }
 
 /**
- * How a visitor's cookieless events are kept, by their country: cut to
+ * How a visitor's cookieless events are kept. Unless the project counts by
+ * country (`consent_before_answer: "by_country"`), whole, by the hash of
+ * their whole address, as PostHog's cookieless mode keeps them: nothing cut,
+ * no one unlinked, no count cookie read; refused only as below. Where it
+ * does, by their country: cut to
  * what counting needs where they must be asked (`minimize`: the page's
  * address without its query, the referrer's site alone, no campaign, and
  * nothing read of the device); with no visitor or not at all where they
@@ -413,13 +479,17 @@ export function cookielessTreatment(
 	refused: boolean;
 } {
 	const required = consentFor(country, policy.required, policy.unknownCountry).required;
+	const refused = required && signalled && policy.privacySignal === "refuse";
+	if (!countsByCountry(policy)) {
+		return { minimize: false, unlinked: null, cookie: false, truncate: false, refused };
+	}
 	const counting = countingFor(country, policy);
 	return {
 		minimize: required,
 		unlinked: counting === "pages" || counting === "none" ? counting : null,
 		cookie: counting === "cookie",
 		truncate: required && counting === "hash",
-		refused: required && signalled && policy.privacySignal === "refuse",
+		refused,
 	};
 }
 

@@ -347,6 +347,10 @@ export function consentCookieStore(options: ConsentCookieOptions = {}): StorageL
  * `signal`, counted where a deployment from before says none; and the ad
  * platforms to ask about (`partners`), where it says the project sends to
  * any (`advertising`): none where a deployment from before says nothing.
+ * And which way the project counts before an answer (`beforeAnswer`):
+ * `hash`, as PostHog's cookieless mode does, where the page sends what it
+ * read of the device; anything else, a deployment from before among it, as
+ * by country, where it sends none of it.
  */
 export function remoteConsentOf(config: unknown):
 	| {
@@ -357,6 +361,7 @@ export function remoteConsentOf(config: unknown):
 			adOptOut: boolean;
 			visit: boolean;
 			count: "hash" | "cookie" | "pages" | "none" | undefined;
+			beforeAnswer: "hash" | "by_country" | undefined;
 	  }
 	| undefined {
 	if (typeof config !== "object" || config === null) {
@@ -375,6 +380,7 @@ export function remoteConsentOf(config: unknown):
 		advertising_opt_out,
 		visit,
 		count,
+		before_answer,
 	} = consent as {
 		required?: unknown;
 		country?: unknown;
@@ -384,6 +390,7 @@ export function remoteConsentOf(config: unknown):
 		advertising_opt_out?: unknown;
 		visit?: unknown;
 		count?: unknown;
+		before_answer?: unknown;
 	};
 	if (typeof required !== "boolean") {
 		return undefined;
@@ -408,6 +415,8 @@ export function remoteConsentOf(config: unknown):
 			count === "hash" || count === "cookie" || count === "pages" || count === "none"
 				? count
 				: undefined,
+		beforeAnswer:
+			before_answer === "hash" || before_answer === "by_country" ? before_answer : undefined,
 	};
 }
 

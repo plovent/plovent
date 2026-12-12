@@ -164,6 +164,7 @@ import {
 	readBeacon,
 } from "@plovent/browser/page-view";
 import {
+	type BeforeAnswer,
 	CLICK_ID_KINDS,
 	type CountingMode,
 	cookielessIdOf,
@@ -406,6 +407,15 @@ export interface VisitorConsent {
 	 * wherever the feed is not had.
 	 */
 	readonly count?: CountingMode | undefined;
+	/**
+	 * Which way the project counts before an answer (API.md §5.46, remote
+	 * config's `consent.before_answer`), said wherever `count` is, from the
+	 * same feed: `hash`, as PostHog's cookieless mode counts everyone, their
+	 * page then reading the device as PostHog's does; or `by_country`, where
+	 * it names nothing of it. A feed from a deployment before the setting
+	 * says `by_country`, as that deployment counts.
+	 */
+	readonly beforeAnswer?: BeforeAnswer | undefined;
 	/** Whether their identity cookie may be read: a yes, or no answer where none is needed. */
 	readonly mayRead: boolean;
 	/**
@@ -2663,8 +2673,13 @@ async function withCounting(
 		return consent;
 	}
 	const feed = await countingFeedOf(options, bound);
-	return feed && readConsentRule(feed.consent)
-		? { ...consent, count: countingOf(feed, consent.country).counting }
+	const rule = feed ? readConsentRule(feed.consent) : null;
+	return feed && rule
+		? {
+				...consent,
+				count: countingOf(feed, consent.country).counting,
+				beforeAnswer: rule.before_answer,
+			}
 		: consent;
 }
 
@@ -2768,6 +2783,7 @@ async function snapshotFor(
 						required: consent.required,
 						country: consent.country,
 						...(consent.count ? { count: consent.count } : {}),
+						...(consent.beforeAnswer ? { before_answer: consent.beforeAnswer } : {}),
 					},
 				};
 	// A visitor made here is named whatever else is had: the browser takes them up from it.

@@ -6,6 +6,7 @@
 export type { CarriedVisit } from "./carry.ts";
 export { carryKeyFor, decodeCarryKey, encodeCarryKey, openCarry, sealCarry } from "./carry.ts";
 export type {
+	BeforeAnswer,
 	ConsentAnswer,
 	ConsentRequired,
 	ConsentRule,
@@ -15,6 +16,7 @@ export type {
 	StrictCounting,
 } from "./consent.ts";
 export {
+	actingStrictCountries,
 	COOKIE_COUNTRIES,
 	COUNT_ID_PROPERTY,
 	CONSENT_COUNTRIES,
@@ -22,6 +24,8 @@ export {
 	consentRuleOf,
 	cookielessTreatment,
 	countingFor,
+	countsByCountry,
+	DEFAULT_BEFORE_ANSWER,
 	DEFAULT_COOKIELESS_POLICY,
 	DEFAULT_PRIVACY_SIGNAL,
 	DEFAULT_STRICT_COUNTING,

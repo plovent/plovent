@@ -483,7 +483,10 @@ export interface RemoteConfigOptions {
 	 * answer (`visit`, `visits`), which the banner's question says. And how
 	 * the visitor is counted before they answer (`count`): by the count
 	 * cookie, which their client then keeps; by the daily hash; page by
-	 * page; or not at all.
+	 * page; or not at all. And which way the project counts before an answer
+	 * (`before_answer`, its `consent_before_answer`): `hash`, as PostHog's
+	 * cookieless mode counts everyone, their page then sending what PostHog's
+	 * does of the device; or `by_country`, where it names nothing of it.
 	 */
 	consent?: {
 		required: boolean;
@@ -494,9 +497,11 @@ export interface RemoteConfigOptions {
 			visit?: string[];
 			hash?: string[];
 			cookie?: string[];
+			before_answer?: "hash" | "by_country";
 		};
 		visit?: boolean;
 		count?: "hash" | "cookie" | "pages" | "none";
+		before_answer?: "hash" | "by_country";
 		advertising?: boolean;
 		advertising_partners?: string[];
 		advertising_opt_out?: boolean;

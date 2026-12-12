@@ -422,7 +422,9 @@ For a site on Workers: connecting Cloudflare's Workers Issues brings the Worker'
 ## 9. Consent: handled by default
 
 Leave `capture.consent: "auto"` on: visitors are asked only where the law
-asks, counted before an answer as their country allows, and a no is final.
+asks, counted before an answer without cookies as PostHog's cookieless mode
+counts them (or as each country's regulator allows, where the owner sets
+`consent_before_answer: "by_country"`), and a no is final.
 Add a "Privacy choices" button (`<PrivacyChoices />`), publish the privacy
 notice the deployment writes (`<PrivacyNotice required />`), point the
 banner at it, and set `privacy_controller` and `privacy_contact` from what

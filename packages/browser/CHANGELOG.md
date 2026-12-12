@@ -1,5 +1,15 @@
 # @plovent/browser
 
+## Unreleased
+
+- **Counting before an answer:** the client reads which way the project counts a visitor who
+  has not answered, `consent.before_answer` in remote config and in the page's bootstrap. Where
+  it is `hash`, a deployment's default from 2026-12-12 (as PostHog's cookieless mode counts
+  everyone), a cookieless event names what the page reads of the device (screen, viewport, time
+  zone, language, user agent) and the `/flags` request its time zone, as PostHog's do. Where it
+  is `by_country`, or a deployment from before says nothing, they name none of it, as before.
+  Nothing is stored on the device before a yes either way.
+
 ## 0.1.1
 
 - **Licence:** still Apache-2.0, now licensed by Principle Stash Inc., which the package names as its author and its `LICENSE` and `NOTICE` name as the licensor.

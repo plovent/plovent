@@ -3,16 +3,16 @@ title: Consent
 description: Plovent asks for consent only where the law asks for it, counts visitors without cookies until they answer, and writes your privacy notice from what your project does.
 ---
 
-Plovent handles consent for your site by default. A visitor is asked only where their country's law asks for it. Until they answer, they are counted without anything stored on their device, in the way their country's regulator accepts. The deployment also writes a privacy notice from what your project really collects, for you to publish.
+Plovent handles consent for your site by default. A visitor is asked only where their country's law asks for it. Until they answer, they are counted without anything stored on their device, the way PostHog's cookieless mode and Plausible count visitors. A project can instead count the way each country's regulator accepts without consent. The deployment also writes a privacy notice from what your project really collects, for you to publish.
 
-This page says what Plovent does. It is a careful reading of each regulator's guidance, not legal advice, and your site's owner decides.
+This page says what Plovent does. It is not legal advice, and your site's owner decides.
 
 ## What happens by default
 
 With the Vite plugin or the Astro integration, consent is on (`capture.consent: "auto"`). The script tag turns it on with `consent: "auto"`.
 
 - **Who is asked**: visitors in the EU, the EEA, the UK and Switzerland, and any visitor Plovent can't place in a country.
-- **Until they answer**, they are counted without cookies, nothing is read from their device, and no session is recorded.
+- **Until they answer**, they are counted without cookies, as a visitor for the day, and no session is recorded.
 - **A yes** keeps the visitor from then on, with the identity cookie and session replay.
 - **A no** stops capture. Nothing more is sent, what was kept on the device is removed, and they aren't asked again.
 - **Everyone else** is captured as usual, and can opt out from your site's privacy choices.
@@ -20,20 +20,34 @@ With the Vite plugin or the Astro integration, consent is on (`capture.consent: 
 
 ## Counting before an answer
 
-Regulators differ on whether counting a visitor without cookies needs consent itself. So where a visitor is asked, Plovent counts them the way their country accepts until they answer:
+Until a visitor answers, nothing is stored on their device. They are counted as one visitor for the day, by a one-way hash of their connection's address, their browser's user agent and your site's domain. The hash is made with a salt that changes every day and is deleted within days, so the id can't be reversed and is a new one the next day. The address and the user agent are never stored.
+
+Everything else about the visit is kept as it is after a yes: the page's whole address, the page they came from, campaign tags and ad click ids, and the browser's screen size, language and time zone. So sources, campaigns, funnels within the day and experiments all see these visitors.
+
+This is how PostHog's cookieless mode, Plausible, Fathom and Simple Analytics count. Several European regulators read the law more strictly, and hold that a hash of the address and browser, or a script that reads the device, needs consent too. If you want those readings followed, set the project to count by country.
+
+### Counting by country
+
+With `consent_before_answer` set to `by_country`, a visitor who is asked is counted the way their country's regulator accepts until they answer:
 
 | Where                                                            | How a visitor is counted before they answer                                                                                                        |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| France, Switzerland                                              | As a visitor for the day, by a one-way hash of their address and browser, with the last part of the address dropped first                          |
+| France, Switzerland                                              | As a visitor for the day, by the hash, with the last part of the address dropped first                                                             |
 | The UK, Italy, Spain, the Netherlands                            | By a session cookie, `plovent_count_<project token>`, holding a random id and nothing else. It goes when the browser closes or the visitor answers |
 | Germany                                                          | Page by page. Each page view is counted on its own, with no visitor and no session                                                                 |
 | The rest of the EU and the EEA, and visitors Plovent can't place | Page by page                                                                                                                                       |
 
-The hash is made with a salt that changes every day and is deleted within days, so the id can't be reversed and is a new one the next day.
-
-Where a visitor is asked, Plovent also keeps less before they answer: page addresses without their query, the referring site without the rest of its address, and no campaign tags.
+Where a visitor is asked, Plovent also keeps less before they answer: page addresses without their query, the referring site without the rest of its address, no campaign tags, and nothing read from their device.
 
 **What page by page means for your reports.** Page views and events are counted. Visitors and sessions are not, so these visits are left out of unique visitors, funnels, retention, paths, cohorts and experiment results until the visitor says yes. In those countries, expect your reports to show page views from everyone and visitors only from people who accepted.
+
+```sh
+curl -X PATCH https://plovent.example.com/v0/project/settings \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{ "consent_before_answer": "by_country" }'
+```
+
+If your site relies on a regulator's exemption, such as CNIL's for audience measurement in France, count by country: the default keeps campaign tags and the whole referrer, which that exemption does not allow.
 
 The overview's **Pages served, everyone** counts every page your site served as a plain number, whatever a visitor answered, so you can see the gap.
 
@@ -69,13 +83,14 @@ If your project sends conversions to ad platforms, the banner asks a second, sep
 
 ## Changing the countries
 
-Where to ask, and how to count before an answer, are the project's settings. Each list is ISO country codes in upper case, and replaces the default.
+Where to ask, and how to count before an answer, are the project's settings. Each list is ISO country codes in upper case, and replaces the default. The hash, cookie and strict settings are read only when the project counts by country.
 
 | Setting                            | Default                                      | What it decides                                                                                                    |
 | ---------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `consent_required`                 | The EU, the EEA, the UK and Switzerland      | Where visitors are asked. `true` for everywhere, `false` for nowhere, or a list                                    |
 | `consent_required_unknown_country` | `true`                                       | Whether a visitor Plovent can't place is asked                                                                     |
-| `consent_hash_countries`           | France, Switzerland                          | Counted by the daily hash before an answer                                                                         |
+| `consent_before_answer`            | `hash`                                       | `hash` counts everyone by the daily hash. `by_country` counts by each country's reading, with the next four        |
+| `consent_hash_countries`           | France, Switzerland                          | Counted by the daily hash, the address cut, before an answer                                                       |
 | `consent_cookie_countries`         | The UK, Italy, Spain, the Netherlands        | Counted by the count cookie before an answer                                                                       |
 | `consent_strict_countries`         | Germany                                      | Counted page by page whatever the two lists above say                                                              |
 | `consent_strict_counting`          | `pages`                                      | In a strict country: `pages`, or `none` to count nothing before a yes                                              |
@@ -85,7 +100,7 @@ Where to ask, and how to count before an answer, are the project's settings. Eac
 ```sh
 curl -X PATCH https://plovent.example.com/v0/project/settings \
   -H "authorization: Bearer $PLOVENT_TOKEN" \
-  --json '{ "consent_strict_countries": ["DE", "AT"] }'
+  --json '{ "consent_before_answer": "by_country", "consent_strict_countries": ["DE", "AT"] }'
 ```
 
 These settings are a person's to change. An agent's token can read them and can't set them.
@@ -134,6 +149,7 @@ Until they are set, the notice says only "the site", and a build that uploads so
 - **A visitor's country comes from Cloudflare.** If you proxy capture through your own server, use a [proxy with a proxy secret](/docs/platforms#a-proxy-of-your-own), which passes each visitor's place on. Behind a plain rewrite, every visitor looks like your server.
 - **The first page waits briefly.** Until the deployment has said how a visitor is counted, the page holds its first events and flags request: one small cached request, three seconds at most. A page your site's Worker renders usually waits for nothing, as the Worker tells the page.
 - **Counting without cookies can't follow a visitor past the day**, so a funnel or retention over several days doesn't join their days until they say yes.
+- **Update your site's packages before your deployment.** `@plovent/browser` and `@plovent/worker` 0.1.1 and earlier count by country whatever the project says. Until a site is updated, set its project to `by_country` so that the site and the deployment count a visitor the same way.
 - **The cookies**, once a visitor says yes or isn't asked: the identity cookie, `plovent_<project token>`, and the answer's, `__ph_opt_in_out_<project token>`, each kept a year.
 
 API.md §5.46 has the details.

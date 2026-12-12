@@ -1,5 +1,16 @@
 # @plovent/worker
 
+## Unreleased
+
+- **Counting before an answer:** the Worker counts a cookieless first page as the local flags
+  feed's rule says the project does (`before_answer`): by the daily hash of the whole address
+  for every country where it is `hash`, a deployment's default from 2026-12-12, with no count
+  cookie made; by country, as before, where it is `by_country` or a feed from a deployment
+  before the setting says nothing. The page's bootstrap says which beside `consent.count`
+  (`consent.before_answer`), and `VisitorConsent` carries it as `beforeAnswer`. Update this
+  package before a deployment that counts by the hash: 0.1.1 and earlier count by country
+  whatever the project says.
+
 ## 0.1.1
 
 - **Licence:** still Apache-2.0, now licensed by Principle Stash Inc., which the package names as its author and its `LICENSE` and `NOTICE` name as the licensor.

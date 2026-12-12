@@ -14,6 +14,7 @@
  */
 
 import {
+	type BeforeAnswer,
 	type ConsentRule,
 	type CountingMode,
 	consentFor,
@@ -53,7 +54,7 @@ import {
 
 export { linksOfParam, ROUTE_LINKS_PARAM } from "@plovent/flags/portable";
 
-export type { ConsentRule, CountingMode, LocalFeed, RequestPlace };
+export type { BeforeAnswer, ConsentRule, CountingMode, LocalFeed, RequestPlace };
 export {
 	CLICK_ID_KINDS,
 	isEditToken,
@@ -113,6 +114,8 @@ export function countingOf(
 		privacySignal: rule.signal,
 		hashCountries: rule.hash,
 		cookieCountries: rule.cookie,
+		// As the deployment that made the feed counts: by country where its rule does not say.
+		beforeAnswer: rule.before_answer,
 	};
 	return {
 		counting: countingFor(country, policy),

@@ -45,7 +45,7 @@ Break the answer down by channel, UTM source, medium, campaign, term or content,
 
 - **It assigns credit. It does not prove cause.** To learn what an ad or a change actually caused, run an [experiment](/docs/experiments).
 - **Visitors counted without cookies are new each day**, so their credit reaches back to the start of that day at most. See [Consent](/docs/consent).
-- **Where a visitor must be asked and hasn't agreed**, campaign tags in the page's address are not kept, so those visits are classified by the referring site alone.
+- **Where the project counts by country before an answer** (`consent_before_answer: "by_country"`), campaign tags in the page's address are not kept for a visitor who must be asked and hasn't agreed, so those visits are classified by the referring site alone. By default they are kept.
 - **A conversion your server sends** for someone the site never saw has no visits to credit.
 - **Value is added as sent.** If your conversions carry more than one currency, the answer says so, and the total mixes them.
 - **Cost**: it reads the range's conversions and the page views of the range and the lookback before it. A dry run prices it first.

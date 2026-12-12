@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	actingStrictCountries,
 	CONSENT_COUNTRIES,
 	consentFor,
 	consentRuleOf,
@@ -9,6 +10,8 @@ import {
 	cookielessTreatment,
 	countingFor,
 	countryCode,
+	countsByCountry,
+	DEFAULT_BEFORE_ANSWER,
 	DEFAULT_COOKIELESS_POLICY,
 	HASH_COUNTRIES,
 	isCountId,
@@ -113,6 +116,7 @@ describe("a browser's privacy signal", () => {
 			visit: [],
 			hash: ["FR", "CH"],
 			cookie: ["GB", "IT", "ES", "NL"],
+			before_answer: "by_country",
 		});
 		expect(readConsentRule({ required: true, unknown_country: false })).toEqual({
 			required: true,
@@ -121,6 +125,7 @@ describe("a browser's privacy signal", () => {
 			visit: [],
 			hash: ["FR", "CH"],
 			cookie: ["GB", "IT", "ES", "NL"],
+			before_answer: "by_country",
 		});
 	});
 });
@@ -149,8 +154,73 @@ describe("a visit kept", () => {
 	});
 });
 
-describe("counting before an answer", () => {
+describe("counting before an answer, as PostHog's cookieless mode does (the default)", () => {
 	const policy = DEFAULT_COOKIELESS_POLICY;
+
+	it("counts everyone by the hash, wherever they are and whether or not they are asked", () => {
+		expect(DEFAULT_BEFORE_ANSWER).toBe("hash");
+		expect(policy.beforeAnswer).toBe("hash");
+		expect(countsByCountry(policy)).toBe(false);
+		for (const country of ["FR", "CH", "GB", "IT", "ES", "NL", "DE", "AT", "BE", "PL", "US"]) {
+			expect(countingFor(country, policy)).toBe("hash");
+		}
+		expect(countingFor(null, policy)).toBe("hash");
+		// A policy that does not say is the default's; the lists by-country reads do nothing.
+		const { beforeAnswer: _, ...unsaid } = policy;
+		expect(countingFor("DE", unsaid)).toBe("hash");
+		expect(countingFor("DE", { ...policy, strictCounting: "none" })).toBe("hash");
+		expect(countingFor("GB", { ...policy, cookieCountries: ["GB"], hashCountries: [] })).toBe(
+			"hash",
+		);
+	});
+
+	it("keeps each event whole: nothing cut, no one unlinked, no count cookie read, the address hashed whole", () => {
+		for (const country of ["FR", "GB", "DE", "BE", "US", null]) {
+			expect(cookielessTreatment(country, policy)).toEqual({
+				minimize: false,
+				unlinked: null,
+				cookie: false,
+				truncate: false,
+				refused: false,
+			});
+		}
+	});
+
+	it("still refuses a privacy signal where the project says so, and only where the visitor is asked", () => {
+		const refusing = { ...policy, privacySignal: "refuse" as const };
+		expect(cookielessTreatment("DE", refusing, true)).toMatchObject({ refused: true });
+		expect(cookielessTreatment("DE", refusing, false)).toMatchObject({ refused: false });
+		expect(cookielessTreatment("US", refusing, true)).toMatchObject({ refused: false });
+		expect(cookielessTreatment("DE", policy, true)).toMatchObject({ refused: false });
+	});
+
+	it("reads no country strictly, whatever the project's list says", () => {
+		expect(actingStrictCountries(undefined, null)).toEqual([]);
+		expect(actingStrictCountries("hash", ["DE", "AT"])).toEqual([]);
+		expect(actingStrictCountries("by_country", null)).toEqual(["DE"]);
+		expect(actingStrictCountries("by_country", ["AT"])).toEqual(["AT"]);
+		expect(actingStrictCountries("by_country", [])).toEqual([]);
+	});
+
+	it("rides in the project's rule, always written; a rule from before counts by country, as its deployment does", () => {
+		expect(consentRuleOf(null, true).before_answer).toBe("hash");
+		expect(consentRuleOf(null, true, "count", null, null, null, "by_country").before_answer).toBe(
+			"by_country",
+		);
+		expect(
+			readConsentRule({ required: true, unknown_country: true, before_answer: "hash" }),
+		).toMatchObject({ before_answer: "hash" });
+		expect(readConsentRule({ required: true, unknown_country: true })).toMatchObject({
+			before_answer: "by_country",
+		});
+		expect(
+			readConsentRule({ required: true, unknown_country: true, before_answer: "else" }),
+		).toMatchObject({ before_answer: "by_country" });
+	});
+});
+
+describe('counting before an answer, by country (`consent_before_answer: "by_country"`)', () => {
+	const policy = { ...DEFAULT_COOKIELESS_POLICY, beforeAnswer: "by_country" as const };
 
 	it("counts by the hash in France and Switzerland, by the count cookie in the UK, Italy, Spain and the Netherlands, page by page elsewhere the law asks", () => {
 		expect(HASH_COUNTRIES).toEqual(["FR", "CH"]);

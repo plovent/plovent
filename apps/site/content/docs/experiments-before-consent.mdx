@@ -47,6 +47,8 @@ It is off unless you set it (`"cookieless": "links"` on the router). Without it,
 
 ## Germany, and other strict countries
 
+This applies only where the project counts by country before an answer (`consent_before_answer: "by_country"`, see [Consent](/docs/consent#counting-by-country)). By default no country is strict.
+
 In a strict country, Germany unless you change the project's `consent_strict_countries`, nothing links one page of a visit to the next before a yes. So every experiment shows a visitor there its control until they answer, a `visits` experiment too. A router set to `links` still routes them, as that stores nothing.
 
 ## What is not affected
@@ -58,6 +60,6 @@ In a strict country, Germany unless you change the project's `consent_strict_cou
 
 - **Your site's server and the browser agree.** Where your site's Worker renders pages with Plovent's middleware, it decides a first page the same way the browser's flags request would, and sets the same cookie.
 - **An older setting, `visit_days`, is retired.** It split visitors by a daily hash of their address and browser, which regulators read as needing consent. An experiment saved with it runs as `visits`.
-- **This is a careful reading of each country's rules as of November 2026, not legal advice.** The project's owner decides.
+- **This is not legal advice.** How an experiment treats visitors before an answer is a careful reading of each country's rules as of November 2026. The project's owner decides.
 
 API.md §5.46 has the details.

@@ -5,12 +5,20 @@ Leave it on. With `capture.consent: "auto"`, the default:
 - a visitor whose country requires consent (by default the EU, the EEA,
   the UK and Switzerland, and anyone Plovent cannot place, per the project's
   settings) is asked by `<plovent-consent>` and, until they answer, counted
-  with nothing read of their device and only what counting needs kept: by
-  the hash of their address (its last part dropped) in France and
-  Switzerland (`consent_hash_countries`), by a session cookie's random id,
+  with nothing stored on their device, as PostHog's cookieless mode counts
+  everyone: one visitor for the day, by a hash of their address and
+  browser, their events kept whole (the page's address, the referrer,
+  campaign tags, the browser's own readings);
+- where the site's owner wants each country's regulator's reading followed
+  instead, the project's `consent_before_answer: "by_country"`: nothing
+  read of their device and only what counting needs kept, by the hash of
+  their address (its last part dropped) in France and Switzerland
+  (`consent_hash_countries`), by a session cookie's random id,
   `plovent_count_<project token>`, in the UK, Italy, Spain and the
   Netherlands (`consent_cookie_countries`), and elsewhere (Germany,
-  `consent_strict_countries`, `none` too) each event on its own;
+  `consent_strict_countries`, `none` too) each event on its own. The
+  owner's to choose, never set unasked: a site relying on a regulator's
+  exemption (CNIL's for audience measurement, say) needs it;
 - in the UK, France, the Netherlands and Switzerland
   (`consent_visit_countries`), an experiment keeps such a visitor's variant
   for their visit in a session cookie, `plovent_visit_<project token>`,
@@ -44,5 +52,7 @@ notice says `the site`, and an uploading build warns.
 
 `"required"` asks everyone; `"none"` asks no one; `false` leaves consent to
 the app. Say once, plainly, when it matters: whether cookieless counting
-needs consent varies by country (API.md §5.46); these defaults are a
-careful reading, not legal advice, and the site's owner decides.
+needs consent varies by country (API.md §5.46); the default counts as
+PostHog's cookieless mode and Plausible do, which several European
+regulators read as needing consent, and `by_country` follows their
+readings; neither is legal advice, and the site's owner decides.

@@ -106,9 +106,78 @@ const view = (extra: Record<string, unknown> = {}) => ({
 	...extra,
 });
 
-describe("a visit before a yes, where the visitor must be asked", () => {
-	it("is cut to what counting needs: the page without its query, the referrer's site, no campaign, nothing of the device", async () => {
+describe("a visit before a yes, as PostHog's cookieless mode counts it (the default)", () => {
+	it("is kept whole wherever the visitor is: the page's query, the whole referrer, the campaign and the device, under one daily visitor", async () => {
+		for (const country of ["FR", "DE", "GB", "AT", "US"]) {
+			const { call, sink } = deployment(country);
+			const first = await call(beacon(view({ u: `${SITE}/pricing?utm_source=launch&gclid=abc` })));
+			// No count cookie is made, and one a beacon kept from before is removed.
+			expect(await first.json()).not.toHaveProperty("c");
+			expect(
+				await (await call(beacon(view({ c: "QW5vdGhlclZpc2l0c0Nvb2tpZQ", e: "signup" })))).json(),
+			).toMatchObject({ c: null });
+			const [viewed, signedUp] = sink.events;
+			expect(sink.events).toHaveLength(2);
+			expect(viewed).toMatchObject({
+				url: `${SITE}/pricing?utm_source=launch&gclid=abc`,
+				pathname: "/pricing",
+				referrer: "https://news.example.org/item",
+				referring_domain: "news.example.org",
+				utm_source: "launch",
+				country,
+			});
+			expect(viewed?.distinct_id).toMatch(/^cookieless_/u);
+			expect(viewed?.distinct_id).not.toMatch(/^cookieless_unlinked_/u);
+			expect(viewed?.session_id).toBeTruthy();
+			expect(signedUp?.distinct_id).toBe(viewed?.distinct_id);
+			expect(signedUp?.session_id).toBe(viewed?.session_id);
+			const properties = JSON.parse(viewed?.properties ?? "{}") as Record<string, unknown>;
+			expect(properties).toMatchObject({
+				gclid: "abc",
+				$screen_width: 1440,
+				$viewport_height: 720,
+				$timezone: "Europe/Paris",
+			});
+			expect(properties).not.toHaveProperty("$cookieless_unlinked");
+			// What was hashed is never stored.
+			expect(properties).not.toHaveProperty("$ip");
+			expect(properties).not.toHaveProperty("$raw_user_agent");
+		}
+	});
+
+	it("hashes the whole address: two visitors on one network are two", async () => {
 		const { call, sink } = deployment("FR");
+		await call(beacon(view(), { "cf-connecting-ip": "198.51.100.200" }));
+		await call(beacon(view(), { "cf-connecting-ip": "198.51.100.7" }));
+		expect(sink.events[1]?.distinct_id).not.toBe(sink.events[0]?.distinct_id);
+	});
+
+	it("reads no strict country: the lists by-country counting reads do nothing", async () => {
+		const { call, sink } = deployment("DE", { strictCounting: "none", cookieCountries: ["DE"] });
+		expect(await (await call(beacon(view()))).json()).not.toHaveProperty("c");
+		expect(sink.events).toHaveLength(1);
+		expect(sink.events[0]?.distinct_id).not.toMatch(/^cookieless_unlinked_/u);
+	});
+
+	it("is still not counted after the visitor's own no, nor with Global Privacy Control where the project takes it as one", async () => {
+		const { call, sink } = deployment("DE");
+		await call(beacon(view(), { cookie: `__ph_opt_in_out_${TOKEN}=0` }));
+		expect(sink.events).toHaveLength(0);
+		await call(beacon(view(), { "sec-gpc": "1" }));
+		expect(sink.events).toHaveLength(1);
+		const refusing = deployment("DE", { privacySignal: "refuse" });
+		await refusing.call(beacon(view(), { "sec-gpc": "1" }));
+		expect(refusing.sink.events).toHaveLength(0);
+	});
+});
+
+/** A deployment whose project counts by country before an answer (`consent_before_answer: "by_country"`). */
+const byCountry = (country = "US", policy: Partial<CookielessPolicy> = {}) =>
+	deployment(country, { beforeAnswer: "by_country", ...policy });
+
+describe("a visit before a yes, where the visitor must be asked and the project counts by country", () => {
+	it("is cut to what counting needs: the page without its query, the referrer's site, no campaign, nothing of the device", async () => {
+		const { call, sink } = byCountry("FR");
 		await call(beacon(view()));
 		await call(beacon(view({ e: "signup", p: { plan: "pro", utm_source: "mail" } })));
 		const [viewed, signedUp] = sink.events;
@@ -134,7 +203,7 @@ describe("a visit before a yes, where the visitor must be asked", () => {
 	});
 
 	it("is counted event by event, with no visitor or session, in a strict country", async () => {
-		const { call, sink } = deployment("DE");
+		const { call, sink } = byCountry("DE");
 		await call(beacon(view()));
 		await call(beacon(view({ u: `${SITE}/docs?ref=x` })));
 		const [first, second] = sink.events;
@@ -148,24 +217,24 @@ describe("a visit before a yes, where the visitor must be asked", () => {
 	});
 
 	it("is not counted at all in a strict country where the project says so, nor in one it names", async () => {
-		const none = deployment("DE", { strictCounting: "none" });
+		const none = byCountry("DE", { strictCounting: "none" });
 		expect((await none.call(beacon(view()))).status).toBe(200);
 		expect(none.sink.events).toHaveLength(0);
-		const named = deployment("AT", { strictCountries: ["AT"], strictCounting: "none" });
+		const named = byCountry("AT", { strictCountries: ["AT"], strictCounting: "none" });
 		await named.call(beacon(view()));
 		expect(named.sink.events).toHaveLength(0);
 		// Germany is the default's, not a list's that leaves it out: there it is counted as the
 		// rest of the EU is, page by page, unless the project counts it by the hash.
-		const listed = deployment("DE", { strictCountries: [], strictCounting: "none" });
+		const listed = byCountry("DE", { strictCountries: [], strictCounting: "none" });
 		await listed.call(beacon(view()));
 		expect(listed.sink.events[0]?.distinct_id).toMatch(/^cookieless_unlinked_/u);
-		const hashed = deployment("DE", { strictCountries: [], hashCountries: ["DE"] });
+		const hashed = byCountry("DE", { strictCountries: [], hashCountries: ["DE"] });
 		await hashed.call(beacon(view()));
 		expect(hashed.sink.events[0]?.distinct_id).not.toMatch(/^cookieless_unlinked_/u);
 	});
 
 	it("is not counted where the visitor said no by the project's consent cookie, and is with Global Privacy Control", async () => {
-		const { call, sink } = deployment("FR");
+		const { call, sink } = byCountry("FR");
 		expect((await call(beacon(view(), { cookie: `__ph_opt_in_out_${TOKEN}=0` }))).status).toBe(200);
 		expect(sink.events).toHaveLength(0);
 		// Another project's no is not this one's.
@@ -178,21 +247,21 @@ describe("a visit before a yes, where the visitor must be asked", () => {
 	});
 
 	it("is not counted with Global Privacy Control where the visitor is asked and the project takes it as a no, and is elsewhere", async () => {
-		const asked = deployment("FR", { privacySignal: "refuse" });
+		const asked = byCountry("FR", { privacySignal: "refuse" });
 		expect((await asked.call(beacon(view(), { "sec-gpc": "1" }))).status).toBe(200);
 		expect(asked.sink.events).toHaveLength(0);
 		// Without the signal, counted as any.
 		await asked.call(beacon(view()));
 		expect(asked.sink.events).toHaveLength(1);
 		// Where no one is asked, the signal is counted, cookieless.
-		const elsewhere = deployment("US", { privacySignal: "refuse" });
+		const elsewhere = byCountry("US", { privacySignal: "refuse" });
 		await elsewhere.call(beacon(view(), { "sec-gpc": "1" }));
 		expect(elsewhere.sink.events).toHaveLength(1);
 		expect(elsewhere.sink.events[0]?.distinct_id).toMatch(/^cookieless_/u);
 	});
 
 	it("is counted by the count cookie in a cookie country: made for the first view, kept by the beacon, whatever the address", async () => {
-		const { call, sink } = deployment("GB");
+		const { call, sink } = byCountry("GB");
 		const first = await call(beacon(view()));
 		expect(first.status).toBe(200);
 		const said = (await first.json()) as { c?: unknown };
@@ -221,12 +290,12 @@ describe("a visit before a yes, where the visitor must be asked", () => {
 	it("keeps no count cookie where the visitor is counted otherwise, or sends their privacy signal, and tells a beacon that has one to remove it", async () => {
 		const kept = "QW5vdGhlclZpc2l0c0Nvb2tpZQ";
 		for (const country of ["US", "FR", "DE", "AT"]) {
-			const { call } = deployment(country);
+			const { call } = byCountry(country);
 			expect(await (await call(beacon(view()))).json()).not.toHaveProperty("c");
 			expect(await (await call(beacon(view({ c: kept })))).json()).toMatchObject({ c: null });
 		}
 		// The privacy signal keeps nothing: counted page by page in a cookie country, as without an id.
-		const { call, sink } = deployment("GB");
+		const { call, sink } = byCountry("GB");
 		expect(await (await call(beacon(view(), { "sec-gpc": "1" }))).json()).not.toHaveProperty("c");
 		expect(await (await call(beacon(view({ c: kept }), { "sec-gpc": "1" }))).json()).toMatchObject({
 			c: null,
@@ -234,12 +303,12 @@ describe("a visit before a yes, where the visitor must be asked", () => {
 		expect(sink.events).toHaveLength(2);
 		for (const stored of sink.events) expect(stored?.distinct_id).toMatch(/^cookieless_unlinked_/u);
 		// A project that counts the UK otherwise keeps none there.
-		const hashed = deployment("GB", { cookieCountries: [] });
+		const hashed = byCountry("GB", { cookieCountries: [] });
 		expect(await (await hashed.call(beacon(view()))).json()).not.toHaveProperty("c");
 	});
 
 	it("is placed in the visitor's time zone by Cloudflare where the beacon names none", async () => {
-		const { call, sink } = deployment("US");
+		const { call, sink } = byCountry("US");
 		const sent = beacon({ k: TOKEN, u: `${SITE}/pricing`, r: "", t: "Pricing" });
 		Object.defineProperty(sent, "cf", { value: { timezone: "America/Chicago" } });
 		await call(sent);

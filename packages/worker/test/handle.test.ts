@@ -389,13 +389,41 @@ describe("how a visitor is counted before they answer, told to their page (API.m
 		const { options } = deployment("count-told");
 		await warm(options);
 		const cases: Array<[string, string | null, unknown]> = [
-			["the UK: by the count cookie", "GB", { required: true, country: "GB", count: "cookie" }],
-			["Italy: by the count cookie", "IT", { required: true, country: "IT", count: "cookie" }],
-			["France: by the hash", "FR", { required: true, country: "FR", count: "hash" }],
-			["Belgium: page by page", "BE", { required: true, country: "BE", count: "pages" }],
-			["Germany: strict", "DE", { required: true, country: "DE", count: "pages" }],
-			["the US: not asked", "US", { required: false, country: "US", count: "hash" }],
-			["unplaced", null, { required: true, country: null, count: "pages" }],
+			[
+				"the UK: by the count cookie",
+				"GB",
+				{ required: true, country: "GB", count: "cookie", before_answer: "by_country" },
+			],
+			[
+				"Italy: by the count cookie",
+				"IT",
+				{ required: true, country: "IT", count: "cookie", before_answer: "by_country" },
+			],
+			[
+				"France: by the hash",
+				"FR",
+				{ required: true, country: "FR", count: "hash", before_answer: "by_country" },
+			],
+			[
+				"Belgium: page by page",
+				"BE",
+				{ required: true, country: "BE", count: "pages", before_answer: "by_country" },
+			],
+			[
+				"Germany: strict",
+				"DE",
+				{ required: true, country: "DE", count: "pages", before_answer: "by_country" },
+			],
+			[
+				"the US: not asked",
+				"US",
+				{ required: false, country: "US", count: "hash", before_answer: "by_country" },
+			],
+			[
+				"unplaced",
+				null,
+				{ required: true, country: null, count: "pages", before_answer: "by_country" },
+			],
 		];
 		for (const [what, country, consent] of cases) {
 			const response = await handle(from(country), () => page(shared), options);
@@ -405,6 +433,30 @@ describe("how a visitor is counted before they answer, told to their page (API.m
 			expect(response.headers.get("set-cookie"), what).toBeNull();
 			expect(await told(response), what).toEqual(consent);
 		}
+		await settle();
+	});
+
+	it("says everyone is counted by the hash, and makes no count cookie, where the feed's rule counts as PostHog's cookieless mode does", async () => {
+		const { options } = deployment("count-hash", {
+			consent: { ...RULE, before_answer: "hash" },
+		});
+		await warm(options);
+		for (const country of ["GB", "IT", "FR", "BE", "DE", null]) {
+			const response = await handle(from(country), () => page(shared), options);
+			expect(response.headers.get("set-cookie"), String(country)).toBeNull();
+			expect(await told(response), String(country)).toEqual({
+				required: true,
+				country,
+				count: "hash",
+				before_answer: "hash",
+			});
+		}
+		expect(await told(await handle(from("US"), () => page(), options))).toEqual({
+			required: false,
+			country: "US",
+			count: "hash",
+			before_answer: "hash",
+		});
 		await settle();
 	});
 
@@ -431,11 +483,13 @@ describe("how a visitor is counted before they answer, told to their page (API.m
 			required: true,
 			country: "GB",
 			count: "cookie",
+			before_answer: "by_country",
 		});
 		expect(await told(await handle(from("US"), () => page(), everyone))).toEqual({
 			required: true,
 			country: "US",
 			count: "hash",
+			before_answer: "by_country",
 		});
 		await settle();
 	});
@@ -453,6 +507,7 @@ describe("how a visitor is counted before they answer, told to their page (API.m
 			required: true,
 			country: "GB",
 			count: "cookie",
+			before_answer: "by_country",
 		});
 		await settle();
 	});
@@ -491,7 +546,12 @@ describe("how a visitor is counted before they answer, told to their page (API.m
 		await warm(keeping);
 		const response = await handle(from("GB"), () => page(shared), keeping);
 		expect(response.headers.get("cache-control")).toBe(shared["cache-control"]);
-		expect(await told(response)).toEqual({ required: true, country: "GB", count: "cookie" });
+		expect(await told(response)).toEqual({
+			required: true,
+			country: "GB",
+			count: "cookie",
+			before_answer: "by_country",
+		});
 		await settle();
 	});
 });
@@ -1292,7 +1352,12 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 		};
 		expect(bootstrap.distinctId).toBe("$posthog_cookieless");
 		// Asked as the site says; counted by the hash, as the project's own rule asks no one in France.
-		expect(bootstrap.consent).toEqual({ required: true, country: "FR", count: "hash" });
+		expect(bootstrap.consent).toEqual({
+			required: true,
+			country: "FR",
+			count: "hash",
+			before_answer: "by_country",
+		});
 		// Split by the visit's day where the experiment says so; held in control where it does not.
 		expect(bootstrap.response.flags.hero).toMatchObject({
 			metadata: { variant_key: "bold" },
@@ -1336,7 +1401,9 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			consent: { ask: "required" },
 		});
 		const without = bootstrapOf(await (await handle(visit("FR"), handler, bare)).text());
-		expect(without).toEqual({ consent: { required: true, country: "FR", count: "hash" } });
+		expect(without).toEqual({
+			consent: { required: true, country: "FR", count: "hash", before_answer: "by_country" },
+		});
 	});
 
 	it("gives a kept page to a visitor of another country with how their own is counted, never the first's", async () => {
@@ -1373,6 +1440,7 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			required: true,
 			country: "GB",
 			count: "cookie",
+			before_answer: "by_country",
 		});
 		await settle();
 		// France's, counted by the hash: the same page, their own head, and no cookie.
@@ -1385,6 +1453,7 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			required: true,
 			country: "FR",
 			count: "hash",
+			before_answer: "by_country",
 		});
 		expect(french).not.toContain('"count":"cookie"');
 		expect(second.headers.get("set-cookie")).toBeNull();
@@ -1397,6 +1466,7 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			required: true,
 			country: "GB",
 			count: "cookie",
+			before_answer: "by_country",
 		});
 		expect(third.headers.get("set-cookie")).not.toBe(first.headers.get("set-cookie"));
 		await settle();

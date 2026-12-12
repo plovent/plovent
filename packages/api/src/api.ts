@@ -84,13 +84,13 @@ import {
 	isRunning,
 } from "@plovent/flags";
 import {
+	actingStrictCountries,
 	type CookielessStore,
 	carryKeyFor,
 	consentRuleOf,
 	DEFAULT_COOKIELESS_MODE,
 	encodeCarryKey,
 	projectSaltsFor,
-	STRICT_COUNTRIES,
 } from "@plovent/cookieless/portable";
 import type { InternalEvent } from "@plovent/destinations";
 import {
@@ -1229,7 +1229,11 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 			? {
 					mode,
 					salts: await projectSaltsFor(options.cookielessSalts, id, now()),
-					strict: definitions.consentStrictCountries ?? [...STRICT_COUNTRIES],
+					// None unless the project counts by country: a site's Worker holds no one apart then.
+					strict: actingStrictCountries(
+						definitions.consentBeforeAnswer,
+						definitions.consentStrictCountries,
+					),
 				}
 			: undefined;
 	const body = JSON.stringify({
@@ -1246,6 +1250,7 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 				definitions.consentVisitCountries,
 				definitions.consentHashCountries,
 				definitions.consentCookieCountries,
+				definitions.consentBeforeAnswer === "by_country" ? "by_country" : "hash",
 			),
 		}),
 		...(cookieless ? { cookieless } : {}),
@@ -4134,6 +4139,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			parsed.output.consent_strict_countries !== undefined ||
 			parsed.output.consent_strict_counting !== undefined ||
 			parsed.output.consent_privacy_signal !== undefined ||
+			parsed.output.consent_before_answer !== undefined ||
 			parsed.output.consent_visit_countries !== undefined ||
 			parsed.output.consent_hash_countries !== undefined ||
 			parsed.output.consent_cookie_countries !== undefined ||

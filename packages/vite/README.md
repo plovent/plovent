@@ -186,8 +186,10 @@ records each page view, cookieless, and the page loads none of
 Either way each view is a cookieless `$pageview`: the deployment works out
 who it is for the day from the visitor's address and user agent, as for the
 browser library's events before consent, so nothing is kept on the visitor's
-device. Where a visitor would be asked for consent, only what counting needs
-is kept, and in Germany each view on its own; a visitor who said no is not
+device. Where the project counts by country before an answer
+(`consent_before_answer: "by_country"`) and a visitor would be asked for
+consent, only what counting needs is kept, and in Germany each view on its
+own; a visitor who said no is not
 counted, and one whose browser sends Global Privacy Control is counted
 cookieless as anyone is, unless the project takes it as a no where they
 would be asked ([API.md §5.46][api]). The server sends it to the deployment as first-party capture goes,

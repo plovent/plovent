@@ -6,7 +6,8 @@
 // reads the plain bandit's arms without the policy's own split; under its
 // gate it says so and writes nothing; past it a version is written, which
 // `/flags` and a site's own feed score alike, none in a strict-consent
-// country; a reset drops its versions.
+// country where the project counts by country before an answer; a reset
+// drops its versions.
 
 import { env } from "cloudflare:workers";
 import { idPrefixOf } from "@plovent/query";
@@ -265,6 +266,12 @@ for (const [name, open] of stores) {
 			expect(policy?.versions[0]).toMatchObject({ version: 1, from: later + 15 * 60_000 });
 			expect(policy?.versions[0]?.arms?.map((arm) => arm.key)).toEqual(["control", "a", "b"]);
 			expect(policy?.last?.estimates?.best_arm).toBeTruthy();
+			// No country is held apart while the project counts before an answer as PostHog's
+			// cookieless mode does, the default: Germany is strict only where it counts by country.
+			await forgetDefinitions(project);
+			const hashed = await definitionsOf(store, project, later + HOUR);
+			expect(hashed.bandits?.[String(id)]?.contextual?.strict).toEqual([]);
+			await store.changeProjectSettings({ consent_before_answer: "by_country" }, later + HOUR);
 			// Evaluation reads it: scored where it may, the plain split's logged before it, none in Germany.
 			await forgetDefinitions(project);
 			const definitions = await definitionsOf(store, project, later + HOUR);

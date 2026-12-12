@@ -1251,8 +1251,9 @@ describe("consent", () => {
 			["DE", true, "pages"],
 			["US", false, "hash"],
 		] as const) {
+			// The feed's rule is from before `before_answer`: by country, as its deployment counts.
 			expect(await bootstrapFor(undefined, options, await from(country)), country).toBe(
-				script({ consent: { required, country, count } }),
+				script({ consent: { required, country, count, before_answer: "by_country" } }),
 			);
 		}
 		// One that says it already is left as it says.

@@ -555,8 +555,13 @@ export interface PolicyScheduleOf {
  */
 export const DEFAULT_STRICT_COUNTRIES: readonly string[] = ["DE"];
 
-/** A project's strict-consent countries, from its settings, upper case. */
+/**
+ * A project's strict-consent countries, from its settings, upper case: none
+ * unless it counts by country before an answer (`consent_before_answer:
+ * "by_country"`, API.md §5.46), since no country is read apart otherwise.
+ */
 export function strictCountriesOf(settings: Readonly<Record<string, unknown>>): string[] {
+	if (settings.consent_before_answer !== "by_country") return [];
 	const set = settings.consent_strict_countries;
 	return Array.isArray(set)
 		? set

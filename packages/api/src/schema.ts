@@ -6540,13 +6540,13 @@ const SettingsFields = {
 			),
 		),
 		v.description(
-			"Where regulators read the consent rule strictly enough that counting without cookies before a yes is itself contested (API.md §5.46): a visitor there who has not said yes is counted as `consent_strict_counting` says, whatever `consent_hash_countries` and `consent_cookie_countries` say. Null, unless set, for Germany; `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. Elsewhere the law asks that are in neither list, a visitor is counted page by page, as `pages` counts them",
+			'Where regulators read the consent rule strictly enough that counting without cookies before a yes is itself contested (API.md §5.46): a visitor there who has not said yes is counted as `consent_strict_counting` says, whatever `consent_hash_countries` and `consent_cookie_countries` say. Null, unless set, for Germany; `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. Elsewhere the law asks that are in neither list, a visitor is counted page by page, as `pages` counts them Read only where the project counts by country (`consent_before_answer: "by_country"`): under the default, `hash`, it is kept and does nothing',
 		),
 	),
 	consent_strict_counting: v.pipe(
 		v.picklist(["pages", "none"]),
 		v.description(
-			"How a visitor in a strict country is counted before a yes: `pages`, unless set, each event on its own, with no visitor or session, so page views and events are counted and visitors are not; or `none`, not at all",
+			'How a visitor in a strict country is counted before a yes: `pages`, unless set, each event on its own, with no visitor or session, so page views and events are counted and visitors are not; or `none`, not at all Read only where the project counts by country (`consent_before_answer: "by_country"`): under the default, `hash`, it is kept and does nothing',
 		),
 	),
 	consent_visit_countries: v.pipe(
@@ -6576,7 +6576,7 @@ const SettingsFields = {
 			),
 		),
 		v.description(
-			"Where a visitor who has not said yes is counted by the daily hash of their address and browser, the address cut first (an IPv4 address without its last octet, an IPv6 one as its /64), where consent is asked (API.md §5.46): where the regulator accepts such a fingerprint for the site's own audience measurement, given the privacy notice and a free opt-out. Null, unless set, for France (the CNIL) and Switzerland (TCA Art. 45c); `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. A strict country (`consent_strict_countries`) is counted as it says. A careful reading, not legal advice",
+			'Where a visitor who has not said yes is counted by the daily hash of their address and browser, the address cut first (an IPv4 address without its last octet, an IPv6 one as its /64), where consent is asked (API.md §5.46): where the regulator accepts such a fingerprint for the site\'s own audience measurement, given the privacy notice and a free opt-out. Null, unless set, for France (the CNIL) and Switzerland (TCA Art. 45c); `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. A strict country (`consent_strict_countries`) is counted as it says. A careful reading, not legal advice Read only where the project counts by country (`consent_before_answer: "by_country"`): under the default, `hash`, it is kept and does nothing',
 		),
 	),
 	consent_cookie_countries: v.pipe(
@@ -6591,7 +6591,13 @@ const SettingsFields = {
 			),
 		),
 		v.description(
-			"Where a visitor who has not said yes is counted by a random id kept in a first-party session cookie, the count cookie (`plovent_count_<project token>`, holding that id alone and ending with the browser session), instead of the daily hash, where consent is asked (API.md §5.46): where the law or its regulator exempts a first-party analytics cookie for the site's own statistics, given the privacy notice and a free opt-out, but reads a hash of what the device sends as needing consent. Null, unless set, for the United Kingdom (PECR Sch. A1 para 5), Italy (the Garante), Spain (the AEPD) and the Netherlands (Tw 11.7a(3)(b)); `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. A strict country, or one in `consent_hash_countries`, is counted as that says. An event that comes without the cookie's id is counted page by page. A careful reading, not legal advice",
+			"Where a visitor who has not said yes is counted by a random id kept in a first-party session cookie, the count cookie (`plovent_count_<project token>`, holding that id alone and ending with the browser session), instead of the daily hash, where consent is asked (API.md §5.46): where the law or its regulator exempts a first-party analytics cookie for the site's own statistics, given the privacy notice and a free opt-out, but reads a hash of what the device sends as needing consent. Null, unless set, for the United Kingdom (PECR Sch. A1 para 5), Italy (the Garante), Spain (the AEPD) and the Netherlands (Tw 11.7a(3)(b)); `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. A strict country, or one in `consent_hash_countries`, is counted as that says. An event that comes without the cookie's id is counted page by page. A careful reading, not legal advice Read only where the project counts by country (`consent_before_answer: \"by_country\"`): under the default, `hash`, it is kept and does nothing",
+		),
+	),
+	consent_before_answer: v.pipe(
+		v.picklist(["hash", "by_country"]),
+		v.description(
+			"How a visitor who must be asked and has not answered is counted, and what is kept of their events (API.md §5.46). `hash`, unless set (the default since 2026-12-11): as PostHog's cookieless mode counts everyone, in every country, by a daily hash of their whole address and browser, their events kept as sent but for what was hashed, so the page's whole address, the referrer, campaign tags and ad click ids, and what the page read of the device are kept. `by_country`: by each country's regulators' reading, as before then: page by page with no visitor where counting before a yes is contested (`consent_strict_countries`, and everywhere asked that no list names), by the hash of a cut address (`consent_hash_countries`) or by a count cookie (`consent_cookie_countries`), each event cut to what counting needs. Either way nothing is stored on the device before a yes, who is asked does not change, and `consent_privacy_signal` is read as it says. `hash` does not follow the regulators' readings §5.46 sets out; a site that wants them followed sets `by_country`",
 		),
 	),
 	consent_privacy_signal: v.pipe(
@@ -7228,6 +7234,7 @@ export const ProjectSettingsRequest = v.pipe(
 		consent_strict_countries: v.optional(SettingsFields.consent_strict_countries),
 		consent_strict_counting: v.optional(SettingsFields.consent_strict_counting),
 		consent_privacy_signal: v.optional(SettingsFields.consent_privacy_signal),
+		consent_before_answer: v.optional(SettingsFields.consent_before_answer),
 		consent_visit_countries: v.optional(SettingsFields.consent_visit_countries),
 		consent_hash_countries: v.optional(SettingsFields.consent_hash_countries),
 		consent_cookie_countries: v.optional(SettingsFields.consent_cookie_countries),

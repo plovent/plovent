@@ -3344,7 +3344,12 @@ describe("the local flags feed, for a site's own server (§5.46)", () => {
 			weekStart: "monday",
 			hasFeatureFlags: true,
 			cookielessExperiments: {},
-			consent: { required: expect.arrayContaining(["DE", "GB", "CH"]), unknown_country: true },
+			// Counting before an answer as PostHog's cookieless mode does, unless the project says.
+			consent: {
+				required: expect.arrayContaining(["DE", "GB", "CH"]),
+				unknown_country: true,
+				before_answer: "hash",
+			},
 		});
 		const flags = at(feed.body, "flags") as Array<Record<string, unknown>>;
 		expect(flags).toHaveLength(1);
@@ -3421,7 +3426,8 @@ describe("the local flags feed, for a site's own server (§5.46)", () => {
 		expect(overInternet.status).toBe(200);
 		for (const feed of [bound, overInternet]) {
 			const given = readEdgeCookieless(at(feed.body, "cookieless"));
-			expect(given).toMatchObject({ mode: 2, strict: ["DE"] });
+			// No country read strictly unless the project counts by country before an answer.
+			expect(given).toMatchObject({ mode: 2, strict: [] });
 			const days = Object.keys(given?.salts ?? {});
 			expect(days.length).toBeGreaterThan(0);
 			for (const day of days) {
@@ -3452,6 +3458,23 @@ describe("the local flags feed, for a site's own server (§5.46)", () => {
 			`?token=${PROJECT_TOKEN}`,
 		);
 		expect(at(old.body, "cookieless.salts")).not.toHaveProperty(today);
+		// A project counting by country says so in its rule, and names its strict countries:
+		// Germany unless it lists its own.
+		const strict = feedOf({ cookielessSalts: salts });
+		const settings = (body: Record<string, unknown>) =>
+			strict.call("PATCH", "/v0/project/settings", { token: ADMIN, body });
+		expect((await settings({ consent_before_answer: "by_country" })).status).toBe(200);
+		const counted = await strict.get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });
+		expect(at(counted.body, "consent.before_answer")).toBe("by_country");
+		expect(readEdgeCookieless(at(counted.body, "cookieless"))?.strict).toEqual(["DE"]);
+		await settings({ consent_strict_countries: ["AT"] });
+		const listed = await strict.get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });
+		expect(readEdgeCookieless(at(listed.body, "cookieless"))?.strict).toEqual(["AT"]);
+		// Back to the default: the list is kept and read by no one.
+		await settings({ consent_before_answer: "hash" });
+		const back = await strict.get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });
+		expect(at(back.body, "consent.before_answer")).toBe("hash");
+		expect(readEdgeCookieless(at(back.body, "cookieless"))?.strict).toEqual([]);
 		// Without the deployment's salts, none.
 		const { get } = feedOf({ cookielessSalts: undefined });
 		const none = await get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });

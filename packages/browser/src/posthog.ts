@@ -215,6 +215,20 @@ const bootstrapCount = (value: unknown): "hash" | "cookie" | "pages" | "none" | 
 			: undefined,
 	);
 
+/**
+ * A page's bootstrap that says which way the project counts before an answer
+ * (`consent.before_answer`, as remote config says it), where the site's
+ * server read it from the feed it keeps.
+ */
+const bootstrapBeforeAnswer = (value: unknown): "hash" | "by_country" | undefined =>
+	attempt(() =>
+		isRecord(value) && isRecord(value.consent)
+			? remoteConsentOf({
+					consent: { required: true, before_answer: value.consent.before_answer },
+				})?.beforeAnswer
+			: undefined,
+	);
+
 const deepFreeze = <T>(value: T): T => {
 	if (value && typeof value === "object") {
 		Object.values(value as Record<string, unknown>).forEach(deepFreeze);
@@ -307,6 +321,12 @@ class PostHogBrowserClient implements PostHog {
 	private _visitKept = false;
 	/** How the visitor is counted before an answer, as the deployment said (`consent.count`): unknown until it does. */
 	private _countMode: "hash" | "cookie" | "pages" | "none" | undefined;
+	/**
+	 * Which way the project counts before an answer, as the deployment or the
+	 * page's bootstrap said (`consent.before_answer`): unknown until one does,
+	 * and then as by country, where nothing read of the device is sent.
+	 */
+	private _beforeAnswer: "hash" | "by_country" | undefined;
 	/** The count cookie's id at a yes, for the request that carries the visit it counted. */
 	private _carriedCountId: string | undefined;
 	/**
@@ -418,6 +438,9 @@ class PostHogBrowserClient implements PostHog {
 		this._countMode =
 			remoteConsentOf(options.remoteConfig)?.count ??
 			bootstrapCount(attempt(() => options.bootstrap));
+		this._beforeAnswer =
+			remoteConsentOf(options.remoteConfig)?.beforeAnswer ??
+			bootstrapBeforeAnswer(attempt(() => options.bootstrap));
 		if (this._consentSetting === "required" || this._consentSetting === "none") {
 			this._required = this._consentSetting === "required";
 			this._requiredFrom = "setting";
@@ -1336,10 +1359,18 @@ class PostHogBrowserClient implements PostHog {
 
 	/**
 	 * Whether what is sent cookieless names nothing the page reads of the
-	 * device (`STRICT_PROPERTIES`): where Plovent asks for consent, or may.
+	 * device (`STRICT_PROPERTIES`): where Plovent asks for consent, or may,
+	 * and the project counts by country before an answer. Where the
+	 * deployment, or the page's bootstrap, says it counts as PostHog's
+	 * cookieless mode does (`before_answer: "hash"`, API.md §5.46), what
+	 * PostHog's sends is sent. Until either says, nothing is.
 	 */
 	private _readsNoDevice(): boolean {
-		return this._consentSetting !== undefined && this._required !== false;
+		return (
+			this._consentSetting !== undefined &&
+			this._required !== false &&
+			this._beforeAnswer !== "hash"
+		);
 	}
 
 	/**
@@ -1548,6 +1579,7 @@ class PostHogBrowserClient implements PostHog {
 			this._adOptOut = remote.adOptOut;
 			this._visitKept = remote.visit;
 			this._countMode = remote.count;
+			this._beforeAnswer = remote.beforeAnswer;
 		}
 		// The word is had, or given up on: nothing waits for how the visitor is counted any more.
 		this._countAwaited = false;

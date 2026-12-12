@@ -101,7 +101,11 @@ hear. Where the Worker keeps the local flags feed
 it says `count` beside them for a visitor who has not answered: how they
 are counted before they answer (`hash`, `cookie` or `pages`, as remote
 config's `consent.count`), by the feed's consent rule and strict countries
-(`countingOf`), whether or not the project has flags. The browser then
+(`countingOf`), whether or not the project has flags; and `before_answer`,
+which way the project counts (`hash`, as PostHog's cookieless mode counts
+everyone, the project's default, under which `count` is `hash` for every
+country; or `by_country`, which a feed from a deployment before the
+setting is read as). The browser then
 holds nothing back to hear it: its first events and its first `/flags`
 request go at once, with the count cookie's id where it counts them and
 with none elsewhere, where they would wait for remote config, one request.
@@ -398,10 +402,11 @@ France, the Netherlands and Switzerland unless it says): drawn at random,
 never by their daily id or anything of their device, and kept for the
 visit in the session cookie `plovent_visit_<project token>`, which the
 page sets and `/flags` reads after it. One that holds them (`control`)
-gives its control, as does every one elsewhere and in a strict country
-(Germany by default); one saved with the older `visit_days`, which is no
+gives its control, as does every one elsewhere and, where the project
+counts by country, in a strict country (Germany by default); one saved with the older `visit_days`, which is no
 longer taken, runs as `visits`. The page is decided as the visitor is counted
-before an answer (`countingOf`, [API.md §5.46][api]): by the count cookie's id in
+before an answer (`countingOf`, [API.md §5.46][api]): by the hash of their whole
+address, wherever they are, unless the project counts by country; where it does, by the count cookie's id in
 a cookie country (the UK, Italy, Spain and the Netherlands unless the
 project says), the one their browser sent or one made here, which the page
 then sets as `plovent_count_<project token>` (a session cookie holding a
@@ -733,7 +738,9 @@ capture as well would be counted twice.
   The deployment works out their distinct id and session from a daily
   salted hash of their address and user agent ([API.md §5.46][api]), as for those
   events, so nothing is written on the visitor's device. Where the visitor
-  must be asked, it keeps only what counting needs (the page without its
+  must be asked and the project counts by country (`consent_before_answer:
+  "by_country"`; unless it says, everyone is counted by that hash and the
+  view kept whole), it keeps only what counting needs (the page without its
   query, the referrer's site, no campaign), and counts them as their
   country's regulator accepts: by that hash with the address's last part
   dropped in France and Switzerland, by the count cookie's id, which the

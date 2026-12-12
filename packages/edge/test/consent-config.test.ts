@@ -75,6 +75,7 @@ function withoutRule(consent: unknown): unknown {
 		advertising_opt_out: _optOut,
 		visit: _visit,
 		count: _count,
+		before_answer: _before,
 		...rest
 	} = consent as Record<string, unknown>;
 	return rest;
@@ -94,13 +95,48 @@ describe("remote config's consent", () => {
 			visit: ["GB", "FR", "NL", "CH"],
 			hash: ["FR", "CH"],
 			cookie: ["GB", "IT", "ES", "NL"],
+			before_answer: "hash",
 		});
+		// A project that counts by country says so in its rule, for a site's own server to count by.
+		const byCountry = await edgeWith({ consent_before_answer: "by_country" });
+		const said = (
+			(await (await byCountry(CONFIG, { country: "US" })).json()) as {
+				consent: { rule: { before_answer: unknown } };
+			}
+		).consent;
+		expect(said.rule.before_answer).toBe("by_country");
 	});
 
-	it("says how the visitor is counted before they answer, by their country and the project's lists", async () => {
+	it("says everyone is counted by the hash before they answer, as PostHog's cookieless mode counts them, and that the project counts so", async () => {
+		const ask = await edgeWith();
+		// The lists a project counting by country reads do nothing here.
+		const set = await edgeWith({
+			consent_cookie_countries: ["DE"],
+			consent_strict_countries: ["FR"],
+			consent_strict_counting: "none",
+		});
+		for (const country of ["FR", "CH", "GB", "IT", "ES", "NL", "DE", "BE", "IE", "AT", "US"]) {
+			for (const edge of [ask, set]) {
+				const { consent } = (await (await edge(CONFIG, { country })).json()) as {
+					consent: { count: unknown; before_answer: unknown };
+				};
+				expect(consent.count, country).toBe("hash");
+				expect(consent.before_answer, country).toBe("hash");
+			}
+		}
+	});
+
+	it("says how the visitor is counted before they answer, by their country and the project's lists, where the project counts by country", async () => {
 		const countOf = async (response: Response) =>
 			((await response.json()) as { consent: { count: unknown } }).consent.count;
-		const ask = await edgeWith();
+		const ask = await edgeWith({ consent_before_answer: "by_country" });
+		expect(
+			(
+				(await (await ask(CONFIG, { country: "DE" })).json()) as {
+					consent: { before_answer: unknown };
+				}
+			).consent.before_answer,
+		).toBe("by_country");
 		const expected: Record<string, string> = {
 			FR: "hash",
 			CH: "hash",
@@ -118,6 +154,7 @@ describe("remote config's consent", () => {
 			expect(await countOf(await ask(CONFIG, { country })), country).toBe(count);
 		}
 		const set = await edgeWith({
+			consent_before_answer: "by_country",
 			consent_cookie_countries: ["DE"],
 			consent_strict_countries: [],
 			consent_hash_countries: [],

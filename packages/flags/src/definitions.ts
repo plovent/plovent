@@ -139,7 +139,17 @@ export interface Definitions {
 	consentRequired?: boolean | string[] | null;
 	/** The project's `consent_required_unknown_country`; absent for true. */
 	consentRequiredUnknownCountry?: boolean;
-	/** The project's `consent_strict_countries`, as set; absent for the default, Germany. */
+	/**
+	 * The project's `consent_before_answer` (API.md §5.46); absent for the
+	 * default, `hash`: a visitor not yet asked counted as PostHog's cookieless
+	 * mode counts them, in every country.
+	 */
+	consentBeforeAnswer?: "by_country";
+	/**
+	 * The project's `consent_strict_countries`, as set; absent for the
+	 * default, Germany. Read only where the project counts by country
+	 * (`consentBeforeAnswer`): `@plovent/cookieless`' `actingStrictCountries`.
+	 */
 	consentStrictCountries?: string[];
 	/** The project's `consent_strict_counting`; absent for `pages`. */
 	consentStrictCounting?: "pages" | "none";
@@ -338,6 +348,7 @@ function consentDefinitionsOf(
 	| "cookielessMode"
 	| "consentRequired"
 	| "consentRequiredUnknownCountry"
+	| "consentBeforeAnswer"
 	| "consentStrictCountries"
 	| "consentStrictCounting"
 	| "consentPrivacySignal"
@@ -347,6 +358,7 @@ function consentDefinitionsOf(
 > {
 	const mode = settings.cookieless_server_hash_mode;
 	const required = settings.consent_required;
+	const byCountry = settings.consent_before_answer === "by_country";
 	return {
 		...(mode === 0 || mode === 1 || mode === 2 ? { cookielessMode: mode } : {}),
 		...(typeof required === "boolean"
@@ -359,6 +371,7 @@ function consentDefinitionsOf(
 		...(typeof settings.consent_required_unknown_country === "boolean"
 			? { consentRequiredUnknownCountry: settings.consent_required_unknown_country }
 			: {}),
+		...(byCountry ? { consentBeforeAnswer: "by_country" as const } : {}),
 		...(Array.isArray(settings.consent_strict_countries)
 			? {
 					consentStrictCountries: settings.consent_strict_countries.filter(

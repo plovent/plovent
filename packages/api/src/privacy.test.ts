@@ -169,7 +169,8 @@ describe("the privacy notice", () => {
 			after_no: "nothing",
 			pages_served: false,
 			privacy_signal: "nothing",
-			strict_countries: ["DE"],
+			before_answer: "hash",
+			strict_countries: [],
 			strict_counting: "pages",
 			hash_countries: [],
 			cookie_countries: [],
@@ -247,10 +248,30 @@ describe("the privacy notice", () => {
 			before_consent: "cookieless",
 		});
 		expect(answer.facts.cookieless).toEqual({ mode: "stateless", salt_deleted_after_hours: 108 });
-		// Cut to what counting needs where visitors are asked; Germany, by default, page by page.
+		// Counted as PostHog's cookieless mode counts everyone, unless the project counts by country:
+		// by the daily hash wherever they are, and kept whole.
 		const counting = answer.sections.find(({ id }) => id === "cookieless")?.paragraphs.join("\n");
-		expect(counting).toContain("the page's address without its query");
-		expect(counting).toContain("In `DE`, visits before you agree are counted page by page");
+		expect(answer.facts.consent).toMatchObject({ before_answer: "hash", strict_countries: [] });
+		expect(counting).toContain(
+			"Before you agree, wherever you are, a visit is counted under a daily id",
+		);
+		expect(counting).toContain("with any campaign tags and ad click ids it carries");
+		expect(counting).toContain("such as its screen size, language and time zone");
+		expect(counting).toContain("Nothing is stored on your device to count it.");
+		expect(counting).not.toContain("the page's address without its query");
+		expect(counting).not.toContain("page by page");
+		// By country: cut to what counting needs where visitors are asked; Germany, by default, page by page.
+		expect((await settings({ consent_before_answer: "by_country" })).status).toBe(200);
+		const byCountry = await notice();
+		const cut = byCountry.sections.find(({ id }) => id === "cookieless")?.paragraphs.join("\n");
+		expect(byCountry.facts.consent).toMatchObject({
+			before_answer: "by_country",
+			strict_countries: ["DE"],
+		});
+		expect(cut).toContain("the page's address without its query");
+		expect(cut).toContain("In `DE`, visits before you agree are counted page by page");
+		expect(cut).not.toContain("with any campaign tags and ad click ids it carries");
+		expect((await settings({ consent_before_answer: "hash" })).status).toBe(200);
 		const consent = answer.sections.find(({ id }) => id === "consent")?.paragraphs.join("\n");
 		expect(consent).toContain("If you decline, nothing more is collected.");
 		expect(consent).toContain(
@@ -732,10 +753,79 @@ describe("the cookie a test keeps a visit's version in before an answer (§5.46,
 			expect(notice.facts.visit_cookie).toBeNull();
 			expect(section(notice, "cookie")).not.toContain("plovent_visit_");
 		}
-		// Never a strict country's.
+		// Never a strict country's, where the project counts by country; no country is strict otherwise.
+		expect(
+			write({ consent_before_answer: "by_country", consent_visit_countries: ["DE", "GB"] }).facts
+				.visit_cookie?.countries,
+		).toEqual(["GB"]);
 		expect(write({ consent_visit_countries: ["DE", "GB"] }).facts.visit_cookie?.countries).toEqual([
+			"DE",
 			"GB",
 		]);
+	});
+});
+
+describe("how a visit is counted before an answer, as PostHog's cookieless mode counts it (§5.46, the default)", () => {
+	const write = (settings: Record<string, unknown>, facts: PrivacyFacts = EVERYTHING) =>
+		privacyNotice({
+			project: { id: "shop", name: "Shop", token: "phc_shop" },
+			settings: settingsOf(settings),
+			facts,
+			offered: { errors: false, surveys: false },
+			destinations: [],
+		});
+	const section = (notice: PrivacyNotice, id: string) =>
+		notice.sections.find((one) => one.id === id)?.paragraphs.join("\n") ?? "";
+
+	it("says everyone is counted by the daily hash and what is kept, and names no count cookie, strict country or cut", () => {
+		// Whatever the lists a project counting by country would read.
+		for (const notice of [
+			write({}),
+			write({
+				consent_strict_countries: ["DE", "AT"],
+				consent_strict_counting: "none",
+				consent_hash_countries: ["FR"],
+				consent_cookie_countries: ["GB"],
+			}),
+		]) {
+			expect(notice.facts.consent).toMatchObject({
+				before_answer: "hash",
+				before_consent: "cookieless",
+				strict_countries: [],
+				hash_countries: [],
+				cookie_countries: [],
+			});
+			expect(notice.facts.count_cookie).toBeNull();
+			expect(section(notice, "cookie")).not.toContain("plovent_count_");
+			const cookieless = section(notice, "cookieless");
+			expect(cookieless).toContain(
+				"Before you agree, wherever you are, a visit is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain",
+			);
+			expect(cookieless).toContain(
+				"The address and the user agent are used for the hash and never stored.",
+			);
+			expect(cookieless).toContain("The next day, you are counted as someone new.");
+			expect(cookieless).toContain(
+				"the address of each page you view, whole, with any campaign tags and ad click ids it carries; the page you came from; and what your browser says of itself, such as its screen size, language and time zone",
+			);
+			for (const gone of [
+				"page by page",
+				"dropped before the hash is made",
+				"cut to what counting needs",
+				"nothing is counted until you agree",
+				"no hash of your address or browser is made",
+			]) {
+				expect(cookieless, gone).not.toContain(gone);
+			}
+			// Nothing stored before a yes, but for a test's visit cookie where the project keeps visits.
+			expect(section(notice, "consent")).toContain("Until you agree, your visits are counted");
+		}
+	});
+
+	it("says the same where no one is asked, and nothing where nothing is counted without cookies", () => {
+		const nowhere = write({ consent_required: false });
+		expect(section(nowhere, "cookieless")).toContain("Before you agree, wherever you are");
+		expect(write({}, NO_PRIVACY_FACTS).sections.some(({ id }) => id === "cookieless")).toBe(false);
 	});
 });
 
@@ -743,7 +833,7 @@ describe("how a visit is counted before an answer, by country (§5.46, `counting
 	const write = (settings: Record<string, unknown>, facts: PrivacyFacts = EVERYTHING) =>
 		privacyNotice({
 			project: { id: "shop", name: "Shop", token: "phc_shop" },
-			settings: settingsOf(settings),
+			settings: settingsOf({ consent_before_answer: "by_country", ...settings }),
 			facts,
 			offered: { errors: false, surveys: false },
 			destinations: [],

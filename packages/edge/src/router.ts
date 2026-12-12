@@ -17,6 +17,7 @@ import {
 	consentFor,
 	keepsVisit,
 	consentRuleOf,
+	actingStrictCountries,
 	type CookielessPolicy,
 	type CountingMode,
 	cookielessDistinctId,
@@ -25,6 +26,7 @@ import {
 	type PrivacySignalRule,
 	cookielessProcessor,
 	countryCode,
+	DEFAULT_BEFORE_ANSWER,
 	DEFAULT_COOKIELESS_POLICY,
 	namedCountry,
 	carryKeyFor,
@@ -1240,7 +1242,11 @@ interface Published {
 	 * (`adPartnersOf`): where any is, the consent banner asks about advertising.
 	 */
 	adPartners: string[];
-	/** The project's `consent_visit_countries` and `consent_strict_countries`, as set; null for the defaults. */
+	/**
+	 * The project's `consent_visit_countries`, as set, null for the default;
+	 * and the countries it reads strictly, as what acts
+	 * (`actingStrictCountries`): none unless it counts by country.
+	 */
 	consentVisitCountries: string[] | null;
 	consentStrictCountries: string[] | null;
 	/** How the project counts before an answer (`cookielessPolicyOf`): remote config's `consent.count`. */
@@ -1287,6 +1293,7 @@ export function cookielessPolicyOf(
 		Definitions,
 		| "consentRequired"
 		| "consentRequiredUnknownCountry"
+		| "consentBeforeAnswer"
 		| "consentStrictCountries"
 		| "consentStrictCounting"
 		| "consentPrivacySignal"
@@ -1295,6 +1302,8 @@ export function cookielessPolicyOf(
 	>,
 ): CookielessPolicy {
 	return {
+		// As PostHog's cookieless mode counts everyone, unless the project counts by country.
+		beforeAnswer: definitions.consentBeforeAnswer === "by_country" ? "by_country" : "hash",
 		required: definitions.consentRequired ?? null,
 		unknownCountry: definitions.consentRequiredUnknownCountry !== false,
 		strictCountries: definitions.consentStrictCountries ?? STRICT_COUNTRIES,
@@ -1339,7 +1348,10 @@ async function publishedOf(
 		consentPrivacySignal: definitions.consentPrivacySignal === "refuse" ? "refuse" : "count",
 		adPartners: adPartnersOf(definitions.destinations ?? []),
 		consentVisitCountries: definitions.consentVisitCountries ?? null,
-		consentStrictCountries: definitions.consentStrictCountries ?? null,
+		consentStrictCountries: actingStrictCountries(
+			definitions.consentBeforeAnswer,
+			definitions.consentStrictCountries,
+		),
 		counting: cookielessPolicyOf(definitions),
 		keepsVisits: Object.values(definitions.cookielessExperiments ?? {}).some(
 			(treatment) => treatment.mode === "visits",
@@ -1717,7 +1729,10 @@ async function strictlyHeld(port: FlagsPort, ask: FlagsAsk, now: number): Promis
 	try {
 		const definitions = await port.definitions(now);
 		const treatments = definitions.cookielessExperiments ?? {};
-		const strict = definitions.consentStrictCountries ?? STRICT_COUNTRIES;
+		const strict = actingStrictCountries(
+			definitions.consentBeforeAnswer,
+			definitions.consentStrictCountries,
+		);
 		if (country !== null && strict.includes(country)) {
 			return Object.entries(treatments)
 				.filter(([, treatment]) => treatment.mode !== "links")
@@ -1766,7 +1781,7 @@ async function withVisit(ask: FlagsAsk, port: FlagsPort, now: number): Promise<F
 		const keeps = keepsVisit(
 			port.geoip.$geoip_country_code ?? null,
 			definitions.consentVisitCountries,
-			definitions.consentStrictCountries,
+			actingStrictCountries(definitions.consentBeforeAnswer, definitions.consentStrictCountries),
 		);
 		return keeps ? { ...ask, visit: { kept: ask.visitKept, draw: true } } : ask;
 	} catch {
@@ -1871,7 +1886,7 @@ async function withCarriedVisit(
 			keepsVisit(
 				port.geoip.$geoip_country_code ?? null,
 				definitions.consentVisitCountries,
-				definitions.consentStrictCountries,
+				actingStrictCountries(definitions.consentBeforeAnswer, definitions.consentStrictCountries),
 			);
 		held = Object.entries(treatments)
 			.filter(
@@ -2083,10 +2098,15 @@ function configFor(
 				published.consentVisitCountries,
 				published.counting.hashCountries,
 				published.counting.cookieCountries,
+				published.counting.beforeAnswer,
 			),
-			// How this visitor is counted before they answer (§5.46): by the count cookie, which
-			// their client then keeps, by the hash, page by page, or not at all.
+			// How this visitor is counted before they answer (§5.46): by the hash, as PostHog's
+			// cookieless mode counts them; or, where the project counts by country, by the count
+			// cookie, which their client then keeps, by the hash, page by page, or not at all.
 			count: countingFor(country, published.counting),
+			// Which of the two it is, so that their browser reads the device as PostHog's does
+			// only where the project counts so, and names nothing of it where it counts by country.
+			before_answer: published.counting.beforeAnswer ?? DEFAULT_BEFORE_ANSWER,
 			// Whether a running experiment keeps this visitor's visit before they answer (§5.46,
 			// `visits`), which the banner's question says.
 			visit:

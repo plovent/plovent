@@ -113,6 +113,7 @@ const CONSENT_DEFAULTS = {
 	consent_strict_countries: null,
 	consent_strict_counting: "pages",
 	consent_privacy_signal: "count",
+	consent_before_answer: "hash",
 	consent_visit_countries: null,
 	consent_hash_countries: null,
 	consent_cookie_countries: null,
@@ -267,6 +268,29 @@ describe("the project's settings", () => {
 		expect(kept.body).toMatchObject({ consent_privacy_signal: "refuse" });
 	});
 
+	it("say how a visitor not yet asked is counted: as PostHog's cookieless mode counts everyone, unless the project counts by country", async () => {
+		const { call } = await project([]);
+		expect((await call("GET", "/v0/project/settings")).body).toMatchObject({
+			consent_before_answer: "hash",
+		});
+		const set = await call("PATCH", "/v0/project/settings", {
+			consent_before_answer: "by_country",
+		});
+		expect(set.status).toBe(200);
+		expect(set.body).toMatchObject({ consent_before_answer: "by_country" });
+		// Another setting's change keeps it, and the lists it reads are kept whichever it says.
+		const kept = await call("PATCH", "/v0/project/settings", { consent_strict_countries: ["AT"] });
+		expect(kept.body).toMatchObject({
+			consent_before_answer: "by_country",
+			consent_strict_countries: ["AT"],
+		});
+		const back = await call("PATCH", "/v0/project/settings", { consent_before_answer: "hash" });
+		expect(back.body).toMatchObject({
+			consent_before_answer: "hash",
+			consent_strict_countries: ["AT"],
+		});
+	});
+
 	it("say where a cookieless visit's experiment variants are kept for it", async () => {
 		const { call } = await project([]);
 		const set = await call("PATCH", "/v0/project/settings", {
@@ -331,6 +355,7 @@ describe("the project's settings", () => {
 			[{ consent_strict_countries: ["de"] }, "consent_strict_countries[0]"],
 			[{ consent_strict_counting: "visitors" }, "consent_strict_counting"],
 			[{ consent_privacy_signal: "ignore" }, "consent_privacy_signal"],
+			[{ consent_before_answer: "strict" }, "consent_before_answer"],
 		] as const) {
 			const got = await call("PATCH", "/v0/project/settings", body);
 			expect(got.status, JSON.stringify(got.body)).toBe(400);

@@ -432,10 +432,20 @@ describe("a policy's settings", () => {
 		expect(contextualMetricProblem(undefined)).toMatch(/give it one/);
 	});
 
-	it("reads a project's strict-consent countries, Germany unless it says", () => {
-		expect(strictCountriesOf({})).toEqual(["DE"]);
-		expect(strictCountriesOf({ consent_strict_countries: ["fr", "AT", 3] })).toEqual(["FR", "AT"]);
-		expect(strictCountriesOf({ consent_strict_countries: [] })).toEqual([]);
+	it("reads a project's strict-consent countries where it counts by country, Germany unless it says", () => {
+		const byCountry = { consent_before_answer: "by_country" };
+		expect(strictCountriesOf(byCountry)).toEqual(["DE"]);
+		expect(strictCountriesOf({ ...byCountry, consent_strict_countries: ["fr", "AT", 3] })).toEqual([
+			"FR",
+			"AT",
+		]);
+		expect(strictCountriesOf({ ...byCountry, consent_strict_countries: [] })).toEqual([]);
+	});
+
+	it("reads none where the project counts as PostHog's cookieless mode does, the default, whatever its list", () => {
+		expect(strictCountriesOf({})).toEqual([]);
+		expect(strictCountriesOf({ consent_before_answer: "hash" })).toEqual([]);
+		expect(strictCountriesOf({ consent_strict_countries: ["DE", "AT"] })).toEqual([]);
 	});
 });
 

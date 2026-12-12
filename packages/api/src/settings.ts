@@ -11,7 +11,9 @@
  */
 
 import {
+	type BeforeAnswer,
 	type CookielessMode,
+	DEFAULT_BEFORE_ANSWER,
 	DEFAULT_COOKIELESS_MODE,
 	DEFAULT_PRIVACY_SIGNAL,
 	DEFAULT_STRICT_COUNTING,
@@ -122,6 +124,13 @@ export interface ProjectSettings {
 	consent_strict_counting: StrictCounting;
 	/** What a browser's privacy signal means where consent is asked: counted cookieless, or a no (§5.46). */
 	consent_privacy_signal: PrivacySignalRule;
+	/**
+	 * How a visitor who must be asked and has not answered is counted (§5.46):
+	 * as PostHog's cookieless mode counts everyone (`hash`, unless set), or by
+	 * each country's regulators' reading (`by_country`), which the strict, hash
+	 * and cookie countries then say.
+	 */
+	consent_before_answer: BeforeAnswer;
 	/**
 	 * Where a cookieless visit's experiment variants are kept for it in a
 	 * session cookie, for experiments that keep visits: null for the default,
@@ -386,6 +395,7 @@ export function consentSettingsOf(
 	| "consent_strict_countries"
 	| "consent_strict_counting"
 	| "consent_privacy_signal"
+	| "consent_before_answer"
 	| "consent_visit_countries"
 	| "consent_hash_countries"
 	| "consent_cookie_countries"
@@ -410,6 +420,8 @@ export function consentSettingsOf(
 			stored.consent_strict_counting === "none" ? "none" : DEFAULT_STRICT_COUNTING,
 		consent_privacy_signal:
 			stored.consent_privacy_signal === "refuse" ? "refuse" : DEFAULT_PRIVACY_SIGNAL,
+		consent_before_answer:
+			stored.consent_before_answer === "by_country" ? "by_country" : DEFAULT_BEFORE_ANSWER,
 		consent_visit_countries: countriesOrNull(stored.consent_visit_countries),
 		consent_hash_countries: countriesOrNull(stored.consent_hash_countries),
 		consent_cookie_countries: countriesOrNull(stored.consent_cookie_countries),
@@ -539,6 +551,7 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 					: [...new Set(change.consent_strict_countries)],
 		consent_strict_counting: change.consent_strict_counting ?? kept.consent_strict_counting,
 		consent_privacy_signal: change.consent_privacy_signal ?? kept.consent_privacy_signal,
+		consent_before_answer: change.consent_before_answer ?? kept.consent_before_answer,
 		consent_visit_countries:
 			change.consent_visit_countries === undefined
 				? kept.consent_visit_countries

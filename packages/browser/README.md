@@ -81,8 +81,8 @@ deferred tag runs is kept by a stub in the page ahead of it:
 
 Each is counted as the beacon's views are, cookieless: no identify, no
 flags, and no visitor past the day. Where the deployment counts the
-visitor by the count cookie ([API.md §5.46][api]: the UK, Italy, Spain and the
-Netherlands unless the project says), its answer gives the beacon an id to
+visitor by the count cookie ([API.md §5.46][api]: where the project counts
+by country, in the UK, Italy, Spain and the Netherlands unless it says), its answer gives the beacon an id to
 keep in `plovent_count_<project token>`, a session cookie holding nothing
 else, which each later send carries; elsewhere, and for a visitor whose
 browser sends Global Privacy Control, it keeps none, and a no removes it. A name may not start with `$`, nor a
@@ -735,14 +735,17 @@ Whether counting without cookies before a yes needs consent itself depends
 on the country, and is disputed: EU regulators apply the device rule
 (ePrivacy Art. 5(3)) to recognizing a device and to scripts reading it
 (the EDPB's Guidelines 2/2023), France's CNIL exempts audience measurement
-that meets its conditions, and Germany's regulators read it strictly. So
-where a visitor is asked, what is counted before a yes is cut to what
-counting needs, and the visitor is counted as their country's regulator
-accepts ([API.md §5.46][api], "Counted by country"): by the daily hash, the
-address cut, in France and Switzerland; by the count cookie in the UK,
-Italy, Spain and the Netherlands; page by page, with no visitor id,
-anywhere else the law asks, Germany among it. This is what the library
-does, not legal advice.
+that meets its conditions, and Germany's regulators read it strictly. The
+project chooses (`consent_before_answer`, [API.md §5.46][api]). Unless it
+says, a visitor is counted before a yes as PostHog's cookieless mode
+counts everyone: by the daily hash, their events kept whole, which is not
+those regulators' reading. Where it says `by_country`, what is counted
+before a yes is cut to what counting needs, and the visitor is counted as
+their country's regulator accepts ("Counted by country"): by the daily
+hash, the address cut, in France and Switzerland; by the count cookie in
+the UK, Italy, Spain and the Netherlands; page by page, with no visitor
+id, anywhere else the law asks, Germany among it. This is what the
+library does, not legal advice.
 
 - **Cookieless until a yes.** Before the visitor agrees, events go out in
   PostHog's cookieless mode: posthog-js's sentinel for a distinct id,
@@ -753,11 +756,17 @@ does, not legal advice.
   host and user agent, which Plovent hashes with a salt it deletes after
   the day ([API.md §5.46][api]). The visitor is counted, by a daily id no one can
   reverse, and nothing is written to their device but the answer's cookie.
-  Where they are asked, an event names nothing the page reads of the
-  device (no screen, viewport, time zone, user agent, language or client
-  hints: the deployment names the browser from the request), and the
-  deployment keeps the page's address without its query, the referrer's
-  site alone, and no campaign. Where remote config's `consent.count` is
+  Where they are asked and the project counts by country, an event names
+  nothing the page reads of the device (no screen, viewport, time zone,
+  user agent, language or client hints: the deployment names the browser
+  from the request), and the deployment keeps the page's address without
+  its query, the referrer's site alone, and no campaign. Where the
+  deployment, or the page's bootstrap, says the project counts as
+  PostHog's cookieless mode does (`consent.before_answer: "hash"`, the
+  project's default), an event names what PostHog's does of the device,
+  and the deployment keeps it whole; until one of them says, and where
+  neither does (a deployment from before the setting among them), nothing
+  of the device is named. Where remote config's `consent.count` is
   `cookie`, the library keeps the count cookie, `plovent_count_<project
   token>`, a session cookie holding a random id and nothing else, and sends
   its id with each cookieless event (`$count_id`) and flags request
@@ -857,7 +866,7 @@ What is kept when:
 | The visitor's state (localStorage) | — | kept | removed | — |
 | The tab's window and campaign data (sessionStorage) | — | kept | removed | — |
 | The identity cookie (`identityCookie()`) | — | kept, with the sealed visit a yes carried | removed | — |
-| Events | cookieless, cut to what counting needs | with the visitor | none | cookieless, cut where consent is asked; none there where the project refuses it |
+| Events | cookieless; cut to what counting needs where the project counts by country | with the visitor | none | cookieless, as before an answer; none where consent is asked and the project refuses it |
 
 ### The banner
 

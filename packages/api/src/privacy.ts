@@ -148,6 +148,13 @@ export interface PrivacyNotice {
 			 * visitor would be asked, and counted as before a yes elsewhere.
 			 */
 			privacy_signal: "cookieless" | "nothing" | "nothing_where_asked";
+			/**
+			 * How a visitor who must be asked is counted before they answer (§5.46,
+			 * `consent_before_answer`): `hash`, as PostHog's cookieless mode
+			 * counts everyone, the three country lists below then empty; or
+			 * `by_country`, as they say.
+			 */
+			before_answer: "hash" | "by_country";
 			/** Where counting without cookies is itself contested, and how visits there are counted before a yes. */
 			strict_countries: string[];
 			strict_counting: "pages" | "none";
@@ -348,7 +355,13 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			: required === false
 				? false
 				: settings.consent_required_unknown_country;
-	const strictCountries = settings.consent_strict_countries ?? [...STRICT_COUNTRIES];
+	// Whether a visitor not yet asked is counted by their country's regulators' reading, or, the
+	// default, as PostHog's cookieless mode counts everyone (§5.46, `consent_before_answer`): no
+	// country is then read strictly, hashed apart or counted by a cookie, and nothing is cut.
+	const byCountry = settings.consent_before_answer === "by_country";
+	const strictCountries = byCountry
+		? (settings.consent_strict_countries ?? [...STRICT_COUNTRIES])
+		: [];
 	const strictCounting = settings.consent_strict_counting;
 	// A router carrying a visit's route in the site's own links before a yes (§5.62): only where
 	// someone is asked, and visits are counted without cookies.
@@ -368,13 +381,13 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 	const askedIn = (code: string) =>
 		requiredIn === "everywhere" || (requiredIn !== "nowhere" && countries.includes(code));
 	const hashCountries =
-		mode === 0
+		mode === 0 || !byCountry
 			? []
 			: (settings.consent_hash_countries ?? [...HASH_COUNTRIES]).filter(
 					(code) => askedIn(code) && !strictCountries.includes(code),
 				);
 	const cookieCountries =
-		mode === 0
+		mode === 0 || !byCountry
 			? []
 			: (settings.consent_cookie_countries ?? [...COOKIE_COUNTRIES]).filter(
 					(code) =>
@@ -529,24 +542,31 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			: {
 					id: "cookieless",
 					heading: "Counting without cookies",
-					paragraphs: [
-						requiredIn === "nowhere"
-							? "Before you agree, a visit is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored."
-							: `Where you are not asked, a visit before you agree is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored.${hashCountries.length > 0 ? ` In ${listed(hashCountries)}, where you are asked, your visits are counted the same way, but for the last part of your address, which is dropped before the hash is made, so that everyone on your network counts as one visitor.` : ""}`,
-						`${mode === 2 ? "A visit ends after 30 minutes without activity. " : "All of a day's visits count as one. "}Each day's salt is deleted once that day has ended everywhere in the world and three days have passed, after which the id cannot be traced back to an address. The next day, you are counted as someone new.`,
-						cookieCountries.length > 0
-							? `In ${listed(cookieCountries)}, no hash of your address or browser is made before you agree: your visit is counted by the random id of the session cookie described above, keyed with the same daily salt, so that it cannot be told apart from anyone else's the next day either. Without that cookie, each page is counted on its own.`
-							: null,
-						requiredIn === "nowhere"
-							? null
-							: `${hashCountries.length > 0 || cookieCountries.length > 0 ? "Anywhere else you are asked" : "Where you are asked"}, a visitor whose country cannot be told among them, visits before you agree are counted page by page, with no daily id and nothing stored on your device, so that no visitor is made of them; the site's server reads your browser's name from the request only to name it in those counts.`,
-						"Where you are asked, what is kept of a visit before you agree is cut to what counting needs: the page's address without its query, the site you came from without the rest of its address, no campaign or search terms, and nothing read from your device, such as its screen size, language or time zone.",
-						strictCountries.length === 0
-							? null
-							: strictCounting === "none"
-								? `In ${listed(strictCountries)}, nothing is counted until you agree.`
-								: `In ${listed(strictCountries)}, visits before you agree are counted page by page too.`,
-					].filter((paragraph): paragraph is string => paragraph !== null),
+					paragraphs: (byCountry
+						? [
+								requiredIn === "nowhere"
+									? "Before you agree, a visit is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored."
+									: `Where you are not asked, a visit before you agree is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored.${hashCountries.length > 0 ? ` In ${listed(hashCountries)}, where you are asked, your visits are counted the same way, but for the last part of your address, which is dropped before the hash is made, so that everyone on your network counts as one visitor.` : ""}`,
+								`${mode === 2 ? "A visit ends after 30 minutes without activity. " : "All of a day's visits count as one. "}Each day's salt is deleted once that day has ended everywhere in the world and three days have passed, after which the id cannot be traced back to an address. The next day, you are counted as someone new.`,
+								cookieCountries.length > 0
+									? `In ${listed(cookieCountries)}, no hash of your address or browser is made before you agree: your visit is counted by the random id of the session cookie described above, keyed with the same daily salt, so that it cannot be told apart from anyone else's the next day either. Without that cookie, each page is counted on its own.`
+									: null,
+								requiredIn === "nowhere"
+									? null
+									: `${hashCountries.length > 0 || cookieCountries.length > 0 ? "Anywhere else you are asked" : "Where you are asked"}, a visitor whose country cannot be told among them, visits before you agree are counted page by page, with no daily id and nothing stored on your device, so that no visitor is made of them; the site's server reads your browser's name from the request only to name it in those counts.`,
+								"Where you are asked, what is kept of a visit before you agree is cut to what counting needs: the page's address without its query, the site you came from without the rest of its address, no campaign or search terms, and nothing read from your device, such as its screen size, language or time zone.",
+								strictCountries.length === 0
+									? null
+									: strictCounting === "none"
+										? `In ${listed(strictCountries)}, nothing is counted until you agree.`
+										: `In ${listed(strictCountries)}, visits before you agree are counted page by page too.`,
+							]
+						: [
+								"Before you agree, wherever you are, a visit is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored.",
+								`${mode === 2 ? "A visit ends after 30 minutes without activity. " : "All of a day's visits count as one. "}Each day's salt is deleted once that day has ended everywhere in the world and three days have passed, after which the id cannot be traced back to an address. The next day, you are counted as someone new.`,
+								"What is kept of such a visit is what is kept of any other, but for an id of your own: the address of each page you view, whole, with any campaign tags and ad click ids it carries; the page you came from; and what your browser says of itself, such as its screen size, language and time zone. Nothing is stored on your device to count it.",
+							]
+					).filter((paragraph): paragraph is string => paragraph !== null),
 				};
 
 	// How long it is kept: as the daily job and R2's lifecycle delete it (API.md §3.10, §5.8).
@@ -738,6 +758,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				pages_served: facts.pages_served === true,
 				privacy_signal:
 					mode === 0 ? "nothing" : refusesSignal ? "nothing_where_asked" : "cookieless",
+				before_answer: byCountry ? "by_country" : "hash",
 				strict_countries: strictCountries,
 				strict_counting: strictCounting,
 				hash_countries: hashCountries,
