@@ -301,6 +301,27 @@ channel caused: an experiment or a holdout measures that. A visitor counted
 without cookies is a new person each day, so their credit reaches back a day
 at most.
 
+### Campaign links
+
+A campaign link (the `links` tool lists them, `save_link` makes one) is a
+short address that redirects to a page and adds its campaign tags and
+`plv_l=<key>`. Tag what a launch shares with one link per place it is
+shared, so each place can be told apart. Two figures answer for a link, and
+they differ:
+
+- **Clicks:** a `trend` of the event `$link_click`, broken down by the event
+  property `$link_key`. Every follow is counted but for bots, previews and
+  prefetches, wherever the link leads and whatever the visitor answered
+  about consent. A click names no one: never count people by it.
+- **Credit:** `attribution` with `"breakdown": "link"`. It credits the
+  visits a link sent, so a link to a page the project does not measure (an
+  app store, a partner's site) has clicks and no credit.
+
+Your own link leads only to one of the project's hosts or one a person
+listed (`links.agent_hosts`): 403 `agent_link_host` otherwise, and the fix
+is a person's, never another address that redirects there. A link is never
+deleted; archive one you made by mistake.
+
 ## Limits
 
 | | Limit |

@@ -44,6 +44,7 @@ import {
 	type SqlQuestion,
 	listFormSubmissions,
 	listForms,
+	listLinks,
 	getSlotForm,
 	listSlotCatalogue,
 	listSlotDrafts,
@@ -416,6 +417,14 @@ export const dashboard = (project: string, id: number) =>
 		queryKey: ["dashboards", project, id],
 		queryFn: ({ signal }) => getDashboard(project, id, signal),
 		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** The project's campaign links (API.md §5.71), archived ones among them where asked. */
+export const links = (project: string, archived: boolean) =>
+	queryOptions({
+		queryKey: ["links", project, archived],
+		queryFn: ({ signal }) => listLinks(project, archived, signal),
+		staleTime: 60_000,
 	});
 
 /** The project's forms and their counts (API.md §5.65): read afresh after a minute. */

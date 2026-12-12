@@ -55,6 +55,7 @@ describe("a person's cap as it stands today", () => {
 			"activity_log:read",
 			"slot_draft:write",
 			"project:write",
+			"link:write",
 		]);
 	});
 

@@ -21,6 +21,8 @@ const SAMPLES: Record<string, string> = {
 	'on ? "enable" : "disable"': "enable",
 	"encodeURIComponent(person)": "0192f3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b",
 	cohort: "12",
+	// A campaign link (§5.71).
+	"encodeURIComponent(link)": "0192f3a0-0000-7000-8000-000000000001",
 };
 
 interface Found {

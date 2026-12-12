@@ -578,6 +578,8 @@ describe("the app's changes", () => {
 			"feature_flag:write",
 			"full_access",
 			"insight:write",
+			// A campaign link made or changed from the Links page (§5.71).
+			"link:write",
 			"person:write",
 			// Local development counted or left out (§5.16), one of the app's own writes.
 			"project:write",
@@ -938,6 +940,7 @@ describe("a cap that holds everything, in the app", () => {
 		"feature_flag:write",
 		"full_access",
 		"insight:write",
+		"link:write",
 		"person:write",
 		"project:write",
 		"slot_draft:write",
@@ -1082,13 +1085,15 @@ describe("a cap that holds everything, in the app", () => {
 		// An editor's and the two, short of everything by destinations' write: no erasure, and no
 		// deciding as an approver, which only everything or the approver's own scope holds.
 		await store(user.id, BEFORE.replace(" hog_function:write", ""));
-		// Nor the props editor, which a cap stored with less holds only where it was given (§5.67).
+		// Nor the props editor or campaign links, which a cap stored with less holds only where it
+		// was given (§5.67, §5.71).
 		expect(await changes(go)).toEqual(
 			EVERY_CHANGE.filter(
 				(scope) =>
 					scope !== "person:write" &&
 					scope !== "change_request:write" &&
-					scope !== "slot_draft:write",
+					scope !== "slot_draft:write" &&
+					scope !== "link:write",
 			),
 		);
 		// A viewer's read and the three, as `/setup` stored them then: read as everything until

@@ -39,14 +39,14 @@ A visit is one session, whatever brought it: ads, search, a link from another si
 - **Your agent**: the `attribution` tool. "Which campaigns did last month's signups come by?" is enough.
 - **The API**: `POST /v0/query` with `{"kind": "attribution", "conversion_goal": {"event": "purchase"}}`. API.md §5.70 has every field.
 
-Break the answer down by channel, UTM source, medium, campaign, term or content, referring site, the page people entered on, or the campaign link they followed.
+Break the answer down by channel, UTM source, medium, campaign, term or content, referring site, the page people entered on, or the [campaign link](/docs/links) they followed.
 
 ## What to know
 
 - **It assigns credit. It does not prove cause.** To learn what an ad or a change actually caused, run an [experiment](/docs/experiments).
 - **Visitors counted without cookies are new each day**, so their credit reaches back to the start of that day at most. See [Consent](/docs/consent).
 - **Where the project counts by country before an answer** (`consent_before_answer: "by_country"`), campaign tags in the page's address are not kept for a visitor who must be asked and hasn't agreed, so those visits are classified by the referring site alone. By default they are kept.
-- **A campaign link is credited by the visits it sent**, not by its clicks: a click is counted for everyone and names no one, so a link to a page that isn't yours has clicks and no credit.
+- **A [campaign link](/docs/links) is credited by the visits it sent**, not by its clicks: a click is counted for everyone and names no one, so a link to a page that isn't yours has clicks and no credit.
 - **A conversion your server sends** for someone the site never saw has no visits to credit.
 - **Value is added as sent.** If your conversions carry more than one currency, the answer says so, and the total mixes them.
 - **Cost**: it reads the range's conversions and the page views of the range and the lookback before it. A dry run prices it first.

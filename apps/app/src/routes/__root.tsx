@@ -22,6 +22,7 @@ import {
 	PencilSimpleIcon,
 	BrowserIcon,
 	ShareNetworkIcon,
+	LinkSimpleIcon,
 } from "@phosphor-icons/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -49,6 +50,7 @@ const SCREENS = [
 	{ href: "/retention", label: "Retention", key: "k" },
 	{ href: "/paths", label: "Paths", key: "j" },
 	{ href: "/attribution", label: "Attribution", key: "b" },
+	{ href: "/links", label: "Links", key: "y" },
 	{ href: "/sql", label: "SQL", key: "s" },
 	{ href: "/insights", label: "Insights", key: "l" },
 	{ href: "/dashboards", label: "Dashboards", key: "d" },
@@ -131,6 +133,17 @@ function Root() {
 							},
 						]
 					: []),
+				// Where the deployment keeps links (a library object): no entry elsewhere.
+				...(data.features.links
+					? [
+							{
+								href: "/links",
+								label: "Links",
+								icon: LinkSimpleIcon,
+								active: pathname === "/links",
+							},
+						]
+					: []),
 				{ href: "/sql", label: "SQL", icon: DatabaseIcon, active: pathname === "/sql" },
 				{ href: "/insights", label: "Insights", icon: BookmarksIcon, active: under("/insights") },
 				{
@@ -194,7 +207,9 @@ function Root() {
 			<Outlet key={`${project.id} ${pathname}`} />
 			<Commands
 				screens={SCREENS.filter(
-					(screen) => screen.href !== "/attribution" || data.features.attribution,
+					(screen) =>
+						(screen.href !== "/attribution" || data.features.attribution) &&
+						(screen.href !== "/links" || data.features.links),
 				)}
 				project={project.id}
 				projects={projects.map((p) => ({ id: p.id, name: p.name ?? p.id }))}

@@ -1,0 +1,66 @@
+---
+title: Campaign links
+description: Short links that carry a campaign's tags to your page, count their clicks, and take credit for the visits they send.
+---
+
+A newsletter, a post or a printed flyer needs one short address, not a page address with five `utm_` parameters on the end. A campaign link is that short address. Whoever follows it is sent to your page with the tags added, the click is counted, and [attribution](/docs/attribution) credits the link for what its visits led to.
+
+## What a link is
+
+- **A key**: the short name in its address, such as `spring`. You choose it, or one is made for you. It never changes.
+- **A destination**: any `https:` address, yours or someone else's (an app store page, a partner's site).
+- **Campaign tags**: source, medium, campaign, term and content. The redirect adds each one the destination doesn't already name.
+- **A note** for your team, never shown to whoever follows the link.
+
+A link is never deleted, because its address may already be printed or posted. Archive it to take it out of your lists; it goes on redirecting.
+
+## Where it answers
+
+Every link answers on your deployment, at `/l/<key>`.
+
+It can answer on your site's own address too, as `https://www.example.com/go/<key>`, so what you share carries your name. Turn it on in the site's Plovent options and name the same path in the project's settings (the **Links** page in the app does this and shows the line to paste):
+
+```ts
+plovent({ server: { links: true } }); // /go/<key>
+plovent({ server: { links: { path: "/r" } } }); // /r/<key>
+```
+
+**Changing the path keeps old links working.** List the paths you used before, and a link under any of them still goes straight to its destination:
+
+```ts
+plovent({ server: { links: { path: "/r", former: ["/go"] } } });
+```
+
+The project remembers the paths it used, and the Links page prints this line with them filled in. Leave a former path in for as long as links under it are out in the world.
+
+## What a click counts
+
+Each time a link is followed, one click is counted: which link, the site it was followed from, the country, and when. Nothing that tells a visitor apart is kept with it: no id, no address, nothing about the browser or device, and nothing is stored on the device. Because of that, a click is counted whatever the visitor has answered about [consent](/docs/consent), and your privacy notice says so once you keep a link.
+
+Not counted, and redirected all the same: bots, the fetchers that draw a link's preview in a chat app, a browser's prefetch, and more than 30 follows a minute from one address on one link.
+
+## What a link is credited with
+
+The page a link lands on carries the link's key in its address, as `plv_l`. That is how a visit is known to have come by the link, and how attribution's **Campaign link** breakdown credits it with the signups and sales that followed.
+
+So clicks and credit answer different questions:
+
+- **Clicks** count every follow, wherever the link leads.
+- **Credit** counts conversions by people whose visit arrived by the link, and needs the landing page to be one Plovent measures. A link to an app store has clicks and no credit.
+
+## How to use it
+
+- **The app**: **Links** in the sidebar. Make a link, copy its address, and see its clicks over the range. Pick a conversion event to see each link's credit beside them.
+- **Your agent**: the `save_link` and `links` tools. "Make a link to the pricing page for April's newsletter" is enough.
+- **The API**: `POST /v0/links` with `{"url": "https://www.example.com/pricing", "utm_source": "newsletter"}`. API.md §5.71 has every field.
+
+## Where an agent may link
+
+A link made by an agent leads only to your own site, or to a host a person has listed (`apps.apple.com`, or `*.partner.com` for every name under it). Someone with full access keeps that list, on the Links page or as the project's `links.agent_hosts`, so an agent can't add a host for itself. A person's link leads anywhere.
+
+## What to know
+
+- **A link tags; it doesn't hide.** The landing address shows the tags and the link's key. Anyone can see where a link leads by following it.
+- **A change reaches every visitor within a minute.** That is how long a link's destination is remembered between reads.
+- **The link's own tags win.** Extra parameters on the short address are passed along to the destination only where neither the destination nor the link already names them, so one link shared in two places can carry its own `utm_content`.
+- **If your site can't reach the deployment**, a link on your site's address sends the visitor to your front page; it never shows an error.

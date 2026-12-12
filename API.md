@@ -18368,6 +18368,22 @@ keeps the record is bound.
 changes one (§9). `save_link`'s `url` is the one address a writing tool
 takes: it is never fetched, and the rules above are what hold it.
 
+**In the app** **[built]**, 2026-12-12: the Links page (§9), in the
+sidebar where the deployment keeps links (`features.links`). It lists each
+link's key, note, destination and first `short_urls` address to copy, with
+its clicks over the range (one `trend` of `$link_click` by `$link_key`) and,
+once a conversion event is picked, the conversions credited to the visits
+it sent (`attribution` by `link`, under the project's own model); archived
+links where asked. A person holding `link:write` makes a link (the address
+it will land on shown as they type), changes its destination, tags or note,
+and archives it or brings it back; the key is shown and never editable. With
+full access the page also sets `links.site_path`, showing the `links` option
+the site's config takes with every former path in it, and keeps
+`links.agent_hosts` beside the project's own hosts. The app's calls are
+`GET /v0/links`, `POST /v0/links` (`key`, `url`, the five tags, `note`),
+`PATCH /v0/links/{id}` (the same but `key`, and `archived`), and `links`
+among the fields of its settings change (`packages/api/src/app-calls.ts`).
+
 **Tests.** `packages/api/src/links.node.test.ts` through the API over a
 real library object: what a link keeps and each refusal by its field, a key
 taken and a key never changed, archived links kept and listed only when
@@ -18388,6 +18404,12 @@ binding and signed over the internet, a former path followed in one hop
 and asked once, a key that is none left to the site, every failure sent to
 the front page, and a visitor's `/_p/link` refused; the same test file as
 the redirect's for the deployment's side, each refusal among them.
+`apps/app/src/features/links/links.test.tsx` and `link.test.ts` for the
+page: the list with its addresses and clicks, credit asked only once a
+goal is picked, a link made, changed and archived with what the API takes
+and nothing more, a refusal and a waiting approval said, the path and the
+option a site pastes, the hosts, and no entry where the deployment keeps
+no links.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -19731,7 +19753,9 @@ failed has left Access out, so it is not kept.
   cohort made (`name`, `description`, `filters`, `is_static`), changed
   (`name`, `description`, `filters`) or deleted, a static cohort's people
   added or taken out (`person_ids`, `distinct_ids`), and a person erased
-  (`distinct_id`): each by its method and path, its body's fields those
+  (`distinct_id`), and since 2026-12-12 a campaign link made, changed or
+  archived with `link:write`, and the `links` settings with full access
+  (§5.71): each by its method and path, its body's fields those
   alone. A cohort's change is held to the project's agent policy as any
   limited credential's is (§5.45) unless the person's role has full access.
 - **Each person acts on projects** in a deployment of several (§3.2),

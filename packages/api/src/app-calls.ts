@@ -44,6 +44,18 @@ const SLOT = "[A-Za-z0-9][A-Za-z0-9_.-]{0,99}";
 export const SLOT_ASSET_BODY = Math.ceil((2 * 1024 * 1024) / 3) * 4 + 16 * 1024;
 /** A landing page made without a merge, by its id (§5.68). */
 const PAGE = "pg_[0-9a-f]{24}";
+/** A campaign link's id, a UUID the server makes (§5.71). */
+const LINK = ISSUE;
+/** What a campaign link is made or changed with, but for its key and whether it is archived. */
+const LINK_FIELDS = [
+	"url",
+	"utm_source",
+	"utm_medium",
+	"utm_campaign",
+	"utm_term",
+	"utm_content",
+	"note",
+] as const;
 /** An insight or a dashboard by its id, or an insight by its 8-character short id. */
 const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
@@ -97,6 +109,8 @@ export const APP_READS: readonly AppCall[] = [
 	// The project's settings (§5.16): whether local development is left out, which the pages and
 	// the Install page's switch say.
 	{ method: "GET", path: /^\/project\/settings$/ },
+	// The project's campaign links (§5.71).
+	{ method: "GET", path: new RegExp(`^/links(/${LINK})?$`) },
 ];
 
 /**
@@ -125,6 +139,8 @@ export const APP_CHANGE_SCOPES = [
 	"slot_draft:write",
 	// Local development counted or left out: the project's test account filters (§5.16).
 	"project:write",
+	// A campaign link made, changed or archived (§5.71).
+	"link:write",
 ] as const;
 
 /**
@@ -165,12 +181,20 @@ export const APP_CHANGES: readonly AppChange[] = [
 		fields: ["person_ids", "distinct_ids"],
 	},
 	{ method: "POST", path: /^\/persons\/erase$/, fields: ["distinct_id"] },
-	// Local development counted or left out (§5.16), with `project:write`: the test account filters
-	// alone, never the rest of the settings.
+	// Local development counted or left out (§5.16), with `project:write`: the test account filters,
+	// and with full access where the campaign links answer on the site and where agents may link
+	// (§5.71); never the rest of the settings.
 	{
 		method: "PATCH",
 		path: /^\/project\/settings$/,
-		fields: ["test_account_filters", "test_account_filters_default_checked"],
+		fields: ["test_account_filters", "test_account_filters_default_checked", "links"],
+	},
+	// A campaign link made, changed, archived or brought back (§5.71): never deleted, its key never changed.
+	{ method: "POST", path: /^\/links$/, fields: ["key", ...LINK_FIELDS] },
+	{
+		method: "PATCH",
+		path: new RegExp(`^/links/${LINK}$`),
+		fields: [...LINK_FIELDS, "archived"],
 	},
 	// A flag made, changed or deleted, its rollout widened or narrowed, and its guardrails set
 	// (FLAGS.md §5, API.md §5.45).

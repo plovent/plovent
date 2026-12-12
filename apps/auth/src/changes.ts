@@ -22,6 +22,11 @@
  *   a change request approved or denied (`/v0/approvals/{id}/…`), with
  *   `feature_flag:write` or `experiment:write`. Each with the fields
  *   `APP_CHANGES` names, and no others.
+ * - `POST /v0/links` and `PATCH /v0/links/{id}`: a campaign link made,
+ *   changed, archived or brought back, with `link:write`; and of
+ *   `PATCH /v0/project/settings` the test account filters, with
+ *   `project:write`, and the `links` settings, which the API gives to full
+ *   access alone.
  * - `POST /v0/insights` and `PATCH /v0/insights/{id}`: an insight saved,
  *   renamed, its question changed, or deleted; `POST /v0/dashboards` and
  *   `PATCH /v0/dashboards/{id}`: a dashboard made or duplicated, renamed,
@@ -32,8 +37,8 @@
  * - A token of its own for each call: five minutes long, its audience `/v0`,
  *   `purpose: "app_change"`, carrying of `error_tracking:write`,
  *   `feature_flag:write`, `experiment:write`, `cohort:write`, `person:write`,
- *   `insight:write`, `dashboard:write` and `full_access` what the person
- *   holds, and their projects. The API takes it on these routes alone
+ *   `insight:write`, `dashboard:write`, `project:write`, `link:write` and
+ *   `full_access` what the person holds, and their projects. The API takes it on these routes alone
  *   (`apps/edge-self/src/app-page.ts`), as the person: held to the
  *   project's agent policy unless their role has full access, as an
  *   assistant they signed in is, so a change the policy holds is asked of a

@@ -83,6 +83,9 @@ import type {
 	Insight,
 	InsightAnswer,
 	InsightList,
+	Link,
+	LinkChange,
+	LinkRequest,
 	Paths,
 	PathsAnswer,
 	PrincipalList,
@@ -144,6 +147,7 @@ export const mayChange = (
 		| "dashboard:write"
 		| "change_request:write"
 		| "project:write"
+		| "link:write"
 		| "full_access",
 ) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
@@ -255,6 +259,50 @@ export const projectSettings = (project: string, signal?: AbortSignal) =>
 /** The project's test account filters changed, the rest of its settings kept. */
 export const changeTestAccounts = (project: string, change: TestAccountsChange) =>
 	call<Settings>("/project/settings", { project, body: change, method: "PATCH" });
+
+/** What the campaign links' settings are changed by: each sent replaces its own (API.md §5.16). */
+export type LinksSettingsChange = NonNullable<v.InferInput<typeof ProjectSettingsRequest>["links"]>;
+
+/** Where campaign links answer on the site and where agents may link, changed: full access's. */
+export const changeLinksSettings = (project: string, links: LinksSettingsChange) =>
+	call<Settings>("/project/settings", { project, body: { links }, method: "PATCH" });
+
+export type LinkObject = v.InferOutput<typeof Link>;
+export type LinkInput = v.InferInput<typeof LinkRequest>;
+export type LinkEdit = v.InferInput<typeof LinkChange>;
+
+/** The most links a page of the list holds: the API's. */
+export const LINKS_AT_ONCE = 1000;
+
+/**
+ * The project's campaign links, newest first, archived ones among them where
+ * asked (API.md §5.71): the first thousand, `more` saying there are others.
+ * Null where the deployment keeps none (no library object).
+ */
+export async function listLinks(project: string, archived: boolean, signal?: AbortSignal) {
+	try {
+		const page = await call<{ links: LinkObject[]; next_cursor: string | null }>(
+			`/links?limit=${LINKS_AT_ONCE}${archived ? "&archived=true" : ""}`,
+			{ project, signal },
+		);
+		return { links: page.links, more: page.next_cursor !== null };
+	} catch (error) {
+		if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null;
+		throw error;
+	}
+}
+
+/** Makes a campaign link: the project's policy may ask a person first, for an agent's. */
+export const createLink = (project: string, made: LinkInput) =>
+	call<Changed<LinkObject>>("/links", { project, body: made });
+
+/** Changes a link's destination, tags or note, or archives it or brings it back. */
+export const changeLink = (project: string, link: string, change: LinkEdit) =>
+	call<Changed<LinkObject>>(`/links/${encodeURIComponent(link)}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
 
 /** The project's events, busiest in the last 30 days first, as pickers list them (API.md §4.2). */
 export const listEvents = async (project: string, signal?: AbortSignal) =>

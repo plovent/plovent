@@ -14,6 +14,7 @@ import { Route as AttributionRouteImport } from './routes/attribution'
 import { Route as FormsRouteImport } from './routes/forms'
 import { Route as FunnelsRouteImport } from './routes/funnels'
 import { Route as InstallRouteImport } from './routes/install'
+import { Route as LinksRouteImport } from './routes/links'
 import { Route as PathsRouteImport } from './routes/paths'
 import { Route as ReplaysRouteImport } from './routes/replays'
 import { Route as RetentionRouteImport } from './routes/retention'
@@ -66,6 +67,11 @@ const FunnelsRoute = FunnelsRouteImport.update({
 const InstallRoute = InstallRouteImport.update({
   id: '/install',
   path: '/install',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LinksRoute = LinksRouteImport.update({
+  id: '/links',
+  path: '/links',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PathsRoute = PathsRouteImport.update({
@@ -215,6 +221,7 @@ export interface FileRoutesByFullPath {
   '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
+  '/links': typeof LinksRoute
   '/paths': typeof PathsRoute
   '/replays': typeof ReplaysRoute
   '/retention': typeof RetentionRoute
@@ -250,6 +257,7 @@ export interface FileRoutesByTo {
   '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
+  '/links': typeof LinksRoute
   '/paths': typeof PathsRoute
   '/replays': typeof ReplaysRoute
   '/retention': typeof RetentionRoute
@@ -286,6 +294,7 @@ export interface FileRoutesById {
   '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
+  '/links': typeof LinksRoute
   '/paths': typeof PathsRoute
   '/replays': typeof ReplaysRoute
   '/retention': typeof RetentionRoute
@@ -323,6 +332,7 @@ export interface FileRouteTypes {
     | '/forms'
     | '/funnels'
     | '/install'
+    | '/links'
     | '/paths'
     | '/replays'
     | '/retention'
@@ -358,6 +368,7 @@ export interface FileRouteTypes {
     | '/forms'
     | '/funnels'
     | '/install'
+    | '/links'
     | '/paths'
     | '/replays'
     | '/retention'
@@ -393,6 +404,7 @@ export interface FileRouteTypes {
     | '/forms'
     | '/funnels'
     | '/install'
+    | '/links'
     | '/paths'
     | '/replays'
     | '/retention'
@@ -429,6 +441,7 @@ export interface RootRouteChildren {
   FormsRoute: typeof FormsRoute
   FunnelsRoute: typeof FunnelsRoute
   InstallRoute: typeof InstallRoute
+  LinksRoute: typeof LinksRoute
   PathsRoute: typeof PathsRoute
   ReplaysRoute: typeof ReplaysRoute
   RetentionRoute: typeof RetentionRoute
@@ -494,6 +507,13 @@ declare module '@tanstack/react-router' {
       path: '/install'
       fullPath: '/install'
       preLoaderRoute: typeof InstallRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/links': {
+      id: '/links'
+      path: '/links'
+      fullPath: '/links'
+      preLoaderRoute: typeof LinksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/paths': {
@@ -701,6 +721,7 @@ const rootRouteChildren: RootRouteChildren = {
   FormsRoute: FormsRoute,
   FunnelsRoute: FunnelsRoute,
   InstallRoute: InstallRoute,
+  LinksRoute: LinksRoute,
   PathsRoute: PathsRoute,
   ReplaysRoute: ReplaysRoute,
   RetentionRoute: RetentionRoute,
