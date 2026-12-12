@@ -18163,6 +18163,15 @@ lookback reads about 180 days of the columns it needs, whatever the goal's
 event is. Held to the question's budget as any question. Asked, never
 saved: an insight holds PostHog's insight kinds (§5.28).
 
+Measured on a live deployment, 2026-12-12, on a small site's project (651
+events over the 58 days it has been counted, 274 of them in the window): a
+30-day window read 2.8 MB in 177 files with a 1-day lookback and 5.0 MB in
+257 files with a 30-day or a 90-day one, the two alike because the project
+holds no more than 60 days; the estimate before was 2.7 MB and 9.3 MB,
+billed as the 10 MB least, $0.000025. At this size the files' own overhead
+is the cost, not the lookback. It has not been measured on a project large
+enough for 30 and 90 days to differ.
+
 **What it cannot see.**
 
 - A visitor counted without cookies (§5.46) is a new person each day, so

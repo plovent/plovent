@@ -249,7 +249,8 @@ function LinkTable({
 					<Table.Body>
 						{data.links.map((link) => (
 							<Table.Row key={link.id}>
-								<Table.Cell>
+								{/* Wide enough for a key and a line of its note, whatever the address beside it takes. */}
+								<Table.Cell className="min-w-44">
 									<Stack gap="2xs" minWidth="0">
 										<Row gap="xs" alignItems="center" flexWrap>
 											<Text weight="medium">
