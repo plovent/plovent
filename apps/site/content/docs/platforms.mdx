@@ -194,7 +194,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 			<body>
 				{children}
 				<Script
-					src="https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js"
+					src="https://cdn.jsdelivr.net/npm/@plovent/browser@0.2.0/dist/plovent-browser.min.js"
 					strategy="beforeInteractive"
 				/>
 				<Script id="plovent" strategy="beforeInteractive">
@@ -219,7 +219,7 @@ Nuxt 4.5 and later, SvelteKit 3 and React Router 8 build with Vite 8, which the 
 ```ts
 useHead({
 	script: [
-		{ src: "https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js" },
+		{ src: "https://cdn.jsdelivr.net/npm/@plovent/browser@0.2.0/dist/plovent-browser.min.js" },
 		{ innerHTML: "plovent.createPostHog({ … }).then((posthog) => { … });" },
 	],
 });

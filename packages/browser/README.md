@@ -52,7 +52,7 @@ Or, without a bundler:
 package. A site on `@plovent/vite` or `@plovent/astro` has it already,
 through them. The script and the modules it loads are `dist/plovent-*.min.*`,
 on npm's CDNs too, pinned to a version:
-`https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js`.
+`https://cdn.jsdelivr.net/npm/@plovent/browser@0.2.0/dist/plovent-browser.min.js`.
 A CDN is a third party, which sees each visitor's address and which the
 deployment's privacy notice does not name; the same files served from the
 site itself keep it out.

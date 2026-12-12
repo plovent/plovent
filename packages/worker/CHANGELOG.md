@@ -1,6 +1,6 @@
 # @plovent/worker
 
-## Unreleased
+## 0.2.0
 
 - **Campaign links on the site's own address:** `links: true` follows `/go/<key>`, or
   `links: { path, former }` under a path of the site's own, with every path it answered under
@@ -16,6 +16,7 @@
   (`consent.before_answer`), and `VisitorConsent` carries it as `beforeAnswer`. Update this
   package before a deployment that counts by the hash: 0.1.1 and earlier count by country
   whatever the project says.
+- **Dependencies:** `@plovent/browser` 0.2.0.
 
 ## 0.1.1
 

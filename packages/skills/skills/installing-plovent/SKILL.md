@@ -291,7 +291,7 @@ A site with no Vite build, of any kind, takes the browser client as one
 script, which sets `window.plovent`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@plovent/browser@0.2.0/dist/plovent-browser.min.js"></script>
 <script>
 	plovent
 		.createPostHog({

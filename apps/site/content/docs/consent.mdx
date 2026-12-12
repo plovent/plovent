@@ -149,7 +149,7 @@ Until they are set, the notice says only "the site", and a build that uploads so
 - **A visitor's country comes from Cloudflare.** If you proxy capture through your own server, use a [proxy with a proxy secret](/docs/platforms#a-proxy-of-your-own), which passes each visitor's place on. Behind a plain rewrite, every visitor looks like your server.
 - **The first page waits briefly.** Until the deployment has said how a visitor is counted, the page holds its first events and flags request: one small cached request, three seconds at most. A page your site's Worker renders usually waits for nothing, as the Worker tells the page.
 - **Counting without cookies can't follow a visitor past the day**, so a funnel or retention over several days doesn't join their days until they say yes.
-- **Update your site's packages before your deployment.** `@plovent/browser` and `@plovent/worker` 0.1.1 and earlier count by country whatever the project says. Until a site is updated, set its project to `by_country` so that the site and the deployment count a visitor the same way.
+- **Update your site's packages before your deployment.** `@plovent/browser` and `@plovent/worker` before 0.2.0 count by country whatever the project says. Until a site is on 0.2.0 or later, set its project to `by_country` so that the site and the deployment count a visitor the same way.
 - **The cookies**, once a visitor says yes or isn't asked: the identity cookie, `plovent_<project token>`, and the answer's, `__ph_opt_in_out_<project token>`, each kept a year.
 
 API.md §5.46 has the details.

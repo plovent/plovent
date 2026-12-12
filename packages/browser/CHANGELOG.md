@@ -1,6 +1,6 @@
 # @plovent/browser
 
-## Unreleased
+## 0.2.0
 
 - **Counting before an answer:** the client reads which way the project counts a visitor who
   has not answered, `consent.before_answer` in remote config and in the page's bootstrap. Where

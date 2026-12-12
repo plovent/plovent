@@ -1,10 +1,11 @@
 # @plovent/vite
 
-## Unreleased
+## 0.2.0
 
 - **Campaign links on the site's own address:** `server: { links: true }`, or
   `links: { path, former }`, passed to `@plovent/worker`, which follows `/go/<key>` (or the
   path named) to where the deployment says the link lands. Off unless set.
+- **Dependencies:** `@plovent/browser` and `@plovent/worker` 0.2.0.
 
 ## 0.1.1
 

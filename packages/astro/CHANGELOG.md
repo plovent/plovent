@@ -1,10 +1,11 @@
 # @plovent/astro
 
-## Unreleased
+## 0.2.0
 
 - **Campaign links on the site's own address:** `server: { links: true }`, or
   `links: { path, former }`, reaches the middleware through `@plovent/vite`, and
   `@plovent/worker` follows `/go/<key>` (or the path named). Off unless set.
+- **Dependencies:** `@plovent/vite` and `@plovent/worker` 0.2.0.
 
 ## 0.1.1
 
