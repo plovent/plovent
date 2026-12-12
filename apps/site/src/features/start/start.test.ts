@@ -236,7 +236,11 @@ describe("sealed cookies", () => {
 		expect(await unseal(sealed, "secret", 1000)).toEqual({ token: "t" });
 		expect(await unseal(sealed, "other", 1000)).toBeNull();
 		expect(await unseal(sealed, "secret", 2000)).toBeNull();
-		expect(await unseal(`${sealed.slice(0, -2)}AA`, "secret", 1000)).toBeNull();
+		// One character changed, away from the end, where every character is six whole bits:
+		// the last two can spell the same bytes as another pair, and then nothing was changed.
+		const at = sealed.length - 8;
+		const changed = `${sealed.slice(0, at)}${sealed[at] === "A" ? "B" : "A"}${sealed.slice(at + 1)}`;
+		expect(await unseal(changed, "secret", 1000)).toBeNull();
 		expect(await unseal(undefined, "secret")).toBeNull();
 		expect(await unseal("not a seal", "secret")).toBeNull();
 	});
