@@ -3,7 +3,7 @@
  * its own that records them (API.md §5.46): `/posthog/v`, through the
  * router into the sink, cookieless with the real `CookielessDO`, for the
  * project the beacon names; and the beacon's script for a page's own tag,
- * `/posthog/beacon.js`.
+ * `/posthog/v.js` (and `/posthog/beacon.js`, its former name).
  */
 
 import { MemorySink, NoopMeter, StaticTenantResolver } from "@plovent/adapters";
@@ -525,18 +525,25 @@ describe("a page's views, as its beacon reports them to the deployment", () => {
 describe("the beacon's script, for a page's own tag", () => {
 	it("is served as a script, cached for a day", async () => {
 		const { call } = deployment();
-		const answered = await call(new Request(`${DEPLOYMENT}/beacon.js`));
+		const answered = await call(new Request(`${DEPLOYMENT}/v.js`));
 		expect(answered.status).toBe(200);
 		expect(answered.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
 		expect(answered.headers.get("cache-control")).toBe("public, max-age=86400");
 		const text = await answered.text();
 		expect(text).toBe(beaconScript);
 		expect(text).toContain("currentScript");
-		const head = await call(new Request(`${DEPLOYMENT}/beacon.js`, { method: "HEAD" }));
+		const head = await call(new Request(`${DEPLOYMENT}/v.js`, { method: "HEAD" }));
 		expect(head.status).toBe(200);
 		expect(await head.text()).toBe("");
 		expect(
-			(await call(new Request(`${DEPLOYMENT}/beacon.js`, { method: "POST", body: "x" }))).status,
+			(await call(new Request(`${DEPLOYMENT}/v.js`, { method: "POST", body: "x" }))).status,
 		).toBe(405);
+	});
+
+	it("is still served under its former name, /beacon.js, which EasyPrivacy blocks, for a tag written before", async () => {
+		const { call } = deployment();
+		const answered = await call(new Request(`${DEPLOYMENT}/beacon.js`));
+		expect(answered.status).toBe(200);
+		expect(await answered.text()).toBe(beaconScript);
 	});
 });

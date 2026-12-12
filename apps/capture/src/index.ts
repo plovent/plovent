@@ -6,7 +6,7 @@
  * binding to the deployment's `Site` entrypoint, as the visitor's, with
  * where Cloudflare placed them (`proxyCapture`, API.md §5.46): the browser
  * client's capture, and the page-view beacon's, its script for the page's
- * tag (`/_p/beacon.js`) and each view it reports (`/_p/v`), which the
+ * tag (`/_p/v.js`) and each view it reports (`/_p/v`), which the
  * deployment records for the project the tag names.
  */
 

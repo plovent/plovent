@@ -59,12 +59,12 @@ site itself keep it out.
 
 For page views and a few events of the site's own, the beacon has a tag of
 its own, `plovent-beacon.min.js` (about 1.2 KB gzipped), which a
-deployment serves as `/posthog/beacon.js`, and so a site's domain as
-`/_p/beacon.js` where its capture is served there. It reports each view
+deployment serves as `/posthog/v.js`, and so a site's domain as
+`/_p/v.js` where its capture is served there. It reports each view
 beside itself, to `/_p/v`, for the project its tag names:
 
 ```html
-<script defer src="/_p/beacon.js" data-token="phc_…"></script>
+<script defer src="/_p/v.js" data-token="phc_…"></script>
 ```
 
 An event of the site's own goes by a click on an element that names it, with
@@ -73,7 +73,7 @@ deferred tag runs is kept by a stub in the page ahead of it:
 
 ```html
 <script>window.plovent=window.plovent||{q:[],capture:function(){this.q.push(arguments)}}</script>
-<script defer src="/_p/beacon.js" data-token="phc_…"></script>
+<script defer src="/_p/v.js" data-token="phc_…"></script>
 
 <button data-plovent-event="signup" data-plovent-prop-plan="pro">Start</button>
 <script>plovent.capture("newsletter_joined", { list: "weekly" });</script>
@@ -137,7 +137,7 @@ and every event after it, for as long as it hung.
 | `@plovent/browser/on-demand` | `sessionReplay()`, its entry loaded only where the project's remote config records sessions or the page asks it to record: for a page that installs replay whatever its project uses |
 | `@plovent/browser/beacon`    | `pageviewBeacon()`: a page's views, and the site's own events (`capture()`, a click's `data-plovent-event`), and nothing else, reported to the site's own server (`@plovent/worker`'s `pageviews`) or, with the project's `token`, to the deployment (`/posthog/v`, a domain's `/_p/v`), in about 1.2 KB |
 | `@plovent/browser/page-view` | `pageViewProperties()`: a page view's properties from the page's request, named as the web context names them, for a server that records page views itself (`@plovent/worker`'s `pageviews`); `readBeacon()`, a beacon's body read, and `oneSite()`; safe on a server |
-| `@plovent/browser/beacon-script` | `beaconScript`: the beacon as a page's own script tag, `plovent-beacon.min.js`, as text, for a server to serve it (the deployment's `/posthog/beacon.js`) |
+| `@plovent/browser/beacon-script` | `beaconScript`: the beacon as a page's own script tag, `plovent-beacon.min.js`, as text, for a server to serve it (the deployment's `/posthog/v.js`) |
 
 Event delivery is part of the client: what sends, its queue (a thousand
 events, 8 MB, an hour), and what sends by keepalive what is left as the page

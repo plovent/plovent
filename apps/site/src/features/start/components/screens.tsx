@@ -437,7 +437,7 @@ const SERVE_ERRORS: Record<string, string> = {
  * Serving a deployment's capture from one of the account's domains, for a
  * site with Plovent's script tag: its capture Worker on `<domain>/_p/*`
  * (installer/capture.ts). Once served, the tags to use: the page-view
- * beacon's, `/_p/beacon.js`, for page views alone, or the browser client's
+ * beacon's, `/_p/v.js`, for page views alone, or the browser client's
  * `apiHost`. A site built with the Vite plugin or the Astro integration and
  * bound to the deployment serves `/_p` itself. Folded away until it's done,
  * or went wrong.
@@ -504,7 +504,7 @@ function ServeCapture({
 							</Text>
 							<CopyCommand
 								snippet
-								command={`<script defer src="${served.at}/beacon.js" data-token="phc_…"></script>`}
+								command={`<script defer src="${served.at}/v.js" data-token="phc_…"></script>`}
 							/>
 							<Text as="p" wrap="pretty">
 								Or, for everything else, point the browser client there:

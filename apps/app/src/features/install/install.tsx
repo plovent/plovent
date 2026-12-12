@@ -44,11 +44,11 @@ export function Install() {
 							<>
 								<Field
 									label="Page views alone: the beacon's tag"
-									value={`<script defer src="${new URL("/posthog/beacon.js", DEPLOYMENT).href}" data-token="${project.token}"></script>`}
+									value={`<script defer src="${new URL("/posthog/v.js", DEPLOYMENT).href}" data-token="${project.token}"></script>`}
 								/>
 								<Text variant="small" tone="muted">
 									About 1.2 KB, without cookies: page views, visitors and where they came from. On a
-									domain that serves capture at /_p, use src="/_p/beacon.js".
+									domain that serves capture at /_p, use src="/_p/v.js".
 								</Text>
 							</>
 						)}

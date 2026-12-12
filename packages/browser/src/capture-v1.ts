@@ -15,6 +15,34 @@ import { LIBRARY_NAME } from "./version.ts";
 
 const RETRYABLE_STATUSES = [408, 500, 502, 503, 504];
 
+/**
+ * Where a batch is sent: `/i/v1/b`, the deployment's name for Capture V1's
+ * `/i/v1/analytics/events` that no blocker's list names. EasyPrivacy, on by
+ * default in uBlock Origin, Brave and AdGuard, blocks any address holding
+ * `/analytics/event`, the site's own included, so a visitor with one sent
+ * nothing at PostHog's path. Its flags, config, recordings and forms went
+ * through all along.
+ */
+export const CAPTURE_V1_PATH = "/i/v1/b";
+
+/** PostHog's own path for Capture V1, which a deployment from before `/i/v1/b` answers alone. */
+export const CAPTURE_V1_POSTHOG_PATH = "/i/v1/analytics/events";
+
+/**
+ * The hosts that answered 404 at `CAPTURE_V1_PATH`, a deployment from
+ * before it: sent PostHog's path for the rest of the page, so a site on
+ * this version against an older deployment loses nothing but one request.
+ */
+const answeredAtPostHogPath = new Set<string>();
+
+const capturePathFor = (api: string): string =>
+	answeredAtPostHogPath.has(api) ? CAPTURE_V1_POSTHOG_PATH : CAPTURE_V1_PATH;
+
+/** For tests: forget which hosts answered at PostHog's path alone. */
+export const resetCaptureV1Paths = (): void => {
+	answeredAtPostHogPath.clear();
+};
+
 export const CAPTURE_V1_MAX_BATCH_EVENTS = MAX_ANALYTICS_BATCH_EVENTS;
 export const CAPTURE_V1_BATCH_TARGET_BYTES = 5 * 1024 * 1024;
 export const CAPTURE_V1_COMPRESSION_THRESHOLD_BYTES = 1024;
@@ -597,6 +625,7 @@ const attemptOnce = async (
 	if (signal?.aborted || !canContinue(continuationCheck)) {
 		return [failedResult(events, cancellationError()), events, undefined];
 	}
+	const path = capturePathFor(runtime[0].api);
 	const body = serializeEnvelope(createdAt, events);
 	const headers: Record<string, string> = {
 		"Content-Type": "application/json",
@@ -709,7 +738,7 @@ const attemptOnce = async (
 
 	let text: string;
 	try {
-		const fetchPromise = runtime[2]!(`${runtime[0].api}/i/v1/analytics/events`, requestInit);
+		const fetchPromise = runtime[2]!(`${runtime[0].api}${path}`, requestInit);
 		void fetchPromise.then(
 			(lateResponse) => {
 				if ((timedOut || interrupted) && !response) {
@@ -743,6 +772,28 @@ const attemptOnce = async (
 	}
 
 	const status = response.status;
+	if (status === 404 && path === CAPTURE_V1_PATH) {
+		// A deployment from before `/i/v1/b`: the same batch, at once, where it answers.
+		answeredAtPostHogPath.add(runtime[0].api);
+		return attemptOnce(
+			runtime,
+			events,
+			libraryVersion,
+			createdAt,
+			requestId,
+			attempt,
+			now,
+			timeoutMs,
+			remainingTime,
+			compressionEnabled,
+			compressionThresholdBytes,
+			compressionTimeoutMs,
+			compress,
+			signal,
+			continuationCheck,
+			keepalive,
+		);
+	}
 	const retryableStatus = RETRYABLE_STATUSES.includes(status);
 
 	let json: unknown;
@@ -1041,7 +1092,7 @@ export const sendCaptureV1TeardownBatches = (
 			"PostHog-Request-Timestamp": isoNow(now),
 		};
 		try {
-			const request = fetch(`${runtime[0].api}/i/v1/analytics/events`, {
+			const request = fetch(`${runtime[0].api}${capturePathFor(runtime[0].api)}`, {
 				method: "POST",
 				credentials: "omit",
 				headers,

@@ -289,7 +289,7 @@ describe("tracing headers", () => {
 			const originalFetch = downstream();
 			client.isIngestionEndpoint = (url) => url.startsWith("https://example.com/posthog");
 			patched();
-			await window.fetch("https://example.com/posthog/i/v1/analytics/events");
+			await window.fetch("https://example.com/posthog/i/v1/b");
 			expect(originalFetch.mock.calls[0]![1]).toBeUndefined();
 		});
 

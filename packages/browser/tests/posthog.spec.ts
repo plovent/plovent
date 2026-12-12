@@ -240,7 +240,7 @@ describe("@posthog/browser core", () => {
 		await posthog.flush();
 
 		expect(requests).toHaveLength(1);
-		expect(requests[0]?.url.pathname).toBe("/i/v1/analytics/events");
+		expect(requests[0]?.url.pathname).toBe("/i/v1/b");
 		expect(requests[0]?.url.search).toBe("");
 		expect(requests[0]?.init.headers).toMatchObject({
 			"Content-Type": "application/json",
@@ -881,7 +881,7 @@ describe("@posthog/browser core", () => {
 		expect(requests.map(({ url }) => url.toString())).toEqual([
 			"https://flags.example.com/decide/?token=ph_test",
 			"https://assets.example.com/static/extension.js?token=ph_test",
-			"https://api.example.com/i/v1/analytics/events",
+			"https://api.example.com/i/v1/b",
 		]);
 	});
 

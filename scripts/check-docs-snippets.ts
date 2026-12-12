@@ -426,7 +426,7 @@ export const snippetChecks: Array<{ name: string; run: () => string[] | Promise<
 			const beacon = new Set(["capture"]);
 			const problems: string[] = [];
 			for (const { where, block } of snippets((lang) => lang === "html")) {
-				const ofBeacon = /beacon\.js/u.test(block.text);
+				const ofBeacon = /beacon\.js|\/v\.js\b/u.test(block.text);
 				for (const match of block.text.matchAll(/(?<![\w./-])plovent\s*\.\s*(\w+)\s*\(/gu)) {
 					const name = match[1] as string;
 					if (ofBeacon ? !beacon.has(name) : !exported.has(name)) {

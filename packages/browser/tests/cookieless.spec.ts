@@ -69,9 +69,7 @@ async function setup(options: Partial<CorePostHogOptions> = {}) {
 	const sent = async (): Promise<CaptureV1Event[]> => {
 		await posthog.flush();
 		return requests.flatMap((request) =>
-			request.url.pathname === "/i/v1/analytics/events"
-				? ((request.body?.batch as CaptureV1Event[]) ?? [])
-				: [],
+			request.url.pathname === "/i/v1/b" ? ((request.body?.batch as CaptureV1Event[]) ?? []) : [],
 		);
 	};
 	return { posthog, sent };

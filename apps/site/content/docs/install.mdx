@@ -184,7 +184,7 @@ Each is counted like a view: without cookies, so it can't identify a visitor, re
 A site with no Worker of its own, such as a static site whose domain is on Cloudflare, gets the same from one tag. Put the deployment's capture on your domain with **Serve capture from your domain** on [/start](/docs/start), then add the beacon's tag to your pages, with your project's token from your deployment's Install page:
 
 ```html
-<script defer src="/_p/beacon.js" data-token="phc_…"></script>
+<script defer src="/_p/v.js" data-token="phc_…"></script>
 ```
 
 The deployment then records each view, as your site's Worker would. In the UK, Italy, Spain and the Netherlands, where a visitor would be asked, the deployment gives the beacon a random id to keep in a session cookie, `plovent_count_<project token>`, which holds nothing else, so a visit's pages count as one visitor from the first page on; elsewhere in Europe each view is counted on its own. A Vite or Astro site built with `capture: "beacon"` and `server: false` sends the same, with the token from `PLOVENT_PROJECT_TOKEN`. A site elsewhere can load the tag from the deployment itself, `https://<deployment>/posthog/beacon.js`; on your own domain, blockers that go by a list of analytics domains leave it alone.

@@ -99,7 +99,7 @@ A site with Plovent's script tag sends its events to the deployment's own addres
 It asks Cloudflare again, for Workers Admin, Zone Read, DNS Read and Workers Routes Write, and puts one Worker, `my-plovent-capture`, on one route, `example.com/_p/*`. The Worker passes each request on to `my-plovent` through a service binding, with where Cloudflare placed the visitor, so they count as if sent straight to it. Nothing else of the site changes. Then set the tag's `apiHost` to `https://example.com/_p`, or, for [page views alone](/docs/install#page-views-alone), use the beacon's tag, about 1.2 KB gzipped, in place of the client's, with your project's token:
 
 ```html
-<script defer src="https://example.com/_p/beacon.js" data-token="phc_…"></script>
+<script defer src="https://example.com/_p/v.js" data-token="phc_…"></script>
 ```
 
 Serving capture from a domain doesn't name it as the project's site: it works with Cloudflare's sign-in and holds no token of the deployment's. The host is learned as [after an install](#what-an-install-makes), once the site's Worker serves a page on it; where the site has no Worker counting its pages and the project's `site_hosts` is still empty, set it there; the screen gives the command with the domain in it.

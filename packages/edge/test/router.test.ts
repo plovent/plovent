@@ -610,6 +610,15 @@ describe("v1's AI endpoint", () => {
 		expect(sent.emitted).toEqual(["$ai_generation", "$ai_span", "$ai_not_a_real_event"]);
 	});
 
+	it("takes a batch at /i/v1/b, where @plovent/browser sends, as at PostHog's path", async () => {
+		for (const path of ["/i/v1/b", "/i/v1/b/"]) {
+			const sent = await send(path, ["$pageview", "$exception"]);
+			expect(sent.status).toBe(200);
+			expect(sent.results).toEqual({ $pageview: { result: "ok" }, $exception: { result: "ok" } });
+			expect(sent.emitted).toEqual(["$pageview", "$exception"]);
+		}
+	});
+
 	it("events_mode_leaves_non_ai_events_alone", async () => {
 		const sent = await send("/i/v1/analytics/events", [
 			"$ai_generation",

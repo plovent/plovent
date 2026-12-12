@@ -35,9 +35,7 @@ async function client(options: Partial<CorePostHogOptions> = {}) {
 	});
 	const sent = (): CaptureV1Event[] =>
 		requests.flatMap((request) =>
-			request.url.pathname === "/i/v1/analytics/events"
-				? ((request.body?.batch as CaptureV1Event[]) ?? [])
-				: [],
+			request.url.pathname === "/i/v1/b" ? ((request.body?.batch as CaptureV1Event[]) ?? []) : [],
 		);
 	return { posthog, requests, sent };
 }
@@ -74,7 +72,7 @@ describe("the host", () => {
 		posthog.capture("kept");
 		await posthog.flush();
 		expect(requests.map((request) => request.url.origin + request.url.pathname)).toEqual([
-			`${HOST}/i/v1/analytics/events`,
+			`${HOST}/i/v1/b`,
 		]);
 		await posthog.shutdown();
 	});
@@ -238,7 +236,7 @@ describe("remote config", () => {
 
 		expect(requests[0]?.url.pathname).toBe("/array/ph_test/config");
 		expect(requests[0]?.init.method).toBe("GET");
-		const capture = requests.find((request) => request.url.pathname === "/i/v1/analytics/events");
+		const capture = requests.find((request) => request.url.pathname === "/i/v1/b");
 		expect(capture?.init.headers).toMatchObject({ "Content-Encoding": "gzip" });
 		await posthog.shutdown();
 	});
@@ -258,7 +256,7 @@ describe("remote config", () => {
 		expect(await posthog.getRemoteConfig()).toEqual(remoteConfig);
 		posthog.capture("event");
 		await posthog.flush();
-		expect(requests.map((request) => request.url.pathname)).toEqual(["/i/v1/analytics/events"]);
+		expect(requests.map((request) => request.url.pathname)).toEqual(["/i/v1/b"]);
 		await posthog.shutdown();
 	});
 
@@ -267,7 +265,7 @@ describe("remote config", () => {
 		expect(await posthog.getRemoteConfig()).toBeUndefined();
 		posthog.capture("event");
 		await posthog.flush();
-		expect(requests.map((request) => request.url.pathname)).toEqual(["/i/v1/analytics/events"]);
+		expect(requests.map((request) => request.url.pathname)).toEqual(["/i/v1/b"]);
 		await posthog.shutdown();
 	});
 

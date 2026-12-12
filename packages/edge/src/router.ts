@@ -138,6 +138,7 @@ import {
 } from "./bots.ts";
 import {
 	BEACON_PATH,
+	BEACON_SCRIPT_FORMER_PATH,
 	BEACON_SCRIPT_PATH,
 	beaconAnswer,
 	beaconBatch,
@@ -379,7 +380,9 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 		if (batch instanceof Response) return batch;
 		return beaconAnswer(await handleCapture(batch.request, options, ANALYTICS_LIMITS), batch.keep);
 	}
-	if (path === BEACON_SCRIPT_PATH) return beaconScriptResponse(request);
+	if (path === BEACON_SCRIPT_PATH || path === BEACON_SCRIPT_FORMER_PATH) {
+		return beaconScriptResponse(request);
+	}
 	// A page a site's own server served, counted as a number (served.ts).
 	if (path === SERVED_PATH) return servedPage(request, options);
 

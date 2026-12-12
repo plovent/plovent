@@ -250,6 +250,8 @@ describe("capture from the site's own address", () => {
 		// The browser library's own: `Authorization: Bearer <project token>` (PostHog's Capture V1).
 		await batch("/_p/i/v1/analytics/events", `Bearer ${TOKEN}`);
 		expect(sent.at(-1)?.url).toBe("https://plovent.example.com/posthog/i/v1/analytics/events");
+		await batch("/_p/i/v1/b", `Bearer ${TOKEN}`);
+		expect(sent.at(-1)?.url).toBe("https://plovent.example.com/posthog/i/v1/b");
 		expect(forwarded()).toBe(`Bearer ${TOKEN}`);
 		expect(sent.at(-1)?.headers.get("cookie")).toBeNull();
 		await batch("/_p/i/v1/ai/events/", `bearer ${TOKEN}`);

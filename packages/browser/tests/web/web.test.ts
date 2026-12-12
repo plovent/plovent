@@ -28,9 +28,7 @@ async function page(options: Partial<PostHogOptions> = {}) {
 	});
 	const sent = (): CaptureV1Event[] =>
 		requests.flatMap((request) =>
-			request.url.pathname === "/i/v1/analytics/events"
-				? ((request.body?.batch as CaptureV1Event[]) ?? [])
-				: [],
+			request.url.pathname === "/i/v1/b" ? ((request.body?.batch as CaptureV1Event[]) ?? []) : [],
 		);
 	const named = (name: string) => sent().filter((event) => event.event === name);
 	return { posthog, requests, sent, named };

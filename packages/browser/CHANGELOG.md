@@ -1,5 +1,16 @@
 # @plovent/browser
 
+## Unreleased
+
+- **Events past blockers:** the client sends its events to `/i/v1/b`, where it sent PostHog's
+  `/i/v1/analytics/events`. EasyPrivacy, on by default in uBlock Origin, Brave and AdGuard, blocks
+  any address holding `/analytics/event`, a site's own `/_p` included, so a visitor with one sent
+  no event at all. A deployment from before answers 404 there, and the client then sends the same
+  batch to PostHog's path at once and keeps to it for the page, so nothing is lost on either.
+- **Beacon:** the beacon's script tag names `/_p/v.js` in the docs, where it named
+  `/_p/beacon.js`, which EasyPrivacy blocks under any address. The deployment serves both; the
+  script reports beside itself, so a tag naming either works.
+
 ## 0.2.0
 
 - **Counting before an answer:** the client reads which way the project counts a visitor who

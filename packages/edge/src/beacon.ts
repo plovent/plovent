@@ -4,10 +4,10 @@
  * its domain's `/_p` (the capture Worker "Serve capture from your domain" on
  * /start puts there, or a proxy of its own), as `/posthog/v`, or from the
  * page straight to the deployment. And the beacon's script for the page's
- * own tag, `/posthog/beacon.js`, a site's `/_p/beacon.js`, which reports
+ * own tag, `/posthog/v.js`, a site's `/_p/v.js`, which reports
  * beside itself with the project its tag names:
  *
- *     <script defer src="/_p/beacon.js" data-token="phc_…"></script>
+ *     <script defer src="/_p/v.js" data-token="phc_…"></script>
  *
  * Each view is the `$pageview` a site's own Worker records of a page it
  * serves (`@plovent/worker`'s `pageviews`), as a batch sent to `/batch/`:
@@ -44,8 +44,16 @@ import {
 /** Where a page's beacon reports its view: `/posthog/v`, a site's `/_p/v`. */
 export const BEACON_PATH = "/v";
 
-/** The beacon's script, for a page's own tag: `/posthog/beacon.js`, a site's `/_p/beacon.js`. */
-export const BEACON_SCRIPT_PATH = "/beacon.js";
+/**
+ * The beacon's script, for a page's own tag: `/posthog/v.js`, a site's
+ * `/_p/v.js`. It was `/beacon.js`, which EasyPrivacy blocks wherever it is
+ * served, the site's own address included; that name is still served
+ * (`BEACON_SCRIPT_FORMER_PATH`) for a tag written before.
+ */
+export const BEACON_SCRIPT_PATH = "/v.js";
+
+/** The beacon script's name before `/v.js`, still served for a tag that names it. */
+export const BEACON_SCRIPT_FORMER_PATH = "/beacon.js";
 
 /** What a view a beacon reported names as its `$lib`. */
 export const BEACON_LIBRARY = "plovent-beacon";

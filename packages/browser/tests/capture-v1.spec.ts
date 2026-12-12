@@ -9,8 +9,10 @@ import {
 	CAPTURE_V1_TEARDOWN_BUDGET_BYTES,
 	type CaptureV1Message,
 	KeepaliveLedger,
+	resetCaptureV1Paths,
 	sendCaptureV1Batch,
 	sendCaptureV1Batches,
+	sendCaptureV1TeardownBatches,
 } from "../src/capture-v1.ts";
 import type { RequestRuntime } from "../src/request.ts";
 import type { BrowserFetch } from "../src/types.ts";
@@ -36,6 +38,55 @@ const runtime = (fetch: BrowserFetch | undefined): RequestRuntime => [
 ];
 
 describe("Capture Analytics V1", () => {
+	afterEach(() => resetCaptureV1Paths());
+
+	it("sends to /i/v1/b, a path no blocker's list holds, never to one holding /analytics/event", async () => {
+		const urls: string[] = [];
+		const fetch: BrowserFetch = async (input) => {
+			urls.push(String(input));
+			return new Response('{"results":{}}', { status: 200 });
+		};
+		await sendCaptureV1Batch(runtime(fetch), [message()], "1.2.3");
+		expect(urls).toEqual(["https://example.com/proxy/i/v1/b"]);
+		expect(urls.join(" ")).not.toMatch(/\/analytics\/event/u);
+	});
+
+	it("sends the same batch to PostHog's path where a deployment from before answers 404, and keeps to it", async () => {
+		const sent: Array<{ url: string; body: string }> = [];
+		const fetch: BrowserFetch = async (input, init = {}) => {
+			sent.push({ url: String(input), body: String(init.body) });
+			return String(input).endsWith("/i/v1/b")
+				? new Response("Not found", { status: 404 })
+				: new Response('{"results":{}}', { status: 200 });
+		};
+		const first = await sendCaptureV1Batch(runtime(fetch), [message()], "1.2.3");
+		expect(first).toMatchObject({ statusCode: 200, retry: [], drops: [] });
+		expect(first.terminalError).toBeUndefined();
+		expect(sent.map(({ url }) => url)).toEqual([
+			"https://example.com/proxy/i/v1/b",
+			"https://example.com/proxy/i/v1/analytics/events",
+		]);
+		expect(sent[1]?.body).toBe(sent[0]?.body);
+
+		await sendCaptureV1Batch(runtime(fetch), [message({ uuid: "event-2" })], "1.2.3");
+		sendCaptureV1TeardownBatches(runtime(fetch), [message({ uuid: "event-3" })], "1.2.3");
+		expect(sent.slice(2).map(({ url }) => url)).toEqual([
+			"https://example.com/proxy/i/v1/analytics/events",
+			"https://example.com/proxy/i/v1/analytics/events",
+		]);
+	});
+
+	it("does not fall back on another refusal", async () => {
+		const urls: string[] = [];
+		const fetch: BrowserFetch = async (input) => {
+			urls.push(String(input));
+			return new Response("Bad request", { status: 400 });
+		};
+		const result = await sendCaptureV1Batch(runtime(fetch), [message()], "1.2.3");
+		expect(result.statusCode).toBe(400);
+		expect(urls).toEqual(["https://example.com/proxy/i/v1/b"]);
+	});
+
 	it("builds the root event shape without mutating the normalized message", () => {
 		const input = message({
 			properties: {
@@ -126,7 +177,7 @@ describe("Capture Analytics V1", () => {
 
 		expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] });
 		expect(requests).toHaveLength(1);
-		expect(requests[0]?.url).toBe("https://example.com/proxy/i/v1/analytics/events");
+		expect(requests[0]?.url).toBe("https://example.com/proxy/i/v1/b");
 		expect(requests[0]?.init).toMatchObject({ method: "POST", credentials: "omit" });
 		const headers = requests[0]?.init.headers as Record<string, string>;
 		expect(headers).toMatchObject({

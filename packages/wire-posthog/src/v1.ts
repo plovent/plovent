@@ -51,10 +51,17 @@ import { AI_LIMITS, type DecodeLimits, MAX_BATCH_EVENTS, tooManyEvents } from ".
 import { inflateCapped, readBody } from "./limits.ts";
 import { WireDecodeError, type WireEvent } from "./types.ts";
 
-/** The analytics endpoint, with and without its trailing slash. */
+/**
+ * The analytics endpoint, with and without its trailing slash: PostHog's
+ * `/i/v1/analytics/events`, and `/i/v1/b`, the same endpoint under a name no
+ * blocker's list holds, where `@plovent/browser` sends. EasyPrivacy blocks
+ * any address holding `/analytics/event`, a site's own first-party path too.
+ */
 export const V1_PATHS: ReadonlySet<string> = new Set([
 	"/i/v1/analytics/events",
 	"/i/v1/analytics/events/",
+	"/i/v1/b",
+	"/i/v1/b/",
 ]);
 
 /**

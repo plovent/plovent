@@ -1063,9 +1063,24 @@ Basin SQL answered concurrent queries one after another **[M]**. v1 does not
 queue on top of it. A question waits its turn, and Basin SQL's own throttling
 comes back as 429.
 
+**Capture V1 at `/i/v1/b` [built 2026-12-13].** The deployment answers
+Capture V1 at `/i/v1/b` as at PostHog's `/i/v1/analytics/events`, the same
+handler, and `@plovent/browser` sends its events there from 0.2.1. EasyPrivacy,
+on by default in uBlock Origin, Brave and AdGuard, blocks any address holding
+`/analytics/event`, so a visitor with one of them sent no event at all through
+a site's own `/_p` either; their flags, remote config, recordings, forms and
+beacon views went through, as none of those addresses is on a list. Measured
+on 2026-12-13 against EasyList, EasyPrivacy, uBlock Origin's own lists and
+AdGuard's base, tracking and URL-tracking lists: of the addresses the browser
+client and the beacon ask for, only that one and the beacon's former
+`/beacon.js` were blocked. A client of 0.2.1 sent to a deployment from before
+is answered 404 there, and sends the same batch to PostHog's path at once and
+for the rest of the page, so a site may move first. PostHog's SDKs keep
+PostHog's path; posthog-js's own `/i/v0/e/` is on EasyPrivacy too.
+
 **Public ingest's limits [built]**, since 2026-10-16. A project token ships
 in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
-`/i/v0/e/`, `/i/v0/ai/batch/`, `/i/v1/analytics/events`, `/i/v1/ai/events`,
+`/i/v0/e/`, `/i/v0/ai/batch/`, `/i/v1/analytics/events` and `/i/v1/b`, `/i/v1/ai/events`,
 `/i/v0/ai/otel`), `/flags` and `/s/` are held to:
 
 | | Limit | Answered |
@@ -13643,12 +13658,17 @@ kilobyte), for a site with no server of its own that records them: a static site
 by the deployment's capture Worker ("Serve capture from your domain" on
 /start, apps/capture) or passed on by a proxy of its own, as any capture
 is, or a page sending here directly. The beacon's script, for the page's own
-tag, is `GET /posthog/beacon.js` (the domain's `/_p/beacon.js`), cached for
+tag, is `GET /posthog/v.js` (the domain's `/_p/v.js`), cached for
 a day:
 
 ```html
-<script defer src="/_p/beacon.js" data-token="phc_…"></script>
+<script defer src="/_p/v.js" data-token="phc_…"></script>
 ```
+
+It was `/beacon.js` until 2026-12-13, and that name is still served for a
+tag written before; EasyPrivacy, on by default in uBlock Origin, Brave and
+AdGuard, blocks a script named `beacon.js` on any address, the site's own
+included.
 
 - **On the wire**: `text/plain` JSON of at most 16 KB, sent by a
   `keepalive` fetch, with the site's cookies only where it goes to the site

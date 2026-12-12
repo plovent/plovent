@@ -111,7 +111,7 @@ const createLive = () => {
 	// The ingest Worker, in the page.
 	const ingest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = input instanceof Request ? input.url : String(input);
-		if (!url.endsWith("/i/v1/analytics/events")) {
+		if (!url.endsWith("/i/v1/b") && !url.endsWith("/i/v1/analytics/events")) {
 			return Response.json({});
 		}
 		const answer = answerBatch(await readBody(init?.body));

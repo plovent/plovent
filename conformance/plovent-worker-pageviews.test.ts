@@ -273,7 +273,7 @@ describe("a static site's page views, through the capture Worker on its domain",
 
 	it("serves the beacon's script for the page's tag, from the site's own domain", async () => {
 		const deployed = deployment();
-		const served = await onDomain(deployed)(fromVisitor(`${SITE}/_p/beacon.js`));
+		const served = await onDomain(deployed)(fromVisitor(`${SITE}/_p/v.js`));
 		expect(served.status).toBe(200);
 		expect(served.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
 		const script = await served.text();

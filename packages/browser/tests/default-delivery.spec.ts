@@ -61,7 +61,7 @@ async function setup(
 	const batches: Batch[] = [];
 	const fetch: BrowserFetch = async (input, init = {}) => {
 		const url = new URL(String(input));
-		if (url.pathname === "/i/v1/analytics/events") {
+		if (url.pathname === "/i/v1/b") {
 			batches.push({
 				keepalive: init.keepalive === true,
 				events: (JSON.parse(String(init.body)) as { batch: CaptureV1Event[] }).batch,

@@ -65,7 +65,7 @@ describe("browser-next analytics lifecycle", () => {
 
 		expect(fetch).toHaveBeenCalledTimes(1);
 		const [url, init] = fetch.mock.calls[0]!;
-		expect(String(url)).toBe("https://ingest.example.com/i/v1/analytics/events");
+		expect(String(url)).toBe("https://ingest.example.com/i/v1/b");
 		expect(init).toMatchObject({ method: "POST", credentials: "omit", keepalive: true });
 		expect(init?.headers).toMatchObject({
 			"Content-Type": "application/json",
