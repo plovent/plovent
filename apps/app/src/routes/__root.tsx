@@ -21,6 +21,7 @@ import {
 	SealCheckIcon,
 	PencilSimpleIcon,
 	BrowserIcon,
+	ShareNetworkIcon,
 } from "@phosphor-icons/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -47,6 +48,7 @@ const SCREENS = [
 	{ href: "/trends", label: "Trends", key: "t" },
 	{ href: "/retention", label: "Retention", key: "k" },
 	{ href: "/paths", label: "Paths", key: "j" },
+	{ href: "/attribution", label: "Attribution", key: "b" },
 	{ href: "/sql", label: "SQL", key: "s" },
 	{ href: "/insights", label: "Insights", key: "l" },
 	{ href: "/dashboards", label: "Dashboards", key: "d" },
@@ -118,6 +120,17 @@ function Root() {
 					active: pathname === "/retention",
 				},
 				{ href: "/paths", label: "Paths", icon: PathIcon, active: pathname === "/paths" },
+				// A deployment from before the question has none to ask: no entry, rather than its refusal.
+				...(data.features.attribution
+					? [
+							{
+								href: "/attribution",
+								label: "Attribution",
+								icon: ShareNetworkIcon,
+								active: pathname === "/attribution",
+							},
+						]
+					: []),
 				{ href: "/sql", label: "SQL", icon: DatabaseIcon, active: pathname === "/sql" },
 				{ href: "/insights", label: "Insights", icon: BookmarksIcon, active: under("/insights") },
 				{
@@ -180,7 +193,9 @@ function Root() {
 			*/}
 			<Outlet key={`${project.id} ${pathname}`} />
 			<Commands
-				screens={SCREENS}
+				screens={SCREENS.filter(
+					(screen) => screen.href !== "/attribution" || data.features.attribution,
+				)}
 				project={project.id}
 				projects={projects.map((p) => ({ id: p.id, name: p.name ?? p.id }))}
 				onProject={chooseProject}

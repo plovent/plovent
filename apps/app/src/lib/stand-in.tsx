@@ -82,7 +82,10 @@ export async function renderApp(
 					project: new Headers(init.headers).get("x-plovent-project"),
 					body: init.body ? JSON.parse(init.body) : null,
 				};
-				if (one.path === "" || one.path.startsWith("?")) return Response.json(discovery);
+				// Discovery always says what the deployment has: nothing, unless the test says.
+				if (one.path === "" || one.path.startsWith("?")) {
+					return Response.json({ features: {}, ...(discovery as object) });
+				}
 				sent.push(one);
 				return (
 					(await answer(one)) ??

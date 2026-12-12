@@ -95,6 +95,8 @@ import type {
 	SqlAnswer,
 	WebAiBots,
 	WebAiBotsAnswer,
+	Attribution,
+	AttributionAnswer,
 	WebServed,
 	WebServedAnswer,
 	WebVitals,
@@ -167,6 +169,7 @@ interface Questions {
 	web_ai_bots: [v.InferInput<typeof WebAiBots>, v.InferOutput<typeof WebAiBotsAnswer>];
 	web_vitals: [v.InferInput<typeof WebVitals>, v.InferOutput<typeof WebVitalsAnswer>];
 	web_served: [v.InferInput<typeof WebServed>, v.InferOutput<typeof WebServedAnswer>];
+	attribution: [v.InferInput<typeof Attribution>, v.InferOutput<typeof AttributionAnswer>];
 	events: [v.InferInput<typeof Events>, v.InferOutput<typeof EventsAnswer>];
 	persons: [v.InferInput<typeof Persons>, v.InferOutput<typeof PersonsAnswer>];
 	retention: [v.InferInput<typeof Retention>, v.InferOutput<typeof RetentionAnswer>];
