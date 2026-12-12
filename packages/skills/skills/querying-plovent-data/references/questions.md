@@ -260,6 +260,47 @@ The answer is `actors`, each a person (`id`, `properties`, `created_at`,
 `events`, `last_seen`) or a group, most events first, and `next_cursor`.
 Needs `person:read`, or `group:read` where the number counts groups.
 
+## `attribution`
+
+Which visits a goal's conversions are credited to, across sessions: a
+purchase on Friday by someone an ad brought on Monday.
+
+```json POST /v0/query
+{
+  "kind": "attribution",
+  "window": { "from": "-30d" },
+  "conversion_goal": { "event": "purchase" },
+  "breakdown": "utm_campaign",
+  "lookback_days": 30,
+  "order_by": { "model": "linear", "field": "conversions" }
+}
+```
+
+| Field | What it does |
+| --- | --- |
+| `conversion_goal` | Required: an event or an action, with its own `filters` |
+| `breakdown` | `channel_type` (unless said), `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain` or `entry_pathname` |
+| `lookback_days` | How long before a conversion a visit can be credited, 1 to 90: the project's unless said, 90 unless set |
+| `conversions` | `all` (unless said), or `first` for each person's earliest in the window |
+| `value_property` | The conversion's property summed as value: `revenue` unless said, `null` for none |
+| `exclude_direct`, `exclude_unattributed` | Leave out direct visits, or visits naming nothing for the breakdown, before credit is shared |
+| `order_by` | `model` and `field` (`conversions` or `value`), greatest first |
+| `limit`, `offset` | Rows a page, 100 unless said |
+
+`window` is when the conversions happened; visits are read from the lookback
+before it too. The answer's `rows` each have `breakdown_value`, `visitors`,
+`influenced_conversions`, and for each of `first_touch`, `last_touch`,
+`linear`, `time_decay` and `position_based` its `conversions`, `value` and
+`conversion_rate`. A model's conversions sum over the rows to
+`totals.attributed`; `influenced_conversions` overlap and do not.
+`totals.unattributed` had no visit to credit, and `totals.unlinked` were no
+one's.
+
+Say which model a figure is from. Report it as credit, never as what a
+channel caused: an experiment or a holdout measures that. A visitor counted
+without cookies is a new person each day, so their credit reaches back a day
+at most.
+
 ## Limits
 
 | | Limit |

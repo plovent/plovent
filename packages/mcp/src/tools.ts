@@ -3010,6 +3010,21 @@ const TOOLS_ALL: readonly Tool[] = [
 			body: { ...args, kind: "web_vitals" },
 		}),
 	},
+	{
+		name: "attribution",
+		title: "Conversions credited across sessions",
+		description:
+			"A goal's conversions in `window`, each credited to the sessions the same person arrived by in the `lookback_days` before it (1 to 90; the project's unless said, 90 unless set), under `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based` side by side: a row per `breakdown` value (`channel_type`, a UTM tag, `referring_domain`, `entry_pathname`) with its visitors, the conversions it touched, and each model's credited conversions, value (`value_property`, `revenue` unless said, as sent) and rate. `totals` say how many conversions had no session to credit (`unattributed`) or were no one's (`unlinked`). `exclude_direct` and `exclude_unattributed` leave those sessions out before credit. It assigns credit and proves no cause: an experiment or a holdout does. A cookieless visitor is a new person each day.",
+		scopes: ["query:read"],
+		feature: "query",
+		inputSchema: question("Attribution"),
+		outputSchema: answer("AttributionAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "attribution" },
+		}),
+	},
 	folded({
 		name: "heatmap",
 		title: "Heatmap and scroll depth",

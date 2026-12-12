@@ -1,0 +1,50 @@
+---
+title: Attribution
+description: Which channels and campaigns your signups and sales came by, counting the visits before the one that converted.
+---
+
+Someone clicks an ad on Monday, reads a newsletter on Wednesday and buys on Friday after typing your address. The overview's Sources card credits Friday's visit, which was direct. Attribution looks back over the visits before a conversion and shares the credit among them.
+
+## What it answers
+
+Pick a goal, such as a `purchase` or `signed_up` event, and a range. For each channel, campaign or referrer you get:
+
+- **Visitors**: how many people arrived by it.
+- **Influenced conversions**: how many conversions had at least one visit by it beforehand.
+- **Credited conversions**, and their value and conversion rate, under each of five models at once.
+
+It also says how many conversions it could credit to nothing: those by people with no visit in the lookback.
+
+## The five models
+
+Each model shares one conversion among the visits that led to it. They are shown side by side, because a channel that looks good under one and poor under another is one whose budget is easy to misjudge.
+
+| Model          | Who gets the credit                                                                                                                                         |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First touch    | The first visit, all of it                                                                                                                                  |
+| Last touch     | The last visit before the conversion, all of it                                                                                                             |
+| Linear         | Every visit equally                                                                                                                                         |
+| Time decay     | Every visit, the recent ones more: a visit's weight halves for each quarter of the lookback between it and the conversion, and never faster than once a day |
+| Position based | 40% to the first visit, 40% to the last, and 20% shared among those between                                                                                 |
+
+## The lookback
+
+A visit counts toward a conversion when the same person made it in the 90 days before. Ask for a shorter lookback, down to one day, or set your project's own default.
+
+A visit is one session, whatever brought it: ads, search, a link from another site, or nothing at all. You can leave direct visits out, so the credit goes to whatever came before them.
+
+## How to ask
+
+- **Your agent**: the `attribution` tool. "Which campaigns did last month's signups come by?" is enough.
+- **The API**: `POST /v0/query` with `{"kind": "attribution", "conversion_goal": {"event": "purchase"}}`. API.md §5.70 has every field.
+
+Break the answer down by channel, UTM source, medium, campaign, term or content, referring site, or the page people entered on.
+
+## What to know
+
+- **It assigns credit. It does not prove cause.** To learn what an ad or a change actually caused, run an [experiment](/docs/experiments).
+- **Visitors counted without cookies are new each day**, so their credit reaches back to the start of that day at most. See [Consent](/docs/consent).
+- **Where a visitor must be asked and hasn't agreed**, campaign tags in the page's address are not kept, so those visits are classified by the referring site alone.
+- **A conversion your server sends** for someone the site never saw has no visits to credit.
+- **Value is added as sent.** If your conversions carry more than one currency, the answer says so, and the total mixes them.
+- **Cost**: it reads the range's conversions and the page views of the range and the lookback before it. A dry run prices it first.

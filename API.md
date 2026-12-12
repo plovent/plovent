@@ -19696,7 +19696,7 @@ the extension.
 | `property_values` | `GET /v0/properties/values` | `event:read` or `person:read` |
 | `describe_event` | `PATCH /v0/events/{name}`, recorded in the record of changes (§4.6) | `event_definition:write` |
 | `describe_property` | `PATCH /v0/properties/{type}/{key}` | `property_definition:write` |
-| `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths_v1`, `web_stats`, `web_ai_bots`, `web_vitals` | `POST /v0/query`; `web_stats` without `breakdown`, `web_overview` (was `web_overview`) | `query:read` |
+| `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths_v1`, `web_stats`, `web_ai_bots`, `web_vitals`, `attribution` | `POST /v0/query`; `web_stats` without `breakdown`, `web_overview` (was `web_overview`) | `query:read` |
 | `paths` | `POST /v0/query`; `view: "funnel"`, `POST /v0/paths/funnel` (was `paths_funnel`) | `query:read` |
 | `heatmap` | `POST /v0/query`, `heatmap`; `view` `events` and `scroll`, `heatmap_events` and `scroll_depth` (were `heatmap_events`, `scroll_depth`); with `experiment` and `variant`, `GET /v0/experiments/{id}/heatmap` | `heatmap:read`; `experiment:read` too for a variant's |
 | `experiment` | `POST /v0/query`, `experiment`; `view: "exposures"`, `experiment_exposures` (was `experiment_exposures`); named by `experiment_id` alone, `GET /v0/experiments/{id}` first | `query:read`; `experiment:read` by id |
@@ -19790,7 +19790,7 @@ the extension.
     `45bfdc1`) is one tool by default, `exec`, whose commands list, search
     and describe its 1,000-odd tools and summarize a schema past 12,000
     tokens. It holds a test to claude.ai's 16,384 characters and lists no
-    output schemas. Plovent's 92 tools fit in a list, so each stays a
+    output schemas. Plovent's 93 tools fit in a list, so each stays a
     tool.
 - **Other names for the same thing** **[built]**: a tool that names an
   experiment by `id` takes `experiment_id` too, and one that names a flag

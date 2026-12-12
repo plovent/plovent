@@ -334,6 +334,24 @@ describe("tools folded into one (API.md §9)", () => {
 		});
 	});
 
+	it("asks attribution as the question it is, with a goal required", () => {
+		const tool = named("attribution");
+		const args = { conversion_goal: { event: "purchase" }, lookback_days: 30 };
+		expect(tool.request(args)).toEqual({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "attribution" },
+		});
+		expect(tool.scopes).toEqual(["query:read"]);
+		const schema = tool.inputSchema as { required?: string[]; properties: Record<string, unknown> };
+		expect(schema.required).toContain("conversion_goal");
+		expect(Object.keys(schema.properties)).toEqual(
+			expect.arrayContaining(["breakdown", "lookback_days", "conversions", "exclude_direct"]),
+		);
+		// The tool names the kind: the caller does not.
+		expect(Object.keys(schema.properties)).not.toContain("kind");
+	});
+
 	it("take only an operation's own arguments, and say which it needs", () => {
 		const flag = named("update_flag");
 		expect(flag.request({ key: "f", action: "enable", rollout_percentage: 5 })).toEqual({

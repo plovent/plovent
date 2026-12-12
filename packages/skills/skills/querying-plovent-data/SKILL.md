@@ -46,6 +46,7 @@ not a reason to use it.
 | `funnel_correlation` | What goes with converting through a funnel |
 | `web_overview`, `web_stats` | A site's visitors, views, sessions and bounce rate, and tables of its pages, sources and devices |
 | `web_ai_bots` | Which AI companies' bots read the site and what for, as Cloudflare counts them, beside the visits their assistants sent back |
+| `attribution` | Which channels, campaigns or referrers a goal's conversions came by, across sessions: each conversion's credit shared among the person's earlier visits within a lookback, under five models side by side |
 | `events`, `persons` | Rows: the events themselves, or people as they are now |
 | `actors` | Who is behind one number of another question |
 

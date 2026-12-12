@@ -128,6 +128,7 @@ describe("the official client", () => {
 				"web_stats",
 				"web_ai_bots",
 				"web_vitals",
+				"attribution",
 				"heatmap",
 				"experiment",
 				"error_issues",
@@ -336,6 +337,7 @@ describe("the 2026-07-28 revision, on the wire", () => {
 			"web_stats",
 			"web_ai_bots",
 			"web_vitals",
+			"attribution",
 			"experiment",
 		]);
 		for (const tool of result.tools) {
@@ -641,6 +643,7 @@ describe("what the server may answer from", () => {
 			"ad_performance",
 			"ad_accounts",
 			"web_vitals",
+			"attribution",
 			"heatmap",
 			"experiment",
 			"error_issues",
@@ -758,7 +761,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 92;
+	const NONPARKED = 93;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -771,6 +774,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 			"web_stats",
 			"web_ai_bots",
 			"web_vitals",
+			"attribution",
 			"insights",
 			"dashboard_answers",
 			"alerts",
@@ -1553,6 +1557,7 @@ describe("OAuth at the endpoint", () => {
 			"web_stats",
 			"web_ai_bots",
 			"web_vitals",
+			"attribution",
 			"experiment",
 		]);
 		const called = await read(
