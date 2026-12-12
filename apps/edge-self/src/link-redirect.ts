@@ -22,14 +22,27 @@
  * A link is read from the project's library object and kept by each isolate
  * for a minute, a key that is no link's for ten seconds: a change reaches
  * every isolate within the minute.
+ *
+ * **On the site's own address** (`@plovent/worker`'s `links`), the site's
+ * Worker takes the request and asks here where the link lands, at
+ * `/posthog/link` (`linkIntake`): the same lookup, landing address and
+ * click, and the Worker redirects. What it says of the request, whether it
+ * is one to count and whose it was, is believed only where the Worker is
+ * the one saying it, as a form's submission is (`form-intake.ts`): through
+ * the `Site` entrypoint, with the visitor in the body; or over the
+ * internet with its proxy secret and the body signed, for its secret's
+ * project alone, the visitor the one its headers name. Anything else, a
+ * visitor counting clicks of their own making, is refused.
  */
 
 import { LINK_KEY, LINK_PARAM, LINK_PATH } from "@plovent/api";
+import { clientAddress } from "@plovent/edge";
 import { previewFetch, userAgentBot } from "@plovent/edge/bots";
 import { LINK_CLICK_EVENT, LINKS_LIB } from "@plovent/ingest";
 import { LINK_TAGS, type StoredLink } from "@plovent/library";
 import { UNLINKED_PREFIX } from "@plovent/schema";
 import type { WireEvent } from "@plovent/wire-posthog";
+import { placeOf, proxiedProject } from "./proxied.ts";
 
 /** Clicks counted a minute from one address on one link; past it they redirect uncounted. */
 export const LINK_CLICKS_A_MINUTE = 30;
@@ -302,4 +315,114 @@ export async function linkRedirect(
 		status: 302,
 		headers: { location: followed.url, "cache-control": "no-store" },
 	});
+}
+
+/** The most bytes a site's Worker sends to ask of one link. */
+export const LINK_INTAKE_MAX_BYTES = 16 * 1024;
+
+const refusal = (status: number, code: string, detail: string) =>
+	Response.json(
+		{
+			type:
+				status === 403
+					? "permission_denied"
+					: status === 404
+						? "not_found"
+						: status === 503
+							? "unavailable"
+							: "invalid_request",
+			code,
+			detail,
+		},
+		{ status, headers: { "cache-control": "no-store" } },
+	);
+
+/** A string of the body's, at most `most` characters; undefined for anything else. */
+const said = (value: unknown, most: number): string | undefined =>
+	typeof value === "string" && value.length <= most ? value : undefined;
+
+/**
+ * A link followed on a site's own address, asked of the deployment by the
+ * site's Worker: `{ api_key, key, query, host, referrer, counted, visitor }`,
+ * answered `{ url }`, where it lands, the click counted behind the answer
+ * as one followed here is; 404 `no_link` for a key that is none, which the
+ * Worker then leaves to the site's own page. Refused from anyone but the
+ * site's Worker, 403.
+ */
+export async function linkIntake(
+	request: Request,
+	deps: Omit<LinkDeps, "project">,
+	context: {
+		/** Whether it came through the `Site` entrypoint as the site's own request. */
+		bound: boolean;
+		/** The project a token is, null for none. */
+		project: (token: string) => Promise<LinkProject | null>;
+	},
+): Promise<Response> {
+	if (request.method !== "POST")
+		return new Response(null, { status: 405, headers: { allow: "POST" } });
+	const proxied = proxiedProject(request);
+	if (!context.bound && proxied === undefined)
+		return refusal(
+			403,
+			"not_the_site",
+			"where a link followed on a site lands is asked by the site's own Worker: follow the link itself",
+		);
+	const text = await request.text();
+	if (text.length > LINK_INTAKE_MAX_BYTES)
+		return refusal(413, "too_large", `the body is over ${LINK_INTAKE_MAX_BYTES} bytes`);
+	let body: unknown;
+	try {
+		body = JSON.parse(text);
+	} catch {
+		return refusal(400, "invalid_json", "a link followed is asked as JSON");
+	}
+	if (body === null || typeof body !== "object" || Array.isArray(body))
+		return refusal(400, "invalid_json", "a link followed is asked as a JSON object");
+	const record = body as Record<string, unknown>;
+	const project = typeof record.api_key === "string" ? await context.project(record.api_key) : null;
+	if (!project) return refusal(401, "invalid_api_key", "`api_key` is no project's token here");
+	if (proxied !== undefined && proxied !== project.id)
+		return refusal(403, "wrong_project", "the proxy secret is another project's");
+	const key = said(record.key, 64)?.toLowerCase() ?? "";
+	if (!LINK_KEY.test(key)) return refusal(404, "no_link", "there is no such link");
+	const host = said(record.host, 255);
+	if (!host) return refusal(400, "invalid_value", "`host` is the host the link was followed on");
+	const visitor =
+		record.visitor !== null && typeof record.visitor === "object"
+			? (record.visitor as Record<string, unknown>)
+			: {};
+	// A trusted proxy names its visitor in its headers, as `fromTheInternet` took them; through
+	// the binding the Worker's word is the body's.
+	const overInternet = proxied !== undefined;
+	const country = overInternet ? placeOf(request)?.country : visitor.country;
+	const address = overInternet ? clientAddress(request) : (said(visitor.address, 64) ?? null);
+	const userAgent = overInternet
+		? request.headers.get("user-agent")
+		: (said(visitor.user_agent, 4096) ?? null);
+	let followed: { url: string } | null;
+	try {
+		followed = await followLink(
+			{ ...deps, project: () => project },
+			{
+				project,
+				key,
+				query: new URLSearchParams(said(record.query, 8192) ?? ""),
+				host,
+				referrer: said(record.referrer, 4096) ?? null,
+				country: typeof country === "string" && /^[A-Z]{2}$/u.test(country) ? country : null,
+				userAgent,
+				address,
+				counted: record.counted === true,
+			},
+		);
+	} catch (error) {
+		console.error(
+			"link unread",
+			error instanceof Error ? `${error.name}: ${error.message}` : "error",
+		);
+		return refusal(503, "unavailable", "the link could not be read just now");
+	}
+	if (!followed) return refusal(404, "no_link", "there is no such link");
+	return Response.json(followed, { headers: { "cache-control": "no-store" } });
 }

@@ -31,7 +31,7 @@ import {
 } from "@plovent/cookieless/portable";
 import { askingBot, botRequestOf, cloudflareVerdictOf } from "@plovent/edge/bots";
 import { v3Records } from "@plovent/edge/records";
-import { SITE_SIGNATURE_HEADER, siteSignature } from "@plovent/edge/sitesigned";
+import { LINK_INTAKE_PATH, SITE_SIGNATURE_HEADER, siteSignature } from "@plovent/edge/sitesigned";
 import {
 	answerLocally,
 	CLICK_ID_KINDS,
@@ -65,6 +65,7 @@ export {
 	readLocalFeed,
 	requestPropertiesOf,
 	routeMatches,
+	LINK_INTAKE_PATH,
 	SITE_SIGNATURE_HEADER,
 	siteSignature,
 };

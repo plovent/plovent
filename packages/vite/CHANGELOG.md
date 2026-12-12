@@ -1,5 +1,11 @@
 # @plovent/vite
 
+## Unreleased
+
+- **Campaign links on the site's own address:** `server: { links: true }`, or
+  `links: { path, former }`, passed to `@plovent/worker`, which follows `/go/<key>` (or the
+  path named) to where the deployment says the link lands. Off unless set.
+
 ## 0.1.1
 
 - **Licence:** still Apache-2.0, now licensed by Principle Stash Inc., which the package names as its author and its `LICENSE` and `NOTICE` name as the licensor.

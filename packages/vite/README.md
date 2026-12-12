@@ -307,6 +307,16 @@ The span API (`tracing.getActiveSpan()` from `cloudflare:workers`) is in
 workerd since 2026-09-04, announced on 2026-09-25; on an older runtime nothing
 is set, and the rest still runs. The middleware never fails a request.
 
+### Campaign links
+
+`server: { links: true }` follows a campaign link on the site's own
+address, `/go/<key>`, where it would otherwise answer on the deployment
+(`@plovent/worker`, "Campaign links"): the deployment says where it lands
+and counts the click. `links: { path: "/r", former: ["/go"] }` names the
+path, and every path the site answered under before, so a changed path
+breaks no link already shared. Set the project's `links.site_path` to the
+same path. Off unless set.
+
 ### Agents: Markdown and `llms.txt`
 
 The middleware answers a request whose `Accept` prefers `text/markdown`
@@ -894,7 +904,7 @@ an unchanged chunk is one set across releases.
 
 - `virtual:plovent/server` — the site's server's `@plovent/worker` options,
   from the build: `{ projectToken, host, release, bootstrap, serverTiming,
-  binding, firstParty, consent, pageviews }`, or null in the client and with
+  binding, firstParty, consent, pageviews, links }`, or null in the client and with
   `server: false`. The public token only: never the API token.
 - `virtual:plovent/consent` — the banner, `<plovent-consent>`
   (`defineConsentElement`, `mountConsent`, `openConsent`), and `options`, the

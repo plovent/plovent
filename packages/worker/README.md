@@ -856,6 +856,45 @@ kept in your account ([API.md §5.65][api]). Make the form at the deployment
 
 `forms: false` turns it off.
 
+## Campaign links
+
+A link you made at the deployment (`POST /v0/links`, or your agent's
+`save_link`, [API.md §5.71][api]) followed on the site's own address,
+`https://www.example.com/go/spring`, where it would otherwise answer on the
+deployment's `/l/spring`:
+
+```ts
+handle(request, next, { ...options, links: true }); // /go/<key>
+handle(request, next, { ...options, links: { path: "/r" } }); // /r/<key>
+```
+
+The Worker asks the deployment where the link lands, the way first-party
+capture goes (the binding, or the proxy secret), and redirects there. The
+deployment adds the link's campaign tags and counts the click, as an event
+of no one: never a `HEAD`, a browser's prefetch, a preview or a bot. A key
+that is no link's is left to the site's own page, and a deployment that
+cannot be reached within three seconds sends the visitor to the site's
+front page: a shared link never ends in an error.
+
+**Changing the path keeps old links working.** List every path the site
+answered under before in `former`:
+
+```ts
+links: { path: "/r", former: ["/go"] }
+```
+
+A link under a former path goes straight to its destination in one
+redirect, counted once. Never drop a former path while links under it are
+out: printed, posted or in someone's inbox. A path starts with `/`, is more
+than `/`, and is not under the first-party path; one that is none is
+ignored with a warning, and the others still answer.
+
+Set the project's `links.site_path` to the same path (`PATCH
+/v0/project/settings`), so each link lists its address on the site in
+`short_urls`; the deployment remembers the paths it was set to before in
+`links.former_site_paths`, which is the list to put in `former`. Off unless
+set.
+
 ## The Ray ID and the trace id
 
 `withRayTiming(request, response, traceId?)` appends `cf-ray;desc="<Ray ID>"`
@@ -895,6 +934,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served; the beacon's own events recorded either way. Default off |
 | `markdown` | Markdown versions of pages for agents (above): `{ negotiate, paths, contentSignal, maxBytes }`. Default on; `false` turns it off |
 | `forms` | Forms posted to `/_p/f/<form>` (above): `{ turnstileSecret }`, else `env`'s `TURNSTILE_SECRET_KEY`. Default on; `false` turns it off |
+| `links` | Campaign links followed on the site's own address (above): `true` for `/go/<key>`, or `{ path, former }`. Default off |
 | `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, [API.md §5.46][api]). `false` to count none. On unless set, where there is a way to the deployment. A site with no such Worker, a static one's, is counted by Cloudflare instead, where its project names the host |
 
 Bundled into a Worker with everything it imports, the deployment's own flag

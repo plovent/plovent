@@ -135,6 +135,7 @@ import {
 	handleRequest,
 	ingestCaptured,
 	type IngestLimits,
+	clientAddress,
 	MAX_BATCH_EVENTS,
 	rateLimits,
 	type RateLimitBinding,
@@ -142,6 +143,7 @@ import {
 	shareLimiter,
 	userAgentReason,
 } from "@plovent/edge";
+import { LINK_INTAKE_PATH } from "@plovent/edge/sitesigned";
 import { GroupDO, GroupLayer, type GroupStream, groupCell, groupProperties } from "@plovent/group";
 import { r2ObjectStore, RestCatalog, tableFiles } from "@plovent/iceberg";
 import { type IngestDeps, type IngestResult, ingest, systemClock } from "@plovent/ingest";
@@ -425,7 +427,7 @@ import {
 	scrubDestinationDeadLetters,
 } from "./destination-dead-letters.ts";
 import { formIntake } from "./form-intake.ts";
-import { type LinkDeps, linkPathOf, linkRedirect } from "./link-redirect.ts";
+import { type LinkDeps, linkIntake, linkPathOf, linkRedirect } from "./link-redirect.ts";
 import { LabBufferObject, labSocket, type Owner } from "./lab-buffer.ts";
 import { handleLabK2, type K2Producer, LabK2Consumer } from "./lab-k2.ts";
 import { stateSecretOf } from "./secrets.ts";
@@ -3629,7 +3631,7 @@ const worker = {
 		if (linked !== undefined) {
 			return linkRedirect(request, linked, linksOf(env, ctx), {
 				country: visitorCountry(request),
-				address: request.headers.get("cf-connecting-ip"),
+				address: clientAddress(request),
 			});
 		}
 		// A person's side of the deployment: the app, signing in, their account, the auth Worker's.
@@ -3746,6 +3748,16 @@ const worker = {
 			return formIntake(request, formsOf(env, sealed), {
 				bound: SITE_REQUESTS.has(request),
 				project: async (token) => (await projectsOf(env).byToken(token))?.project_id ?? null,
+			});
+		// A link followed on a site's own address, asked by its Worker (`@plovent/worker`'s links,
+		// §5.71): believed as a form's submission is, never from a visitor on the internet.
+		if (pathname === LINK_INTAKE_PATH)
+			return linkIntake(request, linksOf(env, ctx), {
+				bound: SITE_REQUESTS.has(request),
+				project: async (token) => {
+					const id = (await projectsOf(env).byToken(token))?.project_id;
+					return id === undefined ? null : { id, token };
+				},
 			});
 
 		const cf = placeOf(request);

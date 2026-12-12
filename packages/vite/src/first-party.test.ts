@@ -33,8 +33,14 @@ describe("whether development has the proxy secret", () => {
 
 describe("the site's server's configuration", () => {
 	/** `virtual:plovent/server` as a build's server environment loads it. */
-	const serverConfigOf = async (): Promise<Record<string, unknown> | null> => {
-		const plugin = plovent({ projectToken: "phc_build", release: { name: "s", version: "1" } });
+	const serverConfigOf = async (
+		server?: NonNullable<Parameters<typeof plovent>[0]>["server"],
+	): Promise<Record<string, unknown> | null> => {
+		const plugin = plovent({
+			projectToken: "phc_build",
+			release: { name: "s", version: "1" },
+			...(server === undefined ? {} : { server }),
+		});
 		const root = mkdtempSync(join(tmpdir(), "plovent-build-"));
 		(plugin.config as (config: object, env: object) => unknown)(
 			{ root },
@@ -57,5 +63,14 @@ describe("the site's server's configuration", () => {
 		expect(one?.release).toEqual(two?.release);
 		expect(one?.buildId).toMatch(/^[0-9a-f-]{36}$/u);
 		expect(two?.buildId).not.toBe(one?.buildId);
+	});
+
+	it("carries where the site follows campaign links, where it says, and nothing of them where it does not", async () => {
+		expect(await serverConfigOf()).not.toHaveProperty("links");
+		expect((await serverConfigOf({ links: true }))?.links).toBe(true);
+		expect((await serverConfigOf({ links: { path: "/r", former: ["/go"] } }))?.links).toEqual({
+			path: "/r",
+			former: ["/go"],
+		});
 	});
 });

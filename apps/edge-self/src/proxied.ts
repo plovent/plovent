@@ -222,7 +222,7 @@ export async function fromTheInternet(
 					type: "authentication_error",
 					code: "unsigned_site_request",
 					detail:
-						"a page served and a form's submission are the site's own server's word, signed under the proxy secret as `@plovent/worker` signs them: a proxy passes none of a visitor's on",
+						"a page served, a form's submission and a link followed on the site are the site's own server's word, signed under the proxy secret as `@plovent/worker` signs them: a proxy passes none of a visitor's on",
 				},
 				{ status: 403 },
 			);

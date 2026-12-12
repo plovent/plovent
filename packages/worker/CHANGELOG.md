@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Campaign links on the site's own address:** `links: true` follows `/go/<key>`, or
+  `links: { path, former }` under a path of the site's own, with every path it answered under
+  before still followed. The deployment says where a link lands and counts its click; a key
+  that is no link's is the site's own page, and a deployment that cannot be reached sends the
+  visitor to the front page. A visitor's own post to `/_p/link` is refused, as one to
+  `/_p/served` is. Off unless set. Needs a deployment that answers `/posthog/link`.
 - **Counting before an answer:** the Worker counts a cookieless first page as the local flags
   feed's rule says the project does (`before_answer`): by the daily hash of the whole address
   for every country where it is `hash`, a deployment's default from 2026-12-12, with no count

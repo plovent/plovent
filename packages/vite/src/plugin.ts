@@ -308,6 +308,15 @@ export interface ServerOptions {
 	 * Default on; `false` turns it off.
 	 */
 	markdown?: boolean | { negotiate?: boolean; paths?: boolean; contentSignal?: string | false };
+	/**
+	 * Campaign links followed on the site's own address (`@plovent/worker`'s
+	 * `links`): `true` answers `/go/<key>`, `{ path: "/r" }` under a path of
+	 * the site's own, the deployment saying where each lands and counting its
+	 * click. `former` lists the paths the site answered under before, each
+	 * still followed, so a changed path breaks no link already shared. Set
+	 * the project's `links.site_path` to the same path. Default off.
+	 */
+	links?: boolean | { path?: string; former?: string[] };
 }
 
 /** The first-party path as named, whether or not capture is served there: `/_p` unless said, as forms are posted below. */
@@ -746,6 +755,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			...(serverOptions.binding ? { binding: serverOptions.binding } : {}),
 			...(serverOptions.firstParty !== undefined ? { firstParty: serverOptions.firstParty } : {}),
 			...(serverOptions.markdown !== undefined ? { markdown: serverOptions.markdown } : {}),
+			...(serverOptions.links !== undefined ? { links: serverOptions.links } : {}),
 			// The site's tools for agents, over MCP, where the site offers them.
 			...(siteTools && siteTools.mcp !== false
 				? {

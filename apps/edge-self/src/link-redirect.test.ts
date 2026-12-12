@@ -6,6 +6,7 @@
 
 import type { StoredLink } from "@plovent/library";
 import type { WireEvent } from "@plovent/wire-posthog";
+import { LINK_INTAKE_PATH, SITE_SIGNATURE_HEADER, siteSignature } from "@plovent/edge/sitesigned";
 import { describe, expect, it, vi } from "vitest";
 import { forAuthWorker } from "./app-page.ts";
 import {
@@ -18,9 +19,11 @@ import {
 	type LinkDeps,
 	LINKS_KEPT,
 	landingOf,
+	linkIntake,
 	linkPathOf,
 	linkRedirect,
 } from "./link-redirect.ts";
+import { CLIENT_IP_HEADER, fromTheInternet, PROXIED_HEADER, PROXY_HEADER } from "./proxied.ts";
 
 const NOW = Date.parse("2026-12-12T09:00:00Z");
 const CHROME =
@@ -95,6 +98,8 @@ function deployment(
 		return response;
 	};
 	return {
+		deps,
+		behind,
 		follow,
 		clicks,
 		read,
@@ -462,5 +467,159 @@ describe("what a click says", () => {
 		expect(isPrefetch(new Headers({ purpose: "Prefetch" }))).toBe(true);
 		expect(isPrefetch(new Headers({ "x-purpose": "preview" }))).toBe(true);
 		expect(isPrefetch(new Headers({ accept: "text/html" }))).toBe(false);
+	});
+});
+
+describe("a link followed on a site's own address, asked of the deployment by its Worker", () => {
+	const projects = async (token: string) =>
+		token === "phc_shop"
+			? { id: "shop", token }
+			: token === "phc_blog"
+				? { id: "blog", token }
+				: null;
+	const wire = (more: Record<string, unknown> = {}) =>
+		JSON.stringify({
+			api_key: "phc_shop",
+			key: "spring",
+			query: "ref=mail&plv_l=other",
+			host: "www.example.com",
+			referrer: "https://news.example.org/item",
+			counted: true,
+			visitor: { address: "203.0.113.9", country: "DE", user_agent: CHROME },
+			...more,
+		});
+	const ask = (body = wire(), headers: Record<string, string> = {}, method = "POST") =>
+		new Request(`https://deployment.invalid${LINK_INTAKE_PATH}`, {
+			method,
+			headers: { "content-type": "application/json", ...headers },
+			...(method === "POST" ? { body } : {}),
+		});
+	const intake = async (
+		site: ReturnType<typeof deployment>,
+		request: Request,
+		bound = true,
+	): Promise<Response> => {
+		const response = await linkIntake(request, site.deps, { bound, project: projects });
+		await Promise.all(site.behind.splice(0));
+		return response;
+	};
+
+	it("answers where it lands and counts the click as the site's Worker says of the visitor, through its binding", async () => {
+		const site = deployment();
+		const answered = await intake(site, ask());
+		expect(answered.status).toBe(200);
+		expect(answered.headers.get("cache-control")).toBe("no-store");
+		expect(await answered.json()).toEqual({
+			url: "https://www.example.com/pricing?utm_source=newsletter&utm_medium=email&utm_campaign=spring&ref=mail&plv_l=spring",
+		});
+		expect(site.clicks).toHaveLength(1);
+		expect(site.clicks[0]).toMatchObject({ project: "shop", country: "DE" });
+		expect(site.clicks[0]?.click.properties).toMatchObject({
+			$link_key: "spring",
+			$link_host: "www.example.com",
+			$referring_domain: "news.example.org",
+		});
+	});
+
+	it("counts nothing the Worker says is not one to count, a bot by the user agent it names, or past the limit for the visitor's address", async () => {
+		const taken: string[] = [];
+		const site = deployment(undefined, {
+			take: async (key) => {
+				taken.push(key);
+				return taken.length <= 1;
+			},
+		});
+		for (const more of [
+			{ counted: false },
+			{ counted: "yes" },
+			{ visitor: { address: "203.0.113.9", country: "DE", user_agent: "Slackbot 1.0" } },
+			{ visitor: { address: "203.0.113.9", country: "DE" } },
+		]) {
+			const answered = await intake(site, ask(wire(more)));
+			expect(answered.status).toBe(200);
+		}
+		expect(site.clicks).toHaveLength(0);
+		await intake(site, ask());
+		await intake(site, ask());
+		expect(site.clicks).toHaveLength(1);
+		expect(taken).toEqual(["link:shop:spring:203.0.113.9", "link:shop:spring:203.0.113.9"]);
+	});
+
+	it("is 404 for a key that is no link's, which the Worker leaves to the site's own page, and takes a key in any case", async () => {
+		const site = deployment();
+		for (const key of ["summer", "-bad", "", 7]) {
+			const missing = await intake(site, ask(wire({ key })));
+			expect(missing.status, String(key)).toBe(404);
+			expect(await missing.json()).toMatchObject({ code: "no_link" });
+		}
+		expect((await intake(site, ask(wire({ key: "Spring" })))).status).toBe(200);
+	});
+
+	it("is refused from anyone but the site's Worker, for no project's token, and for what is no question", async () => {
+		const site = deployment();
+		const internet = await intake(site, ask(), false);
+		expect(internet.status).toBe(403);
+		expect(await internet.json()).toMatchObject({ code: "not_the_site" });
+		expect((await intake(site, ask(wire({ api_key: "phc_nobody" })))).status).toBe(401);
+		expect((await intake(site, ask("{"))).status).toBe(400);
+		expect((await intake(site, ask("[]"))).status).toBe(400);
+		expect((await intake(site, ask(wire({ host: 7 })))).status).toBe(400);
+		expect((await intake(site, ask(wire({ note: "x".repeat(17_000) })))).status).toBe(413);
+		const got = await intake(site, ask(undefined, {}, "GET"));
+		expect(got.status).toBe(405);
+		expect(site.clicks).toHaveLength(0);
+	});
+
+	it("from a trusted proxy is taken signed, for its own project, the visitor the one its headers name whatever the body says", async () => {
+		const body = wire({ visitor: { address: "1.1.1.1", country: "US", user_agent: "curl/8" } });
+		const proxied = async (secretProject: string, signature?: string) =>
+			fromTheInternet(
+				ask(body, {
+					"user-agent": CHROME,
+					[PROXY_HEADER]: "phx_secret",
+					[CLIENT_IP_HEADER]: "198.51.100.4",
+					[PROXIED_HEADER]: encodeURIComponent(JSON.stringify({ country: "FR" })),
+					[SITE_SIGNATURE_HEADER]:
+						signature ?? (await siteSignature("phx_secret", LINK_INTAKE_PATH, body)),
+				}),
+				async () => ({ project: secretProject }),
+			);
+		const taken: string[] = [];
+		const site = deployment(undefined, {
+			take: async (key) => {
+				taken.push(key);
+				return true;
+			},
+		});
+		const other = await proxied("blog");
+		if (!(other instanceof Request)) throw new Error("not taken");
+		expect((await intake(site, other, false)).status).toBe(403);
+		const own = await proxied("shop");
+		if (!(own instanceof Request)) throw new Error("not taken");
+		expect((await intake(site, own, false)).status).toBe(200);
+		expect(site.clicks).toHaveLength(1);
+		expect(site.clicks[0]?.country).toBe("FR");
+		expect(taken).toEqual(["link:shop:spring:198.51.100.4"]);
+		// A visitor's own post, passed on by a proxy that only holds the secret: unsigned, or signed for another path.
+		for (const signature of [
+			"A".repeat(43),
+			await siteSignature("phx_secret", "/posthog/form", body),
+		]) {
+			const refused = await proxied("shop", signature);
+			expect(refused).toBeInstanceOf(Response);
+			expect((refused as Response).status).toBe(403);
+			expect(await (refused as Response).json()).toMatchObject({ code: "unsigned_site_request" });
+		}
+	});
+
+	it("is 503 where the link cannot be read", async () => {
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		const site = deployment(undefined, {
+			link: async () => {
+				throw new Error("the library is down");
+			},
+		});
+		expect((await intake(site, ask())).status).toBe(503);
+		logged.mockRestore();
 	});
 });

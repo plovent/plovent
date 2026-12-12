@@ -18205,10 +18205,9 @@ address and five `utm_` parameters. Plovent's own: PostHog has no
 counterpart in what this API follows. Kept in the project's library object
 (§5.28), so offered wherever that is bound (`GET /v0`'s `features.links`).
 
-The deployment redirects it and counts each click (below), and
-`attribution` credits conversions by `link` (§5.70). **[planned]** The
-site's own address for links, `links.site_path`: until the site's Worker
-serves it, only the deployment's `short_urls` entry answers.
+The deployment redirects it and counts each click, on its own address or,
+through the site's Worker, on the site's (both below), and `attribution`
+credits conversions by `link` (§5.70).
 
 ```json
 {
@@ -18311,6 +18310,37 @@ deployment and a changed destination is never a browser's stale one.
   carrying `plv_l`: what `attribution` credits by `link` (§5.70). A link
   to a page that captures nothing has clicks alone.
 
+**On the site's own address [built]**, 2026-12-12. `@plovent/worker`'s
+`links` option (`server: { links }` in `@plovent/vite` and
+`@plovent/astro`), off unless set: `true` follows `/go/<key>`, `{ path }`
+under a path of the site's own, so what is shared carries the site's name.
+
+- **The Worker asks, the deployment answers.** A `GET` or `HEAD` to
+  `<path>/<key>` is asked of the deployment at `POST /posthog/link`:
+  `{ api_key, key, query, host, referrer, counted, visitor }`, the
+  visitor's address, country and user agent sent for the bot list and the
+  limit and kept nowhere. It answers `{ "url" }`, where the link lands,
+  built and counted as one followed on the deployment is, `$link_host` the
+  site's; the Worker redirects, `302`, `no-store`. `counted` is the
+  Worker's word that the request is a `GET` and no prefetch or preview.
+- **Only the site's Worker is believed**, as for a form's submission
+  (§5.65): through the `Site` binding, or over the internet with the proxy
+  secret and the body signed (§5.46), for its secret's project alone, the
+  visitor then the one its headers name. Anything else is 403
+  `not_the_site`, and the Worker passes no visitor's `/_p/link` on (403):
+  a click is never a visitor's own to count.
+- **A key that is no link's** (404 `no_link`) is left to the site's own
+  page. **A deployment that fails, refuses, or takes over three seconds**
+  sends the visitor to the site's front page, never to an error.
+- **A changed path keeps its links.** `links: { path: "/r", former:
+  ["/go"] }`: a link under a former path is followed as one under `path`
+  is, straight to its destination in one redirect and counted once. The
+  Worker cannot read the project's settings, so the site's own `former` is
+  what makes old links answer; `links.former_site_paths` (above) is the
+  deployment remembering what to list there. A path that could take the
+  site's pages or capture's routes (`/`, one under the first-party path,
+  one holding `?`, `#` or an empty segment) is ignored with a warning.
+
 **What a limited credential may link** (§5.45) **[built]**. A link is
 posted under the project's name and leads whoever follows it somewhere, so
 an agent that read text planted in an event must not be able to aim one at a
@@ -18352,6 +18382,12 @@ redirecting all the same, and what an isolate keeps.
 `packages/ingest/src/pipeline.test.ts` for the marks stripped from every
 other caller. `packages/query/src/attribution.test.ts` and
 `packages/api/src/attribution.node.test.ts` for the `link` breakdown.
+`packages/worker/src/links.test.ts` for the site's own address: the paths,
+which requests are a link's, what the deployment is asked through the
+binding and signed over the internet, a former path followed in one hop
+and asked once, a key that is none left to the site, every failure sent to
+the front page, and a visitor's `/_p/link` refused; the same test file as
+the redirect's for the deployment's side, each refusal among them.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

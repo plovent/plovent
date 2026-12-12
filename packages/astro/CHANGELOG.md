@@ -1,5 +1,11 @@
 # @plovent/astro
 
+## Unreleased
+
+- **Campaign links on the site's own address:** `server: { links: true }`, or
+  `links: { path, former }`, reaches the middleware through `@plovent/vite`, and
+  `@plovent/worker` follows `/go/<key>` (or the path named). Off unless set.
+
 ## 0.1.1
 
 - **Licence:** still Apache-2.0, now licensed by Principle Stash Inc., which the package names as its author and its `LICENSE` and `NOTICE` name as the licensor.

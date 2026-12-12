@@ -392,6 +392,8 @@ export interface ServerConfig {
 	firstParty?: boolean | { path?: string };
 	/** Page views recorded by the site's server: from each page's beacon, or as each page is served. */
 	pageviews?: "beacon" | "requests";
+	/** Campaign links followed on the site's own address: `@plovent/worker`'s `links`. */
+	links?: boolean | { path?: string; former?: string[] };
 }
 
 /** What `virtual:plovent/server` gives a server's build besides its configuration: its slots. */

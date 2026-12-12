@@ -1,8 +1,9 @@
 /**
  * What a site's own server says to the deployment in its own name, over the
  * internet, beside the visitors' capture it passes on (API.md §5.46): a page
- * it served (`/posthog/served`) and a form's submission it checked
- * (`/posthog/form`). The proxy secret alone does not vouch for either: a
+ * it served (`/posthog/served`), a form's submission it checked
+ * (`/posthog/form`) and a campaign link followed on its own address
+ * (`/posthog/link`, §5.71). The proxy secret alone does not vouch for any: a
  * generic proxy (Next.js, Netlify, nginx) holds the same secret and passes
  * every `/_p/*` a visitor sends on to `/posthog/*` with it, so a visitor's
  * own request to one of these paths would arrive with the secret too. So
@@ -17,8 +18,15 @@
 /** The header a site's server signs its own requests' bodies in: base64url HMAC-SHA256. */
 export const SITE_SIGNATURE_HEADER = "x-plovent-site-signature";
 
-/** The paths the deployment takes from the internet only signed: a page served, and a form's submission. */
-export const SITE_SIGNED_PATHS: readonly string[] = ["/posthog/served", "/posthog/form"];
+/** Where a site's server asks where a campaign link followed on its own address lands (API.md §5.71). */
+export const LINK_INTAKE_PATH = "/posthog/link";
+
+/** The paths the deployment takes from the internet only signed: a page served, a form's submission, a link followed. */
+export const SITE_SIGNED_PATHS: readonly string[] = [
+	"/posthog/served",
+	"/posthog/form",
+	LINK_INTAKE_PATH,
+];
 
 /** The most of a signed body the deployment reads: a form's submission is the longest, 256 KiB. */
 export const SITE_SIGNED_MAX_BYTES = 256 * 1024;

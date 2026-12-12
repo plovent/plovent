@@ -183,6 +183,7 @@ import {
 	readConsentRule,
 	type RequestPlace,
 	readLocalFeed,
+	LINK_INTAKE_PATH,
 	requestPropertiesOf,
 	requiredFor,
 	ROUTE_LINKS_PARAM,
@@ -194,6 +195,14 @@ import {
 } from "./local.ts";
 import { boundedText } from "./bounded.ts";
 import { type FormIo, type FormsOptions, formAsked, submitForm, variantKeysOf } from "./forms.ts";
+import {
+	isPrefetch,
+	landingOf,
+	LINK_WAIT_MS,
+	type LinksOptions,
+	linkAsked,
+	linkPathsOf,
+} from "./links.ts";
 import {
 	SITE_TOOLS_LIBRARY,
 	type SiteToolsOptions,
@@ -333,6 +342,7 @@ export {
 	pageHash,
 	proseOf,
 } from "./local.ts";
+export { LINK_WAIT_MS, LINKS_PATH, type LinksOptions } from "./links.ts";
 export {
 	FORM_SUBMITTED,
 	FORMS_LIBRARY,
@@ -804,6 +814,20 @@ export interface WorkerOptions {
 	 */
 	forms?: boolean | FormsOptions | undefined;
 	/**
+	 * Campaign links followed on the site's own address (`links.ts`, API.md
+	 * §5.71): `true` answers `/go/<key>`, `{ path: "/r" }` under a path of the
+	 * site's own. The deployment is asked where the link lands, as first-party
+	 * capture goes, through `binding` or with `proxySecret`, counts the click
+	 * (never a prefetch's, a preview's or a bot's), and the visitor is
+	 * redirected. `former` lists the paths the site answered under before,
+	 * each followed as `path` is, so a changed path breaks no link already
+	 * shared: never drop one while its links are out. A key that is no
+	 * link's is the site's own page to answer. Set the project's
+	 * `links.site_path` to the same path, so each link lists its address on
+	 * the site. Default off.
+	 */
+	links?: boolean | LinksOptions | undefined;
+	/**
 	 * The site's tools for AI agents (`site-tools.ts`): an MCP endpoint at
 	 * `<first-party path>/mcp` (`/_p/mcp`) with `list_pages`, `get_page` and
 	 * a tool for each form `forms` names, its Server Card at
@@ -1031,10 +1055,12 @@ export async function proxyCapture(
 	// send: passed on, it would reach the deployment as the site's own word, and
 	// count whatever host and path it named. Answered as the deployment answers one
 	// sent to it from the internet.
-	// A form's submission is this Worker's to hand over (`forms.ts`), as a page served is to count.
+	// A form's submission is this Worker's to hand over (`forms.ts`), as a page served is to count,
+	// and so is where a link followed on the site lands (`links.ts`): its click is counted by it.
 	if (
 		`/posthog${url.pathname.slice(path.length)}` === SERVED_PATH ||
-		`/posthog${url.pathname.slice(path.length)}` === FORM_INTAKE_PATH
+		`/posthog${url.pathname.slice(path.length)}` === FORM_INTAKE_PATH ||
+		`/posthog${url.pathname.slice(path.length)}` === LINK_INTAKE_PATH
 	) {
 		return new Response("A page served is counted by the site's own server", {
 			status: 403,
@@ -1247,6 +1273,94 @@ async function formSubmission(
 		io,
 		at,
 	);
+}
+
+/**
+ * A campaign link followed on the site's own address (`links.ts`, API.md
+ * §5.71): the deployment asked where it lands, as the site's own word, and
+ * the visitor redirected there, never kept by a cache. Undefined for any
+ * other request, where `links` is off, for a key the deployment says is no
+ * link's, and where nothing reaches the deployment: the site's own page
+ * answers then. A deployment that fails, refuses or takes over
+ * `LINK_WAIT_MS` sends the visitor to the site's front page: a shared link
+ * never ends in an error.
+ */
+async function followedLink(
+	request: Request,
+	options: WorkerOptions,
+): Promise<Response | undefined> {
+	if (options.links === undefined || options.links === false) return undefined;
+	const { paths, refused } = linkPathsOf(options.links, firstPartyBase(options));
+	for (const { path, why } of refused) {
+		warnOnce(`links-path:${path}`, `Plovent: links are not followed under \`${path}\`: it ${why}`);
+	}
+	const key = linkAsked(request, paths);
+	if (key === undefined) return undefined;
+	const secret = options.proxySecret ?? (await envString("PLOVENT_PROXY_SECRET", options.env));
+	const route = await captureRoute(options, secret);
+	if (!route.send) {
+		warnOnce(
+			`links:${options.binding ?? ""}:${route.host ?? ""}`,
+			noRoute("links", options, route.host),
+		);
+		return undefined;
+	}
+	const url = new URL(request.url);
+	const home = () =>
+		new Response(null, {
+			status: 302,
+			headers: { location: new URL("/", url).href, "cache-control": "no-store" },
+		});
+	// Through the binding, the site's own word: no visitor's header, which would make it theirs.
+	const headers = route.secret
+		? withoutRequestHeaders(visitorHeaders(request, route.secret))
+		: new Headers();
+	headers.set("content-type", "application/json");
+	const body = JSON.stringify({
+		api_key: options.projectToken,
+		key,
+		query: url.search.slice(1),
+		host: url.host,
+		referrer: request.headers.get("referer"),
+		counted: request.method === "GET" && !isPrefetch(request.headers),
+		// Whose request it was, for the deployment to leave bots out and hold the limit: kept nowhere.
+		visitor: {
+			address: request.headers.get("cf-connecting-ip"),
+			country: countryOf(request),
+			user_agent: request.headers.get("user-agent"),
+		},
+	});
+	let answered: Response;
+	try {
+		// Over the internet, signed: the secret alone is what any proxy of the site's sends too.
+		if (route.secret)
+			headers.set(SITE_SIGNATURE_HEADER, await siteSignature(route.secret, LINK_INTAKE_PATH, body));
+		answered = await route.send(
+			new Request(new URL(LINK_INTAKE_PATH, route.host ?? "https://deployment.invalid"), {
+				method: "POST",
+				headers,
+				body,
+				signal: AbortSignal.timeout(LINK_WAIT_MS),
+			}),
+		);
+	} catch {
+		return home();
+	}
+	// No link under that key: a page of the site's own may live there.
+	if (answered.status === 404) return undefined;
+	if (!answered.ok) {
+		warnOnce(
+			`links-answer:${answered.status}`,
+			`Plovent: the deployment answered ${answered.status} to a link followed on the site`,
+		);
+		return home();
+	}
+	const landing = landingOf(await answered.json().catch(() => undefined));
+	if (landing === undefined) return home();
+	return new Response(null, {
+		status: 302,
+		headers: { location: landing, "cache-control": "no-store" },
+	});
 }
 
 /** Where a page's beacon reports its view, below the first-party path: `/_p/v`. */
@@ -3867,6 +3981,9 @@ export async function handle(
 	// A form posted to the site's own address (§5.65): checked, handed over, answered.
 	const formed = await formSubmission(request, given, started).catch(() => undefined);
 	if (formed) return formed;
+	// A campaign link followed on the site's own address (§5.71): asked of the deployment, redirected.
+	const followed = await followedLink(request, given).catch(() => undefined);
+	if (followed) return followed;
 	// The visitors' capture, where the site serves it: passed on, and nothing else done.
 	const captured = await proxyCapture(request, given).catch(() => undefined);
 	if (captured) return captured;
