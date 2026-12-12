@@ -519,6 +519,21 @@ PostHog's web analytics — https://github.com/PostHog/posthog
       their tests' cases: test_channel_type.py, test_sessions_v3.py,
       test_web_overview.py and test_web_stats_table.py
 
+PostHog's marketing analytics — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  Ported from commit 91bf421c3992a75773e7b2a5194978f76b57fa22, each credited
+  at the point of use:
+
+    packages/query/src/attribution.ts
+      the rules of products/marketing_analytics/backend/hogql_queries/
+      attribution_base.py, attribution_weights.py,
+      attribution_table_query_runner.py and session_breakdown_base.py, and
+      the window's bounds of
+      posthog/models/team/team_marketing_analytics_config.py; the SQL is
+      plovent's own
+    packages/query/src/attribution.test.ts
+      its tests' cases: test_attribution_table_query_runner.py
+
 PostHog's session replay — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
   Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited

@@ -720,6 +720,22 @@ export {
 	readPageConversions,
 } from "./page-conversions.ts";
 export {
+	ATTRIBUTION_BREAKDOWNS,
+	ATTRIBUTION_CAPS,
+	ATTRIBUTION_MODELS,
+	type AttributionBreakdown,
+	type AttributionCredit,
+	type AttributionModel,
+	type AttributionQuery,
+	type AttributionRead,
+	type AttributionRow,
+	type AttributionTotals,
+	attributionQuery,
+	halfLifeSeconds,
+	LOOKBACK_DAYS,
+	readAttribution,
+} from "./attribution.ts";
+export {
 	type ChannelShare,
 	FRICTION_EVENTS,
 	type FrictionItem,
