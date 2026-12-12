@@ -6761,6 +6761,10 @@ async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
 					(experiment) => !experiment.deleted && isRunning(experiment) && carriesLinks(experiment),
 				)
 			: false,
+		// A campaign link kept, archived or not: each still redirects, and counts its clicks (§5.71).
+		links: options.library
+			? (await options.library.listLinks({ archived: true, limit: 1 })).links.length > 0
+			: false,
 	});
 	const headers = {
 		"cache-control": "public, max-age=300",

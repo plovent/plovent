@@ -895,6 +895,53 @@ describe("how a visit is counted before an answer, by country (§5.46, `counting
 	});
 });
 
+describe("a campaign link followed (§5.71)", () => {
+	const write = (links: boolean, settings: Record<string, unknown> = {}) =>
+		privacyNotice({
+			project: { id: "shop", name: "Shop", token: "phc_shop" },
+			settings: settingsOf(settings),
+			facts: EVERYTHING,
+			offered: { errors: false, surveys: false },
+			destinations: [],
+			links,
+		});
+	const consent = (notice: PrivacyNotice) =>
+		notice.sections.find((one) => one.id === "consent")?.paragraphs.join("\n") ?? "";
+
+	it("is said where the project keeps a link: what a click is counted as, whatever the answer, and the address's `plv_l`", () => {
+		const notice = write(true, { cookieless_server_hash_mode: 1 });
+		expect(notice.facts.collected).toContain("link_clicks");
+		expect(notice.facts.link_parameter).toEqual({
+			name: "plv_l",
+			holds: "the link's key, nothing else",
+			lives: "the landing page's address alone",
+			click: "the link, the site it was followed from, the country and the time, of no visitor",
+		});
+		expect(consent(notice)).toContain(
+			"Whatever you answer, when you follow one of the site's own short links, that it was followed is counted, as a plain number: which link, the site you followed it from, the country your connection is in, and when. Nothing that tells you apart is kept with it: no id, no address and nothing about your browser or device. The page the link leads to carries the link's name in its address, as **`plv_l`**: it says which link brought you and nothing about you, nothing of it is stored on your device, and it is kept only as part of that page's address, where the page view itself is kept.",
+		);
+	});
+
+	it("says the name is cut before a yes where the project counts by country, and asks no answer of a site that asks none", () => {
+		expect(
+			consent(write(true, { cookieless_server_hash_mode: 1, consent_before_answer: "by_country" })),
+		).toContain(
+			"where the page view itself is kept; before you agree, where you are asked, it is cut from the address with the rest of what follows the page's path.",
+		);
+		const unasked = consent(write(true, { consent_required: false }));
+		expect(unasked).toContain("When you follow one of the site's own short links");
+		expect(unasked).not.toContain("Whatever you answer, when you follow");
+		expect(unasked).not.toContain("before you agree, where you are asked, it is cut");
+	});
+
+	it("says nothing of links where the project keeps none", () => {
+		const notice = write(false);
+		expect(notice.facts.link_parameter).toBeNull();
+		expect(notice.facts.collected).not.toContain("link_clicks");
+		expect(consent(notice)).not.toContain("plv_l");
+	});
+});
+
 describe("a router's routes carried in the site's own links (§5.62, `cookieless: \"links\"`)", () => {
 	const write = (routeLinks: boolean, settings: Record<string, unknown> = {}) =>
 		privacyNotice({

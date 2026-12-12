@@ -219,6 +219,24 @@ describe("the list (§5.71)", () => {
 	});
 });
 
+describe("the privacy notice (§5.46)", () => {
+	it("says a followed link is counted, and names `plv_l`, once the project keeps a link, archived or not", async () => {
+		const p = project();
+		const notice = async () => (await p.call("GET", "/v0/privacy/notice")).body;
+		const none = await notice();
+		expect((none.facts as Json).link_parameter).toBeNull();
+		expect(JSON.stringify(none.sections)).not.toContain("plv_l");
+		const link = await p.make({ key: "launch", url: "https://www.example.com/a" });
+		await p.call("PATCH", `/v0/links/${link.id}`, { archived: true });
+		const kept = await notice();
+		expect((kept.facts as Json).link_parameter).toMatchObject({ name: "plv_l" });
+		expect((kept.facts as Json).collected).toContain("link_clicks");
+		expect(JSON.stringify(kept.sections)).toContain(
+			"when you follow one of the site's own short links, that it was followed is counted",
+		);
+	});
+});
+
 describe("the activity record (§5.45)", () => {
 	it("holds a link made and each change that changed it", async () => {
 		const p = project();

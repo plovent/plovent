@@ -117,6 +117,11 @@ export interface PrivacyInput {
 	 * notice then says; none where absent.
 	 */
 	routeLinks?: boolean;
+	/**
+	 * Whether the project keeps a campaign link (§5.71), archived or not:
+	 * the notice then says a followed link is counted, and names `plv_l`.
+	 */
+	links?: boolean;
 }
 
 export interface PrivacySection {
@@ -210,6 +215,17 @@ export interface PrivacyNotice {
 			holds: "each running router's id, the ad's route and the version shown, nothing else";
 			lives: "the page address alone, on the site's own links";
 			set: "before an answer, while a router runs; dropped at an answer";
+		} | null;
+		/**
+		 * The landing address's parameter a campaign link names itself in, and
+		 * what a followed link is counted as (§5.71); null where the project
+		 * keeps no link.
+		 */
+		link_parameter: {
+			name: "plv_l";
+			holds: "the link's key, nothing else";
+			lives: "the landing page's address alone";
+			click: "the link, the site it was followed from, the country and the time, of no visitor";
 		} | null;
 		consent_cookie: {
 			name: string;
@@ -481,6 +497,11 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		mode === 0
 			? "Until you agree, nothing is collected. If you decline, nothing is collected either."
 			: `Until you agree, your visits are counted without your being told apart from anyone else for longer than a day, as the next section says${cookieCountries.length > 0 || visitCountries.length > 0 ? `, with nothing stored on your device but for the session cookies below, in ${listed([...new Set([...cookieCountries, ...visitCountries])])}` : ", with nothing stored on your device"}. If you decline, nothing more is collected. ${signal}`;
+	// A campaign link followed (§5.71): counted at the redirect, of no one, whatever the answer.
+	const links = input.links === true;
+	if (links) collected.push("link_clicks");
+	const cutBefore = byCountry && mode !== 0 && requiredIn !== "nowhere";
+	const linkClicks = `${requiredIn === "nowhere" ? "When" : "Whatever you answer, when"} you follow one of the site's own short links, that it was followed is counted, as a plain number: which link, the site you followed it from, the country your connection is in, and when. Nothing that tells you apart is kept with it: no id, no address and nothing about your browser or device. The page the link leads to carries the link's name in its address, as **\`plv_l\`**: it says which link brought you and nothing about you, nothing of it is stored on your device, and it is kept only as part of that page's address, where the page view itself is kept${cutBefore ? "; before you agree, where you are asked, it is cut from the address with the rest of what follows the page's path" : ""}.`;
 	const consent: PrivacySection = {
 		id: "consent",
 		heading: "Consent",
@@ -493,6 +514,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 						"Whatever you answer, the pages the site sends you are counted, by its own server or by Cloudflare, which serves it, as plain numbers by page, day and country, so that the site knows how many pages it served. Nothing that tells you apart is kept with them: no id, no address and nothing about your browser or device.",
 					]
 				: []),
+			...(links ? [linkClicks] : []),
 		],
 	};
 
@@ -784,6 +806,15 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 							set: "before an answer, while a test runs; deleted at a no",
 						}
 					: null,
+			link_parameter: links
+				? {
+						name: "plv_l",
+						holds: "the link's key, nothing else",
+						lives: "the landing page's address alone",
+						click:
+							"the link, the site it was followed from, the country and the time, of no visitor",
+					}
+				: null,
 			route_parameter: routeLinks
 				? {
 						name: "plv_rt",

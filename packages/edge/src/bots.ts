@@ -507,6 +507,25 @@ export function userAgentBot(
 	return null;
 }
 
+/**
+ * Apps whose link previews are fetched under the app's own name at the
+ * start of the user agent (`WhatsApp/2.23.20.0 A`, `Viber/…`), which the
+ * catalog leaves out because the same apps' in-app browsers carry the name
+ * further in, after `Mozilla/5.0`: a person's page view there is a
+ * person's. Read at the start alone, it is the preview's fetch and never
+ * the browser.
+ */
+const PREVIEW_APPS = /^(?:whatsapp|viber)\//i;
+
+/**
+ * Whether a user agent is a link preview's fetch by an app the catalog
+ * does not name (`PREVIEW_APPS`): for what answers a link itself (API.md
+ * §5.71), where such a fetch would otherwise count as someone following it.
+ */
+export function previewFetch(userAgent: string): boolean {
+	return PREVIEW_APPS.test(cutUserAgent(userAgent).trimStart());
+}
+
 /** What a user agent says of itself: what kind of bot, or nothing. */
 export function userAgentReason(userAgent: string): UserAgentReason | null {
 	return userAgentBot(userAgent)?.reason ?? null;

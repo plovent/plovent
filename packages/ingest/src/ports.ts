@@ -654,6 +654,15 @@ export interface IngestDeps {
 	 * and nothing is created or changed.
 	 */
 	serverConversions?: boolean;
+	/**
+	 * Set by the deployment's link redirect alone (API.md §5.71), never by
+	 * capture: its events may carry a link click's marks (`$lib` of
+	 * `plovent-links` and the `$link_*` properties), which any other caller's
+	 * are stripped of, so a click counted is one the deployment redirected:
+	 * an event named `$link_click` sent with the project's public token
+	 * names no link, and counts for none.
+	 */
+	serverLinks?: boolean;
 	sink: EventSink;
 	/**
 	 * Where pre-aggregated rows go, if the deployment has a rollup table.

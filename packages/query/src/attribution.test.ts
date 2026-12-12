@@ -49,6 +49,8 @@ interface SessionOptions {
 	referring_domain?: string | null;
 	pageviews?: number;
 	path?: string;
+	/** The landing address's query, on the session's first view alone unless `late`. */
+	query?: string;
 	person_properties?: Record<string, unknown>;
 }
 
@@ -59,13 +61,13 @@ function session(person: string, at: string, options: SessionOptions = {}): Made
 	const sid = sessionId(++sessions, at);
 	const referrer = options.referring_domain === undefined ? "$direct" : options.referring_domain;
 	const path = options.path ?? "/";
-	return Array.from({ length: options.pageviews ?? 1 }, () => ({
+	return Array.from({ length: options.pageviews ?? 1 }, (_, index) => ({
 		person,
 		event: "$pageview",
 		at,
 		session: sid,
 		properties: {
-			$current_url: `https://example.com${path}`,
+			$current_url: `https://example.com${path}${index === 0 && options.query ? `?${options.query}` : ""}`,
 			$pathname: path,
 			...(referrer === null ? {} : { $referring_domain: referrer }),
 			...(options.utm_campaign ? { utm_campaign: options.utm_campaign } : {}),
@@ -208,6 +210,36 @@ describe.skipIf(!hasDuckDb())("attribution, as PostHog's table has it", () => {
 		const without = byValue(await ask(events, { breakdown: "channel_type", exclude_direct: true }));
 		expect(without.Direct).toBeUndefined();
 		expect(without["Paid Search"]?.linear).toBeCloseTo(1, 4);
+	});
+
+	it("credits a campaign link by the key its landing address names", async () => {
+		const events = [
+			// Followed from a link, with tags and another parameter around the key.
+			...session("p1", THREE_DAYS_BEFORE, {
+				query: "utm_source=newsletter&plv_l=spring&ref=a",
+				utm_campaign: "mail",
+				pageviews: 2,
+			}),
+			...session("p1", TWO_DAYS_BEFORE, { query: "plv_l=partner-9#top" }),
+			// No link: a parameter that only ends like one, and an empty one.
+			...session("p1", ONE_DAY_BEFORE, { query: "xplv_l=nope&plv_l=" }),
+			conversion("p1", CONVERSION_AT),
+			...session("p2", ONE_DAY_BEFORE, { query: "plv_l=spring" }),
+		];
+		const read = await ask(events, { breakdown: "link" });
+		expect(byValue(read)).toMatchObject({
+			spring: { first_touch: 1, last_touch: 0 },
+			"partner-9": { first_touch: 0, last_touch: 0 },
+			"": { first_touch: 0, last_touch: 1 },
+		});
+		expect(byValue(read).spring?.linear).toBeCloseTo(1 / 3, 4);
+		// Visitors by link, whether or not they converted.
+		expect(read.rows.find((row) => row.breakdown_value === "spring")?.visitors).toBe(2);
+		// Without the visits no link sent, the links share all of the credit.
+		const linked = byValue(await ask(events, { breakdown: "link", exclude_unattributed: true }));
+		expect(linked[""]).toBeUndefined();
+		expect(linked.spring?.first_touch).toBe(1);
+		expect(linked["partner-9"]?.last_touch).toBe(1);
 	});
 
 	it("excluding direct holds whatever the breakdown", async () => {

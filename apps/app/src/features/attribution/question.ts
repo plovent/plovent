@@ -41,6 +41,7 @@ export const BREAKDOWNS: Record<Breakdown, string> = {
 	utm_content: "UTM content",
 	referring_domain: "Referring site",
 	entry_pathname: "Entry page",
+	link: "Campaign link",
 };
 export const DEFAULT_BREAKDOWN: Breakdown = "channel_type";
 

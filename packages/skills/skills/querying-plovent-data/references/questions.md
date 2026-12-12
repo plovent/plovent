@@ -279,7 +279,7 @@ purchase on Friday by someone an ad brought on Monday.
 | Field | What it does |
 | --- | --- |
 | `conversion_goal` | Required: an event or an action, with its own `filters` |
-| `breakdown` | `channel_type` (unless said), `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain` or `entry_pathname` |
+| `breakdown` | `channel_type` (unless said), `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain`, `entry_pathname`, or `link` (a campaign link's key) |
 | `lookback_days` | How long before a conversion a visit can be credited, 1 to 90: the project's unless said, 90 unless set |
 | `conversions` | `all` (unless said), or `first` for each person's earliest in the window |
 | `value_property` | The conversion's property summed as value: `revenue` unless said, `null` for none |

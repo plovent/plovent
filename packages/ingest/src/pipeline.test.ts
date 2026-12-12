@@ -2739,6 +2739,68 @@ describe("a visitor's answer about advertising (`ad_consent`, API.md §5.46, §5
 	});
 });
 
+describe("a link click's marks (API.md §5.71)", () => {
+	const click = (distinctId: string) =>
+		plain("$link_click", distinctId, {
+			$lib: "plovent-links",
+			$link_id: "0192f3a0-0000-7000-8000-000000000001",
+			$link_key: "spring",
+			$link_host: "go.example.com",
+			$link_url: "https://www.example.com/pricing",
+			$referring_domain: "news.example.org",
+			$process_person_profile: false,
+			$cookieless_unlinked: true,
+		});
+
+	it("are stripped from any caller's events but the redirect's: a click sent with the public token names no link", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(
+			payload([click("visitor-1"), plain("$pageview", "visitor-1", { $lib: "web" })]),
+			d,
+		);
+		const [forged, page] = emitted;
+		const said = JSON.parse(forged?.properties ?? "{}");
+		expect(forged?.event).toBe("$link_click");
+		expect(forged?.lib).toBeNull();
+		expect(Object.keys(said).filter((key) => key.startsWith("$link_"))).toEqual([]);
+		// What is no mark stays, and another library's `$lib` is its own.
+		expect(forged?.referring_domain).toBe("news.example.org");
+		expect(page?.lib).toBe("web");
+		// The conversions endpoint is not the redirect: its events keep none either.
+		emitted.length = 0;
+		await ingest(payload([click("visitor-1")]), { ...d, serverConversions: true });
+		expect(JSON.parse(emitted[0]?.properties ?? "{}")).not.toHaveProperty("$link_key");
+	});
+
+	it("are kept on the redirect's own, an event of no one: no person made, read or named", async () => {
+		const { deps: d, people, emitted } = deps();
+		const id = `cookieless_unlinked_${crypto.randomUUID()}`;
+		await ingest(payload([click(id)]), {
+			...d,
+			serverLinks: true,
+			geo: { country: "FR", region: null, city: null },
+		});
+		const [stored] = emitted;
+		expect(stored).toMatchObject({
+			event: "$link_click",
+			lib: "plovent-links",
+			distinct_id: id,
+			person_id: NO_PERSON_ID,
+			country: "FR",
+			referring_domain: "news.example.org",
+		});
+		expect(JSON.parse(stored?.properties ?? "{}")).toMatchObject({
+			$link_id: "0192f3a0-0000-7000-8000-000000000001",
+			$link_key: "spring",
+			$link_host: "go.example.com",
+			$link_url: "https://www.example.com/pricing",
+		});
+		expect(stored?.session_id || null).toBeNull();
+		expect(people.calls).toEqual([]);
+		expect(await people.lookup("proj_1", id)).toBeNull();
+	});
+});
+
 describe("the conversions endpoint's marks (API.md §5.61, §5.63)", () => {
 	const marked = (distinctId: string) =>
 		plain("purchase", distinctId, {

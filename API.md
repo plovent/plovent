@@ -184,7 +184,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/subscriptions/{id}/test-delivery` | `subscription:write`, and what each of its questions needs | One delivery now, as a test, charged to the token's hour **[built]** |
 | | `GET /v0/subscriptions/{id}/deliveries`, `…/deliveries/{delivery}` | `subscription:read` | Its deliveries, kept 90 days, without their answers **[built]** |
 | Annotations | `GET`, `POST /v0/annotations`; `GET`, `PATCH /v0/annotations/{id}` | `annotation:read`; `annotation:write` to change | PostHog's annotations: dated notes on charts, scoped to an insight, a dashboard or the project; with `insight`, those its chart draws (§5.30) **[built]** |
-| Campaign links | `GET /v0/links`, `POST /v0/links`; `GET /v0/links/{id}`, `PATCH /v0/links/{id}` | `link:read`; `link:write` to make or change | A short key that redirects to a destination, adding its campaign tags; never deleted, archived instead; a limited credential's leads to the project's own hosts or those a person listed (§5.71) **[built]** |
+| Campaign links | `GET /v0/links`, `POST /v0/links`; `GET /v0/links/{id}`, `PATCH /v0/links/{id}` | `link:read`; `link:write` to make or change | A short key that redirects to a destination, adding its campaign tags, followed on the deployment at `/l/<key>` with no credential, each click counted as an event of no one; never deleted, archived instead; a limited credential's leads to the project's own hosts or those a person listed (§5.71) **[built]** |
 | Notebooks | `GET`, `POST /v0/notebooks`; `GET`, `PATCH /v0/notebooks/{short_id}`; `GET …/{short_id}/revisions`, `…/revisions/{version}` | `notebook:read`; `notebook:write` to change | PostHog's notebooks: markdown with component tags, saved at versions, searched, filtered by what they refer to (§5.31) **[built]** |
 | Recording playlists | `GET`, `POST /v0/session_recording_playlists`; `GET`, `PATCH …/{short_id}`; `POST`, `DELETE …/{short_id}/recordings/{session_id}`; `POST …/{short_id}/recordings/bulk_add`, `/bulk_delete` | `session_recording_playlist:read`; `session_recording_playlist:write` to change | PostHog's collections and saved filters of recordings, and its "Frustration signals" (§5.32) **[built]** |
 | | `GET /v0/session_recording_playlists/{short_id}/recordings` | `session_recording:read` | A playlist's recordings, as the `recordings` question answers them **[built]** |
@@ -14030,6 +14030,16 @@ project actually do:
   runs, with the same in local storage and the tab's ids in session storage;
   and the answer's, `__ph_opt_in_out_<token>`, `1` or `0`, set once the
   visitor answers. Then counting without cookies before consent, by mode.
+- **Campaign links** (in `consent`, where the project keeps a link,
+  archived or not, §5.71) [2026-12-12]: that a followed short link is
+  counted whatever the visitor answers, as a plain number, with what a
+  click holds and that nothing tells the visitor apart; and that the
+  landing page's address carries the link's name as `plv_l`, stored
+  nowhere on the device and kept only with that page's address, cut
+  before a yes where the project counts by country. `facts.collected`
+  then holds `link_clicks`, and `facts.link_parameter` the parameter's
+  `name`, what it `holds`, where it `lives` and what a `click` is; null
+  where the project keeps no link.
 - **How long each kind is kept, and what deletes it**, each as the code
   does it:
   - **events**: until deleted or erased; or, where the project keeps them
@@ -18028,7 +18038,7 @@ someone an ad brought on Monday went to whatever Friday's visit was.
 | --- | --- | --- |
 | `window` | When the **conversions** happened. Sessions are read from `lookback_days` before its start. | the last 30 days |
 | `conversion_goal` | Required: an event or an action, with its own `filters`, as `web_stats`' takes one. | |
-| `breakdown` | What of a session a row is: `channel_type`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain` or `entry_pathname`. | `channel_type` |
+| `breakdown` | What of a session a row is: `channel_type`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain`, `entry_pathname`, or `link`, the key of the campaign link it arrived by (§5.71). | `channel_type` |
 | `lookback_days` | How long before a conversion a session can be credited for it: a whole number, 1 to 90. | the project's `attribution.window_days` (§5.16), 90 until set |
 | `conversions` | `all`, every conversion; `first`, each person's earliest in the window alone. | `all` |
 | `value_property` | The conversion's own property summed as its value. `null` for none. | `revenue` |
@@ -18061,8 +18071,11 @@ a server sent has no session to read one from.
   events, dated at the first of them, of the person its first view names.
   Its value for the breakdown is its entry's, read as `web_stats` reads a
   session's (§5.13): the UTM tags and referring domain of its first view
-  that has one, the path it entered on, or its channel type, by the
-  project's own rules first (§5.16).
+  that has one, the path it entered on, its channel type, by the
+  project's own rules first (§5.16), or for `link` the key its first view
+  that names one carries in its address's `plv_l`, which a campaign link's
+  redirect sets (§5.71): the address says it, so a visit that did not come
+  through the redirect and names a key all the same is that link's too.
 - **It is credited for a conversion** of the same person where it began no
   more than `lookback_days` before the conversion and no later than it,
   both ends counted, to the second.
@@ -18154,11 +18167,18 @@ saved: an insight holds PostHog's insight kinds (§5.28).
 
 - A visitor counted without cookies (§5.46) is a new person each day, so
   their touches reach back to the start of that day at most.
-- Where a visitor must be asked and has not said yes, the page's query and
-  campaign tags are cut before anything is kept, so those sessions are
-  classified by the referring site alone.
-- An event kept on its own where counting before a yes is contested is no
-  one's: a conversion among them is `unlinked`.
+- Where the project counts by country before an answer
+  (`consent_before_answer: "by_country"`, §5.46), a visitor who must be
+  asked and has not said yes has the page's query and campaign tags cut
+  before anything is kept, so those sessions are classified by the
+  referring site alone and name no `link`; and an event kept on its own
+  where counting before a yes is contested is no one's, a conversion among
+  them `unlinked`. By default neither holds: such a visitor's address and
+  tags are kept whole, under the daily id.
+- A campaign link's clicks (`$link_click`, §5.71) are no touches: a click
+  is no one's. A link is credited by the visits whose landing address
+  named it, so a link to a page that captures nothing, or to someone
+  else's site, has clicks and no credit.
 - A conversion a server sent for a `distinct_id` the site never saw has no
   touches: `unattributed`.
 - It assigns credit. It does not measure what an ad caused: that is an
@@ -18185,9 +18205,10 @@ address and five `utm_` parameters. Plovent's own: PostHog has no
 counterpart in what this API follows. Kept in the project's library object
 (§5.28), so offered wherever that is bound (`GET /v0`'s `features.links`).
 
-**[planned]** The redirect itself, the click it counts, and `link` as an
-attribution breakdown (§5.70) are not built: until they are, a link is
-stored and listed and its `short_urls` answer nothing.
+The deployment redirects it and counts each click (below), and
+`attribution` credits conversions by `link` (§5.70). **[planned]** The
+site's own address for links, `links.site_path`: until the site's Worker
+serves it, only the deployment's `short_urls` entry answers.
 
 ```json
 {
@@ -18235,6 +18256,61 @@ site's path is a setting because the deployment cannot see how a site was
 built; changing it adds the old path to `links.former_site_paths`, which
 the site's Worker needs listed to go on answering links already shared.
 
+**Following a link [built]**, 2026-12-12. `GET /l/<key>` on the
+deployment, or `/l/<project>/<key>` where it serves several, needs no
+credential and is answered before any of the app's routes: `302` to where
+the link lands, `Cache-Control: no-store`, so every follow reaches the
+deployment and a changed destination is never a browser's stale one.
+
+- **Where it lands**: the link's `url`; then each tag the link holds, where
+  the destination's own query names none of that tag; then each parameter
+  of the request's own query the result does not name already, so one link
+  shared in two places can carry `?utm_content=footer` or `?ref=…` of its
+  own and never overrides the link's tags; then `plv_l=<key>`, whatever
+  the request said of it. The destination's fragment is kept. The host and
+  path are the link's alone: nothing a request sends changes where it
+  leads. Where the request's parameters would make an address over 8,192
+  characters, they are left out.
+- **What else it answers**: 404, plain text, for a project or a key that
+  is none (a key typed in capitals is its link's); 405 with `Allow: GET,
+  HEAD` for any other method; 503 with `Retry-After: 5` where the link
+  could not be read. An archived link redirects as before.
+- **A change takes a minute at most**: each isolate keeps a link it read
+  for 60 seconds, a key that is no link's for 10, and 1,000 keys at most.
+- **The click** is an event, `$link_click`, stored behind the answer and
+  of no one: under a distinct id of its own (`cookieless_unlinked_<uuid>`,
+  §5.46's event kept on its own), with no person, session, address, user
+  agent or device. It holds `$lib: "plovent-links"`, `$link_id`,
+  `$link_key`, `$link_host` (the host it was followed on), `$link_url`
+  (the destination as kept), `$referring_domain` (the `Referer`'s host,
+  `$direct` for none), the `utm_*` tags the link holds, and the country
+  Cloudflare placed the request in, never its region or city. It is
+  counted whatever the visitor has answered about consent, as the pages a
+  site serves are (§5.46): it tells no one apart, and nothing is stored on
+  or read from the device. The privacy notice says so once the project
+  keeps a link (§5.46). Stored as any event is, so it counts in the
+  project's usage (§3.10) and is asked like any other: `trends` of
+  `$link_click` broken down by `$link_key`.
+- **Not counted, and redirected all the same**: a `HEAD`; a browser's
+  prefetch or a preview (`Purpose`, `Sec-Purpose`, `X-Purpose` or `X-Moz`
+  naming `prefetch`, `prerender` or `preview`); a bot by its user agent,
+  by capture's own list (§4.9), the fetchers that draw a link's preview in
+  a chat or a post among them, and `WhatsApp/…` or `Viber/…` at the user
+  agent's start, which is those apps' preview and never their browser; a
+  request naming no user agent; and any past 30 a minute from one address
+  on one link, where `INGEST_RATE` is bound. Counting never delays or
+  fails the redirect: where it fails, it is logged and left.
+- **The marks are the redirect's alone.** Ingest strips `$link_*` and a
+  `$lib` of `plovent-links` from every other caller's events, a page's
+  capture with the project's public token among them, as it does the
+  conversions endpoint's marks (§5.61): a `$link_click` anyone else sends
+  names no link, so a link's count cannot be made up from outside.
+- **Clicks and visits are two counts.** A click is counted here, for
+  everyone who is no bot. A visit is the landing page's own page view,
+  where that page captures and the visitor is counted, its address
+  carrying `plv_l`: what `attribution` credits by `link` (§5.70). A link
+  to a page that captures nothing has clicks alone.
+
 **What a limited credential may link** (§5.45) **[built]**. A link is
 posted under the project's name and leads whoever follows it somewhere, so
 an agent that read text planted in an event must not be able to aim one at a
@@ -18266,8 +18342,16 @@ takes: it is never fetched, and the rules above are what hold it.
 real library object: what a link keeps and each refusal by its field, a key
 taken and a key never changed, archived links kept and listed only when
 asked, pages by cursor and the search, the record's entries, every rule for
-a limited credential with approvals on and off, and the `links` settings.
-`packages/library/src/links.test.ts` for the store.
+a limited credential with approvals on and off, the `links` settings, and
+the notice once a link is kept. `packages/library/src/links.test.ts` for
+the store. `apps/edge-self/src/link-redirect.test.ts` for following one:
+the address, where it lands, each answer, what a click holds, every
+request left uncounted (a list of preview fetchers by user agent among
+them, and in-app browsers still counted), the limit, a failed count
+redirecting all the same, and what an isolate keeps.
+`packages/ingest/src/pipeline.test.ts` for the marks stripped from every
+other caller. `packages/query/src/attribution.test.ts` and
+`packages/api/src/attribution.node.test.ts` for the `link` breakdown.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

@@ -1553,7 +1553,7 @@ export const Attribution = v.strictObject({
 		v.pipe(
 			v.picklist(ATTRIBUTION_BREAKDOWNS),
 			v.description(
-				"What of a session a row is: its channel type, a UTM tag, the site that referred it, or the path it entered on. `channel_type` unless said.",
+				"What of a session a row is: its channel type, a UTM tag, the site that referred it, the path it entered on, or `link`, the key of the campaign link its landing address names (`plv_l`). `channel_type` unless said.",
 			),
 		),
 	),
@@ -7180,7 +7180,7 @@ export const PrivacyNotice = v.pipe(
 		facts: v.pipe(
 			v.record(v.string(), v.unknown()),
 			v.description(
-				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `visit_cookie` (the session cookie a test keeps a visit's version in before an answer, where the project keeps visits, with its countries; null where none), `count_cookie` (the session cookie a visit is counted by before an answer in place of the daily hash, with its countries; null where none), `cookieless`, `retention`, `processor`, `destinations`, `advertising_partners` (the ad platforms named as recipients), `advertising_opt_out_countries` (where the question about advertising is asked ticked and sent unless refused: Switzerland, where the visitor is asked and the site has a partner), `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
+				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `visit_cookie` (the session cookie a test keeps a visit's version in before an answer, where the project keeps visits, with its countries; null where none), `count_cookie` (the session cookie a visit is counted by before an answer in place of the daily hash, with its countries; null where none), `link_parameter` (the landing address's `plv_l`, and what a followed campaign link is counted as; null where the project keeps no link), `cookieless`, `retention`, `processor`, `destinations`, `advertising_partners` (the ad platforms named as recipients), `advertising_opt_out_countries` (where the question about advertising is asked ticked and sent unless refused: Switzerland, where the visitor is asked and the site has a partner), `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
 			),
 		),
 	}),

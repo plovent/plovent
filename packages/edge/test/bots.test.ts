@@ -13,6 +13,7 @@ import {
 	cloudflareVerdictOf,
 	isDatacenterNetwork,
 	markedEvent,
+	previewFetch,
 	screenEvent,
 	senderOf,
 	userAgentBot,
@@ -447,6 +448,31 @@ describe("a bot's user agent", () => {
 		expect(
 			screenEvent(pageview(BOTS.ua_bot[0]), read({ userAgent: "Amazon CloudFront" })),
 		).toMatchObject({ reasons: ["ua_bot"], certain: true });
+	});
+});
+
+describe("an app's link preview, named at the user agent's start (API.md §5.71)", () => {
+	it("is a preview's fetch, which the catalog leaves alone", () => {
+		for (const userAgent of [
+			"WhatsApp/2.23.20.0 A",
+			"WhatsApp/2.2587.9 W",
+			"whatsapp/2.24.1 i",
+			"Viber/21.5.0.3 CFNetwork/1474 Darwin/23.0.0",
+		]) {
+			expect(previewFetch(userAgent), userAgent).toBe(true);
+			expect(userAgentBot(userAgent), userAgent).toBeNull();
+		}
+	});
+
+	it("is never the app's own browser, which carries the name after the browser's", () => {
+		for (const userAgent of [
+			"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 WhatsApp/24.20.79",
+			"Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 Viber/23.1.0.3",
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+			"",
+		]) {
+			expect(previewFetch(userAgent), userAgent).toBe(false);
+		}
 	});
 });
 

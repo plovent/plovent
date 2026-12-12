@@ -33,6 +33,8 @@ export {
 	groupTypesNamed,
 	IngestError,
 	ingest,
+	LINK_CLICK_EVENT,
+	LINKS_LIB,
 	payloadToken,
 	rollupRows,
 	STAMPED_MAX_BYTES,

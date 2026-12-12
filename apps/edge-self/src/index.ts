@@ -110,6 +110,7 @@ import {
 	DEFAULT_COOKIELESS_POLICY,
 	networkOf,
 	objectCookielessStore,
+	visitorCountry,
 } from "@plovent/cookieless";
 import {
 	ConversionsDO,
@@ -424,6 +425,7 @@ import {
 	scrubDestinationDeadLetters,
 } from "./destination-dead-letters.ts";
 import { formIntake } from "./form-intake.ts";
+import { type LinkDeps, linkPathOf, linkRedirect } from "./link-redirect.ts";
 import { LabBufferObject, labSocket, type Owner } from "./lab-buffer.ts";
 import { handleLabK2, type K2Producer, LabK2Consumer } from "./lab-k2.ts";
 import { stateSecretOf } from "./secrets.ts";
@@ -1439,6 +1441,45 @@ function conversionsOf(env: Env, ctx: ExecutionContext, box: SecretBox | null): 
 			);
 			return { over_limit: ingested.over_limit, outcomes: ingested.outcomes };
 		},
+	};
+}
+
+/**
+ * What a followed link is answered with (API.md §5.71): the project its
+ * address names, its links from the project's library object, the limit a
+ * click is counted under, and ingest, inline behind the redirect, as the one
+ * caller whose events keep a click's marks, placed by country alone.
+ */
+function linksOf(env: Env, ctx: ExecutionContext): LinkDeps {
+	const { FLAGS, LIBRARY, INGEST_RATE } = env;
+	const definitions = FLAGS
+		? (asked: string, now: number) =>
+				definitionsOf(objectFlagStore(FLAGS, asked), asked, now, cacheOf(env))
+		: undefined;
+	return {
+		project: (id) => {
+			const projects = projectsOf(env);
+			const found = id === null ? projects.defaultProject : projects.byId(id);
+			return found ? { id: found.id, token: found.token } : null;
+		},
+		...(LIBRARY ? { link: (project, key) => objectLibrary(LIBRARY, project).linkByKey(key) } : {}),
+		...(INGEST_RATE ? { take: (key, limit) => shareLimiter(INGEST_RATE).take(key, limit) } : {}),
+		store: (project, click, country) =>
+			ingest(
+				{
+					token: project.token,
+					events: [click],
+					sent_at: null,
+					bytes: JSON.stringify(click).length,
+				},
+				{
+					...ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+					serverLinks: true,
+					// Where the click came from, as a country and no more: never its region, city or address.
+					geo: { country, region: null, city: null },
+				},
+			),
+		waitUntil: (promise) => ctx.waitUntil(promise),
 	};
 }
 
@@ -3582,6 +3623,15 @@ const worker = {
 		// itself, here, as the caller (API.md §9).
 		const pathname = new URL(request.url).pathname;
 		const oauth = oauthOf(env);
+		// A campaign link followed (§5.71): before the app's routes, which a browser's
+		// navigation to a path of plain names would otherwise be taken for.
+		const linked = linkPathOf(pathname);
+		if (linked !== undefined) {
+			return linkRedirect(request, linked, linksOf(env, ctx), {
+				country: visitorCountry(request),
+				address: request.headers.get("cf-connecting-ip"),
+			});
+		}
 		// A person's side of the deployment: the app, signing in, their account, the auth Worker's.
 		if (env.AUTH && forAuthWorker(request, pathname)) return env.AUTH.fetch(request);
 		if (

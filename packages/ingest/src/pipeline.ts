@@ -363,6 +363,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// hashed it.
 	// The conversions endpoint's marks are its own (`serverConversions`): any other caller's
 	// events, a page's capture among them, are stripped of them before anything reads them.
+	// So are a link click's (`serverLinks`, API.md §5.71): only the redirect's events keep them.
 	// A router's routes carried in the site's own links (`plv_rt`, API.md §5.62) are the page
 	// address's alone: left out of every address an event keeps.
 	// A visitor's answer about advertising, where an event says it, is kept on their person
@@ -371,7 +372,9 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		withBrowserNamed(
 			withNameAskable(
 				withoutRouteLinks(
-					deps.serverConversions ? wire : withAdAnswer(withoutConversionMarks(wire)),
+					((own) => (deps.serverLinks ? own : withoutLinkMarks(own)))(
+						deps.serverConversions ? wire : withAdAnswer(withoutConversionMarks(wire)),
+					),
 				),
 			),
 		),
@@ -1449,6 +1452,31 @@ export function withoutConversionMarks(wire: WireEvent): WireEvent {
 	const marked = Object.keys(properties).filter(
 		(key) =>
 			key.startsWith("$conversion_") || (key === "$lib" && properties.$lib === CONVERSIONS_LIB),
+	);
+	if (marked.length === 0) return wire;
+	const kept = { ...properties };
+	for (const key of marked) delete kept[key];
+	return { ...wire, properties: kept };
+}
+
+/** The `$lib` the link redirect stores its clicks with (API.md §5.71). */
+export const LINKS_LIB = "plovent-links";
+
+/** The event a followed link is counted as (API.md §5.71). */
+export const LINK_CLICK_EVENT = "$link_click";
+
+/**
+ * An event without a link click's marks (API.md §5.71): its `$link_*`
+ * properties, and a `$lib` of `plovent-links`. A page's capture is sent
+ * with the project's public token, so what it says of itself would
+ * otherwise pass for a click the deployment redirected, and a link's count
+ * could be made up by anyone.
+ */
+export function withoutLinkMarks(wire: WireEvent): WireEvent {
+	const properties = wire.properties;
+	if (properties === null || typeof properties !== "object") return wire;
+	const marked = Object.keys(properties).filter(
+		(key) => key.startsWith("$link_") || (key === "$lib" && properties.$lib === LINKS_LIB),
 	);
 	if (marked.length === 0) return wire;
 	const kept = { ...properties };

@@ -61,6 +61,7 @@ export {
 } from "./agents.ts";
 export { INTENT_HEADER, LINKS_HEADER, type Via } from "./agentwrites.ts";
 export { changeLink } from "./changelink.ts";
+export { LINK_KEY, LINK_PARAM, LINK_PATH } from "./links.ts";
 export {
 	type LoadGiven,
 	type Loaded,

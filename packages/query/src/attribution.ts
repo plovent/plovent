@@ -42,6 +42,7 @@
  * every figure of a row is taken from that one join.
  */
 
+import { param } from "./adperformance.ts";
 import { quantizeWindow } from "./catalog.ts";
 import { channelStages } from "./channels.ts";
 import {
@@ -95,7 +96,11 @@ export const ATTRIBUTION_BREAKDOWNS = [
 	"utm_content",
 	"referring_domain",
 	"entry_pathname",
+	"link",
 ] as const;
+
+/** The landing address's parameter a campaign link names itself in (`@plovent/api`'s `LINK_PARAM`). */
+const LINK_PARAM = "plv_l";
 
 export type AttributionBreakdown = (typeof ATTRIBUTION_BREAKDOWNS)[number];
 
@@ -160,6 +165,7 @@ const DIMENSION: Record<AttributionBreakdown, string> = {
 	utm_content: "entry_utm_content",
 	referring_domain: "entry_referring_domain",
 	entry_pathname: "entry_pathname",
+	link: "entry_link",
 };
 
 /** The event property a UTM breakdown reads. */
@@ -279,6 +285,8 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 	if (utm !== undefined) fields[utm] = text(utm);
 	if (query.breakdown === "referring_domain") fields.referrer = text("$referring_domain");
 	if (located) fields.url = text("$current_url");
+	// A campaign link's key, where the page's address names one (API.md §5.71).
+	if (query.breakdown === "link") fields.link = param(b, text("$current_url"), LINK_PARAM);
 	const viewWhere = [
 		windowSql(reach, b, "e."),
 		sessionIdSql("e.session_id", b),
@@ -303,6 +311,7 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 			? [`${first("referrer")} AS entry_referring_domain`]
 			: []),
 		...(located ? [`${first("url")} AS entry_url`] : []),
+		...(query.breakdown === "link" ? [`${first("link")} AS entry_link`] : []),
 		...(channelled
 			? [
 					`${own("utm_source")} AS ch_s`,

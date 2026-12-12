@@ -2548,7 +2548,7 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "links",
 		title: "Campaign links",
-		description: `The project's campaign links (§5.71), newest first: a short \`key\` that redirects to \`url\`, adding the \`utm_*\` tags it holds; \`short_urls\` are the addresses to share. \`search\` matches the key, the destination and the note; \`archived: true\` lists archived ones too, which still redirect. ${WRITTEN_BY_THE_PROJECT}`,
+		description: `The project's campaign links (§5.71), newest first: a short \`key\` that redirects to \`url\`, adding the \`utm_*\` tags it holds; \`short_urls\` are the addresses to share. \`search\` matches the key, the destination and the note; \`archived: true\` lists archived ones too, which still redirect. Each follow is a \`$link_click\` event of no one (\`$link_key\`, \`$referring_domain\`, country): count them with \`trends\`; \`attribution\` with \`breakdown: "link"\` credits conversions to the visits a link sent. ${WRITTEN_BY_THE_PROJECT}`,
 		scopes: ["link:read"],
 		feature: "library",
 		inputSchema: parameters("/v0/links"),
@@ -3066,7 +3066,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "attribution",
 		title: "Conversions credited across sessions",
 		description:
-			"A goal's conversions in `window`, each credited to the sessions the same person arrived by in the `lookback_days` before it (1 to 90; the project's unless said, 90 unless set), under `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based` side by side: a row per `breakdown` value (`channel_type`, a UTM tag, `referring_domain`, `entry_pathname`) with its visitors, the conversions it touched, and each model's credited conversions, value (`value_property`, `revenue` unless said, as sent) and rate. `totals` say how many conversions had no session to credit (`unattributed`) or were no one's (`unlinked`). `exclude_direct` and `exclude_unattributed` leave those sessions out before credit. It assigns credit and proves no cause: an experiment or a holdout does. A cookieless visitor is a new person each day.",
+			"A goal's conversions in `window`, each credited to the sessions the same person arrived by in the `lookback_days` before it (1 to 90; the project's unless said, 90 unless set), under `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based` side by side: a row per `breakdown` value (`channel_type`, a UTM tag, `referring_domain`, `entry_pathname`, or `link`, a campaign link's key) with its visitors, the conversions it touched, and each model's credited conversions, value (`value_property`, `revenue` unless said, as sent) and rate. `totals` say how many conversions had no session to credit (`unattributed`) or were no one's (`unlinked`). `exclude_direct` and `exclude_unattributed` leave those sessions out before credit. It assigns credit and proves no cause: an experiment or a holdout does. A cookieless visitor is a new person each day.",
 		scopes: ["query:read"],
 		feature: "query",
 		inputSchema: question("Attribution"),

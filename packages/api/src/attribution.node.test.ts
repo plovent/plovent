@@ -113,8 +113,8 @@ const FILES = {
 	],
 };
 
-async function project(settings?: Json) {
-	const { engine, done } = madeEngine(EVENTS);
+async function project(settings?: Json, events: Made[] = EVENTS) {
+	const { engine, done } = madeEngine(events);
 	cleanups.push(done);
 	const flags = new MemoryFlagStore();
 	const tokens = new MemoryTokenStore();
@@ -214,6 +214,23 @@ describe.skipIf(!hasDuckDb())("attribution, asked through the API", () => {
 		const next = await ask({ order_by: { model: "first_touch" }, limit: 1, offset: 1 });
 		expect(next.rows[0]?.breakdown_value).not.toBe(first.rows[0]?.breakdown_value);
 		expect(next.totals).toEqual(first.totals);
+	});
+
+	it("credits a campaign link by the key a landing address names (§5.71)", async () => {
+		const { ask } = await project(undefined, [
+			...EVENTS,
+			visit("p4", "2026-02-18 10:00:00", {
+				$current_url: "https://shop.example.com/pricing?utm_source=newsletter&plv_l=spring",
+			}),
+			bought("p4", "2026-02-19 10:00:00", 30),
+		]);
+		const got = await ask({ breakdown: "link" });
+		expect(got.breakdown).toBe("link");
+		const spring = got.rows.find((row) => row.breakdown_value === "spring");
+		expect(spring).toMatchObject({ visitors: 1, influenced_conversions: 1 });
+		expect(spring?.last_touch).toMatchObject({ conversions: 1, value: 30 });
+		// Every other visit followed no link: the ad's, the newsletter's, the direct one and the team's.
+		expect(got.rows.find((row) => row.breakdown_value === null)?.last_touch.conversions).toBe(3);
 	});
 
 	it("reads the project's lookback and model where the question says nothing", async () => {
