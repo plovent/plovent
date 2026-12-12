@@ -130,7 +130,7 @@ describe("the browser library's capture, served from the site's own address", ()
 			// And one from the queue, as every other event goes.
 			client.capture("checkout_started", { cart: 3 });
 			await client.flush();
-			const batches = deployed.taken.filter((one) => one.path === "/posthog/i/v1/analytics/events");
+			const batches = deployed.taken.filter((one) => one.path === "/posthog/i/v1/b");
 			expect(batches.length).toBeGreaterThanOrEqual(2);
 			for (const batch of batches) {
 				expect(batch).toMatchObject({
@@ -159,7 +159,7 @@ describe("the browser library's capture, served from the site's own address", ()
 		});
 		expect(config.status).toBe(200);
 		// And in place of a batch's own token: left behind, so the deployment has none to take it by.
-		const batch = await reach(`${SITE}/_p/i/v1/analytics/events`, {
+		const batch = await reach(`${SITE}/_p/i/v1/b`, {
 			method: "POST",
 			headers: {
 				authorization: "Basic c2l0ZTpwYXNzd29yZA==",
@@ -171,7 +171,7 @@ describe("the browser library's capture, served from the site's own address", ()
 		expect(batch.status).toBe(401);
 		expect(deployed.taken).toEqual([
 			{ path: `/posthog/array/${TOKEN}/config`, status: 200, authorization: null, cookie: null },
-			{ path: "/posthog/i/v1/analytics/events", status: 401, authorization: null, cookie: null },
+			{ path: "/posthog/i/v1/b", status: 401, authorization: null, cookie: null },
 		]);
 		expect(deployed.events()).toHaveLength(0);
 	});
