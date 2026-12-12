@@ -495,6 +495,13 @@ describe.each(stores)("%s", (_name, open) => {
 	});
 });
 
+/**
+ * When a test sets an alarm it then runs by hand: later, never now. One due now may fire on its
+ * own first, and `runDurableObjectAlarm` then finds none to run and returns while that one is
+ * still at work, so what the test reads next is from before it (seen once in CI, 2026-12-12).
+ */
+const LATER_MS = 60_000;
+
 describe("tallies, seeded by the flags object's alarm", () => {
 	const DAY = 86_400_000;
 	const behavioural: CohortFilters = {
@@ -661,7 +668,7 @@ describe("tallies, seeded by the flags object's alarm", () => {
 				"UPDATE tally_incarnations SET since = since - ?, retry_at = NULL",
 				2 * TALLY_RENEW_MS,
 			);
-			return state.storage.setAlarm(Date.now());
+			return state.storage.setAlarm(Date.now() + LATER_MS);
 		});
 		await runDurableObjectAlarm(stub);
 		expect((await store.list()).tallies.map((tally) => tally.ready)).toEqual([false, true]);
@@ -682,7 +689,7 @@ describe("tallies, seeded by the flags object's alarm", () => {
 				"UPDATE tally_incarnations SET since = ?",
 				since - 10 * TALLY_RENEW_MS,
 			);
-			return state.storage.setAlarm(Date.now());
+			return state.storage.setAlarm(Date.now() + LATER_MS);
 		});
 		await runDurableObjectAlarm(stub);
 		expect((await store.list()).tallies).toHaveLength(1);
@@ -788,7 +795,7 @@ describe("tallies, seeded by the flags object's alarm", () => {
 				"UPDATE tally_incarnations SET since = ? WHERE ready = 0",
 				Date.now() - TALLY_SETTLE_MS - 1000,
 			);
-			return state.storage.setAlarm(Date.now());
+			return state.storage.setAlarm(Date.now() + LATER_MS);
 		});
 		await runDurableObjectAlarm(stub);
 		// Switched by the alarm that made the last ready, not left for the next listing.
