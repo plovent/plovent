@@ -460,6 +460,7 @@ import {
 	privacyNotice,
 } from "./privacy.ts";
 import {
+	attributionSettingsOf,
 	changesReplay,
 	checkSettings,
 	defaultsTestAccounts,
@@ -4031,8 +4032,24 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 					}),
 				}
 			: {};
+		// An attribution question's defaults only: each of the two replaces its own (§5.70).
+		const attributionKept = parsed.output.attribution
+			? {
+					attribution: attributionSettingsOf({
+						...attributionSettingsOf((await flagsOf(a).projectSettings()).attribution),
+						...parsed.output.attribution,
+					}),
+				}
+			: {};
 		const changed = await flagsOf(a).changeProjectSettings(
-			{ ...change, ...agentsKept, ...guardsKept, ...callsKept, ...checksKept },
+			{
+				...change,
+				...agentsKept,
+				...guardsKept,
+				...callsKept,
+				...checksKept,
+				...attributionKept,
+			},
 			a.now(),
 		);
 		if ("refused" in changed) throw refused(changed.refused);
@@ -5610,6 +5627,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			ai_bots: query,
 			// Core Web Vitals by path beside conversion (§5.50), `web_vitals`: the same.
 			web_vitals: query,
+			// Conversions credited across sessions (§5.70), `attribution`: wherever questions are.
+			attribution: query,
 			// Pages served, for everyone (§5.46), `web_served`: the same.
 			web_served: query,
 			// The bot filter's audit (§4.9), `GET /v0/bots`, by bot and network: the usage objects bound.

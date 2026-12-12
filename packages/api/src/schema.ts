@@ -26,7 +26,10 @@ import {
 	SURVEY_TYPES,
 } from "@plovent/flags";
 import {
+	ATTRIBUTION_BREAKDOWNS,
+	ATTRIBUTION_MODELS,
 	DEFAULT_CUPED_LOOKBACK_DAYS,
+	LOOKBACK_DAYS,
 	MAX_CUPED_LOOKBACK_DAYS,
 	parseInstant,
 	RECORDING_FILTER_KEYS,
@@ -1535,6 +1538,80 @@ export const WebVitals = v.strictObject({
 	),
 });
 
+const AttributionModel = v.picklist(ATTRIBUTION_MODELS);
+
+/**
+ * Conversions credited across sessions (§5.70): a goal's conversions in the
+ * window, each shared among the sessions its person arrived by in the days
+ * before it, under five models at once.
+ */
+export const Attribution = v.strictObject({
+	kind: v.literal("attribution"),
+	...common,
+	conversion_goal: ConversionGoal,
+	breakdown: v.optional(
+		v.pipe(
+			v.picklist(ATTRIBUTION_BREAKDOWNS),
+			v.description(
+				"What of a session a row is: its channel type, a UTM tag, the site that referred it, or the path it entered on. `channel_type` unless said.",
+			),
+		),
+	),
+	lookback_days: v.optional(
+		v.pipe(
+			int(LOOKBACK_DAYS.min, LOOKBACK_DAYS.max),
+			v.description(
+				"How many days before a conversion a session can be credited for it, both ends counted: 1 to 90. The project's `attribution.window_days` unless said, 90 unless set.",
+			),
+		),
+	),
+	conversions: v.optional(
+		v.pipe(
+			v.picklist(["all", "first"]),
+			v.description(
+				"`all`, every conversion in the window; `first`, each person's earliest in it alone. `all` unless said.",
+			),
+		),
+	),
+	value_property: v.optional(
+		v.pipe(
+			v.nullable(name(200)),
+			v.description(
+				"The conversion's own property summed as its value, read as a number and as sent, in no currency but its own. `revenue` unless said; null for no value.",
+			),
+		),
+	),
+	exclude_direct: v.optional(
+		v.pipe(
+			v.boolean(),
+			v.description(
+				"Sessions whose channel type is `Direct` are no touches, whatever the breakdown: the rest share the whole conversion.",
+			),
+		),
+	),
+	exclude_unattributed: v.optional(
+		v.pipe(
+			v.boolean(),
+			v.description(
+				"Sessions that name nothing for the breakdown are no touches: no value, an `Unknown` channel type, or the referring domain `$direct`.",
+			),
+		),
+	),
+	order_by: v.optional(
+		v.pipe(
+			v.strictObject({
+				model: v.optional(AttributionModel),
+				field: v.optional(v.picklist(["conversions", "value"])),
+			}),
+			v.description(
+				"The model and figure the rows are ordered by, greatest first: the project's `attribution.model` unless said, `last_touch` unless set, and `conversions`.",
+			),
+		),
+	),
+	limit: v.optional(int(1, 1000)),
+	offset: v.optional(int(0, 100_000)),
+});
+
 export const WEB_BREAKDOWNS = [
 	"page",
 	"initial_page",
@@ -2846,6 +2923,7 @@ export const Question = v.variant("kind", [
 	WebAiBots,
 	WebVitals,
 	WebServed,
+	Attribution,
 	Heatmap,
 	ScrollDepth,
 	HeatmapEvents,
@@ -2946,6 +3024,7 @@ export type WebStatsQuestion = v.InferOutput<typeof WebStats>;
 export type WebAiBotsQuestion = v.InferOutput<typeof WebAiBots>;
 export type WebVitalsQuestion = v.InferOutput<typeof WebVitals>;
 export type WebServedQuestion = v.InferOutput<typeof WebServed>;
+export type AttributionQuestion = v.InferOutput<typeof Attribution>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
 export type HeatmapEventsQuestion = v.InferOutput<typeof HeatmapEvents>;
@@ -6702,6 +6781,25 @@ const SettingsFields = {
 			"What is recorded of agents' calls, and when a failing tool is told (API.md §5.48). Full access sets it",
 		),
 	),
+	attribution: v.pipe(
+		v.object({
+			window_days: v.pipe(
+				v.number(),
+				v.description(
+					"How many days before a conversion a session can be credited for it, where an `attribution` question says nothing: 1 to 90, 90 unless set",
+				),
+			),
+			model: v.pipe(
+				AttributionModel,
+				v.description(
+					"The model an `attribution` question's rows are ordered by where it says nothing: `last_touch` unless set",
+				),
+			),
+		}),
+		v.description(
+			"What an `attribution` question (API.md §5.70) reads where it says nothing. Each of the two sent replaces its own",
+		),
+	),
 	slot_checks: v.pipe(
 		v.object({
 			render: v.pipe(
@@ -6728,6 +6826,15 @@ const SettingsFields = {
 		),
 	),
 };
+
+/** A change to an attribution question's defaults: each setting sent replaces the one kept. */
+export const AttributionChange = v.pipe(
+	v.strictObject({
+		window_days: v.optional(int(LOOKBACK_DAYS.min, LOOKBACK_DAYS.max)),
+		model: v.optional(AttributionModel),
+	}),
+	v.description("An `attribution` question's defaults, to change; those not sent are kept"),
+);
 
 /** A change to a proposed slot variant's gates: each setting sent replaces the one kept. */
 export const SlotChecksChange = v.pipe(
@@ -7094,9 +7201,10 @@ export const ProjectSettingsRequest = v.pipe(
 		guardrails: v.optional(GuardrailsChange),
 		agent_calls: v.optional(AgentCallsChange),
 		slot_checks: v.optional(SlotChecksChange),
+		attribution: v.optional(AttributionChange),
 	}),
 	v.description(
-		"The settings to change, each whole but `agent_writes`, `guardrails`, `agent_calls` and `slot_checks`, whose settings each replace their own; those not sent are kept",
+		"The settings to change, each whole but `agent_writes`, `guardrails`, `agent_calls`, `slot_checks` and `attribution`, whose settings each replace their own; those not sent are kept",
 	),
 );
 
@@ -8291,6 +8399,101 @@ export const WebServedAnswer = v.object({
 	}),
 });
 
+const AttributionCreditAnswer = v.object({
+	conversions: v.pipe(
+		v.number(),
+		v.description("The conversions credited to the value under this model, in parts of one."),
+	),
+	value: v.pipe(
+		v.nullable(v.number()),
+		v.description("Their value, in the same parts. Null where no `value_property` is read."),
+	),
+	conversion_rate: v.pipe(
+		v.nullable(v.number()),
+		v.description(
+			"`conversions` over `visitors`. With every conversion counted, a rate can pass 1.",
+		),
+	),
+});
+
+export const AttributionRowAnswer = v.object({
+	breakdown_value: v.pipe(
+		v.nullable(v.string()),
+		v.description("The value; null where the sessions name nothing for the breakdown."),
+	),
+	visitors: v.pipe(
+		v.number(),
+		v.description(
+			"People with a session of this value in the window or the lookback before it, converters or not.",
+		),
+	),
+	influenced_conversions: v.pipe(
+		v.number(),
+		v.description(
+			"Conversions with at least one credited session of this value, each once a value: rows overlap, and do not sum to the total.",
+		),
+	),
+	influenced_value: v.nullable(v.number()),
+	first_touch: AttributionCreditAnswer,
+	last_touch: AttributionCreditAnswer,
+	linear: AttributionCreditAnswer,
+	time_decay: AttributionCreditAnswer,
+	position_based: AttributionCreditAnswer,
+});
+
+export const AttributionAnswer = v.object({
+	kind: v.literal("attribution"),
+	results: v.pipe(
+		v.nullable(
+			v.object({
+				breakdown: v.picklist(ATTRIBUTION_BREAKDOWNS),
+				lookback_days: v.number(),
+				conversions: v.picklist(["all", "first"]),
+				value_property: v.nullable(v.string()),
+				models: v.array(AttributionModel),
+				order_by: v.object({
+					model: AttributionModel,
+					field: v.picklist(["conversions", "value"]),
+				}),
+				totals: v.object({
+					conversions: v.pipe(
+						v.number(),
+						v.description("Every conversion in the window, of a person or of no one."),
+					),
+					attributed: v.pipe(
+						v.number(),
+						v.description("Those with at least one session to credit."),
+					),
+					unattributed: v.pipe(
+						v.number(),
+						v.description(
+							"Those of a person with no session in the lookback, or past the ceiling of 500 a person.",
+						),
+					),
+					unlinked: v.pipe(
+						v.number(),
+						v.description(
+							"Those of no one: events kept on their own, which no session can be tied to.",
+						),
+					),
+					value: v.nullable(v.number()),
+					attributed_value: v.nullable(v.number()),
+					currencies: v.pipe(
+						v.number(),
+						v.description(
+							"How many `currency` values the conversions carry: more than 1, and `value` adds currencies together.",
+						),
+					),
+				}),
+				rows: v.array(AttributionRowAnswer),
+				has_more: v.boolean(),
+			}),
+		),
+		v.description("Null for a dry run."),
+	),
+	meta: Meta,
+});
+
 export const WebVitalsAnswer = v.object({
 	kind: v.literal("web_vitals"),
 	results: v.pipe(
@@ -9396,6 +9599,7 @@ export const Answer = v.variant("kind", [
 	WebStatsAnswer,
 	WebAiBotsAnswer,
 	WebVitalsAnswer,
+	AttributionAnswer,
 	HeatmapAnswer,
 	ScrollDepthAnswer,
 	HeatmapEventsAnswer,

@@ -473,6 +473,7 @@ describe("the OpenAPI document", () => {
 			"ai_trace",
 			"ai_traces",
 			"ai_users",
+			"attribution",
 			"error_issue_breakdowns",
 			"error_issue_correlation",
 			"error_issue_releases",

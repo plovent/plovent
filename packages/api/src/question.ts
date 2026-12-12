@@ -17,6 +17,10 @@ import type { FlagDefinition } from "@plovent/flags";
 import {
 	type ActionStep,
 	type Answered,
+	type AttributionQuery,
+	attributionQuery,
+	LOOKBACK_DAYS,
+	readAttribution,
 	AnswerError,
 	type BuildOptions,
 	type Chosen,
@@ -149,6 +153,7 @@ import {
 	type StickinessQuestion,
 	type TrendQuestion,
 	type WebOverviewQuestion,
+	type AttributionQuestion,
 	type WebStatsQuestion,
 } from "./schema.ts";
 import type { People } from "./people.ts";
@@ -324,6 +329,7 @@ const KINDS = new Set([
 	"web_ai_bots",
 	"web_vitals",
 	"web_served",
+	"attribution",
 	"heatmap",
 	"scroll_depth",
 	"heatmap_events",
@@ -458,6 +464,8 @@ export async function ask(question: WholeQuestion, answering: Answering): Promis
 			return askWebOverview(question, answering);
 		case "web_stats":
 			return askWebStats(question, answering);
+		case "attribution":
+			return askAttribution(question, answering);
 		case "heatmap":
 			return askPageHeatmap(question, answering);
 		case "scroll_depth":
@@ -3152,6 +3160,64 @@ export function goalOf(
 	const named = namedIn(goal, "conversion_goal", setting);
 	const own = readFilters(goal.filters, "conversion_goal.filters", setting.clock, setting.context);
 	return { event: named.event, ...withAction(named, own) };
+}
+
+/** The property a conversion's value is read from where an `attribution` question names none. */
+export const ATTRIBUTION_VALUE_PROPERTY = "revenue";
+
+/**
+ * Conversions credited across sessions, `attribution` (API.md §5.70): what a
+ * question that says nothing reads, the project's lookback and model (§5.16)
+ * before the defaults. The rules are `attributionQuery`'s.
+ */
+async function askAttribution(
+	question: AttributionQuestion,
+	answering: Answering,
+): Promise<unknown> {
+	// No session filters: a filter holds for a conversion as for a view, and a
+	// conversion a server sent has no session to read one from.
+	const setting = settingOf(question, answering);
+	const window = windowOf(
+		await fromTheStart(question.window, answering, setting.clock, "day"),
+		"-30d",
+		setting.clock,
+	);
+	const goal = goalOf(question.conversion_goal, setting);
+	if (!goal) throw invalid("required", "`conversion_goal` is required", "conversion_goal");
+	const kept = answering.settings?.attribution;
+	const query: AttributionQuery = {
+		window,
+		goal,
+		...(setting.filters ? { filters: setting.filters } : {}),
+		person_properties: setting.person_properties,
+		breakdown: question.breakdown ?? "channel_type",
+		lookback_days: question.lookback_days ?? kept?.window_days ?? LOOKBACK_DAYS.default,
+		conversions: question.conversions ?? "all",
+		value_property:
+			question.value_property === undefined ? ATTRIBUTION_VALUE_PROPERTY : question.value_property,
+		...(question.exclude_direct ? { exclude_direct: true } : {}),
+		...(question.exclude_unattributed ? { exclude_unattributed: true } : {}),
+		order_by: {
+			model: question.order_by?.model ?? kept?.model ?? "last_touch",
+			field: question.order_by?.field ?? "conversions",
+		},
+		limit: question.limit ?? 100,
+		offset: question.offset ?? 0,
+	};
+	const outcome = await answerQuestion(
+		(given) => attributionQuery(query, given),
+		window,
+		question,
+		setting,
+		answering,
+	);
+	const meta = outcomeMeta(outcome, setting.zone);
+	if (outcome.dry) return { kind: "attribution", results: null, meta };
+	return {
+		kind: "attribution",
+		results: readAttribution(query, outcome.answered.result.rows),
+		meta,
+	};
 }
 
 async function askWebOverview(

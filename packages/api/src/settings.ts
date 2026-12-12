@@ -25,7 +25,15 @@ import {
 	type GuardrailSettings,
 	guardrailSettingsOf,
 } from "@plovent/flags";
-import { type ChannelRule, FilterProblem, type PathCleaning, patternOf } from "@plovent/query";
+import {
+	ATTRIBUTION_MODELS,
+	type AttributionModel,
+	type ChannelRule,
+	FilterProblem,
+	LOOKBACK_DAYS,
+	type PathCleaning,
+	patternOf,
+} from "@plovent/query";
 import { type CurrencyCode, DEFAULT_BASE_CURRENCY, isCurrencyCode } from "@plovent/schema";
 import type * as v from "valibot";
 import { invalid } from "./errors.ts";
@@ -136,6 +144,34 @@ export interface ProjectSettings {
 	agent_calls: AgentCallsSettings;
 	/** A proposed slot variant's gates: rendering, how many a day, the vision check (§5.52). */
 	slot_checks: SlotCheckSettings;
+	/** What an `attribution` question reads where it says nothing (§5.70). */
+	attribution: AttributionSettings;
+}
+
+/** An `attribution` question's defaults: the lookback in days, and the model its rows are ordered by. */
+export interface AttributionSettings {
+	window_days: number;
+	model: AttributionModel;
+}
+
+/** The project's attribution defaults as kept, each unset one its default. */
+export function attributionSettingsOf(kept: unknown): AttributionSettings {
+	const given = (typeof kept === "object" && kept !== null ? kept : {}) as Record<string, unknown>;
+	const days = given.window_days;
+	const model = given.model;
+	return {
+		window_days:
+			typeof days === "number" &&
+			Number.isInteger(days) &&
+			days >= LOOKBACK_DAYS.min &&
+			days <= LOOKBACK_DAYS.max
+				? days
+				: LOOKBACK_DAYS.default,
+		model:
+			typeof model === "string" && (ATTRIBUTION_MODELS as readonly string[]).includes(model)
+				? (model as AttributionModel)
+				: "last_touch",
+	};
 }
 
 /** A page a recording starts or pauses on, by a regular expression. */
@@ -322,6 +358,7 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		guardrails: guardrailSettingsOf(stored.guardrails),
 		agent_calls: agentCallsSettingsOf(stored.agent_calls),
 		slot_checks: slotCheckSettingsOf(stored.slot_checks),
+		attribution: attributionSettingsOf(stored.attribution),
 	};
 }
 
@@ -499,6 +536,9 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 		slot_checks: change.slot_checks
 			? slotCheckSettingsOf({ ...kept.slot_checks, ...change.slot_checks })
 			: kept.slot_checks,
+		attribution: change.attribution
+			? attributionSettingsOf({ ...kept.attribution, ...change.attribution })
+			: kept.attribution,
 	};
 }
 
@@ -707,6 +747,8 @@ export function readsSettings(value: unknown): boolean {
 	if (record.key === "$channel_type" || record.property === "$channel_type") return true;
 	if (record.operator === "is_cleaned_path_exact") return true;
 	if (record.kind === "web_stats" && record.breakdown === "initial_channel_type") return true;
+	// Its lookback and model where it names none, and the project's own channel types.
+	if (record.kind === "attribution") return true;
 	// A revenue conversion is to the project's base currency.
 	if (record.math_property_revenue_currency !== undefined) return true;
 	return Object.values(record).some(readsSettings);

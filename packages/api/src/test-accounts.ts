@@ -40,6 +40,7 @@ export const TEST_FILTERED_KIND_NAMES: readonly string[] = Object.freeze([
 	"ai_trace",
 	"ai_traces",
 	"ai_users",
+	"attribution",
 	"error_issue_breakdowns",
 	"error_issue_releases",
 	"error_issues",

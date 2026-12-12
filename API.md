@@ -1391,7 +1391,7 @@ what exists and what it is called.
 {
   "api": "v1",
   "project": { "id": "…", "timezone": "Europe/Berlin", "week_start": "monday" },
-  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "web_vitals": true, "bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "warehouse": false, "…": false },
+  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "web_vitals": true, "attribution": true, "bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "warehouse": false, "…": false },
   "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
@@ -2422,7 +2422,7 @@ One question per request, as `{"kind": …}`.
 - **Kinds:** `trend`, `funnel`, `funnel_correlation` (§5.33), `retention`,
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
   `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
-  (§5.50), `web_served` (§5.46), the
+  (§5.50), `web_served` (§5.46), `attribution` (§5.70), the
   heatmaps', the experiments', `events`, `persons`, `recordings`,
   `actors`, and AI
   observability's `ai_traces`, `ai_trace`, `ai_sessions` and `ai_users`
@@ -4495,7 +4495,7 @@ is served on (its `cloudflare_hosts`); a project that names none fetches
 nothing, and resolves stacks from uploaded source maps alone (§5.22;
 before 2026-11-12, empty meant the site of the page each exception came
 from). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `site_hosts`, Plovent's own, since 2026-11-25, empty until set: the hosts the project's site is served on, the main one first, each a name such as `www.example.com` (no scheme, port, path or `*`), at most 20, each kept once in lower case. They are the project's **own hosts**: the only ones the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on where a request names a page (§5.45) or names no origin (§5.68), and offers the props editor (§5.67). They are read from the first of three that names any: this setting, its owner's word, and then nothing else; empty, the hosts the deployment's own configuration says the site is served on, the project's `cloudflare_hosts` (`CLOUDFLARE_HOSTS` where the deployment lists no projects); and, since 2026-11-25, where neither names one, the hosts the site's own server said it served a page on in the last 30 days, **learned** with nothing to set: each page `@plovent/worker` counts as served (§5.46, `POST /posthog/served`) names its host, and the deployment takes such a count only through the `Site` binding or signed under a proxy secret of the project's own, never from a visitor, with the project's public token alone, or by the test country header, so a host there is one the site's Worker answered on. A host is kept only where a page of it could be fetched (a name as this setting takes one: no port, so no development server's `localhost:5173`, and no address or private network's name), 20 at most, a new one past them only in the place of one no page was served on for 30 days, so hosts still served on are never pushed out; the main one is the one seen on the most days, then the one seen first. They are kept by the project's flags object, each with when it was first and last seen and on how many days, written when a host is new or was last written a day ago or more, never a request: an isolate sends a host once a day, after its answer. Nothing of a visitor is kept in it, so an erasure has nothing there to delete, and it goes with the project's object. The settings answer both, to read and never to set: `site_hosts_learned`, each `{host, first_seen, last_seen, days}`, and `site_hosts_trusted`, `{source, hosts}`, the hosts acted on and what names them (`site_hosts`, `cloudflare_hosts`, `learned`, or null with none). Where none of the three names a host, nothing of the site is fetched or linked, and each of those says so (409 `no_site_host`, saying that one is learned once the site's Worker serves a page, or to set this; `extra.suggested_hosts` the hosts the project's page views of the last 30 days were on, for a person to check). Never read from the project's events, as they were before: a page view is sent with the project's public token, so anyone could name a host in enough of them to have the deployment fetch it. What is learned is the site's server's word and no more: a Worker that answers on its customers' own domains, or on every name under its domain, vouches for each of them, and any Worker on the deployment's account holding the `Site` binding may count a page for any of its projects; a project that wants neither sets `site_hosts`, which is then the whole of them. Full access sets it (403 `agent_no_limits` for a limited credential). And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `site_hosts`, Plovent's own, since 2026-11-25, empty until set: the hosts the project's site is served on, the main one first, each a name such as `www.example.com` (no scheme, port, path or `*`), at most 20, each kept once in lower case. They are the project's **own hosts**: the only ones the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on where a request names a page (§5.45) or names no origin (§5.68), and offers the props editor (§5.67). They are read from the first of three that names any: this setting, its owner's word, and then nothing else; empty, the hosts the deployment's own configuration says the site is served on, the project's `cloudflare_hosts` (`CLOUDFLARE_HOSTS` where the deployment lists no projects); and, since 2026-11-25, where neither names one, the hosts the site's own server said it served a page on in the last 30 days, **learned** with nothing to set: each page `@plovent/worker` counts as served (§5.46, `POST /posthog/served`) names its host, and the deployment takes such a count only through the `Site` binding or signed under a proxy secret of the project's own, never from a visitor, with the project's public token alone, or by the test country header, so a host there is one the site's Worker answered on. A host is kept only where a page of it could be fetched (a name as this setting takes one: no port, so no development server's `localhost:5173`, and no address or private network's name), 20 at most, a new one past them only in the place of one no page was served on for 30 days, so hosts still served on are never pushed out; the main one is the one seen on the most days, then the one seen first. They are kept by the project's flags object, each with when it was first and last seen and on how many days, written when a host is new or was last written a day ago or more, never a request: an isolate sends a host once a day, after its answer. Nothing of a visitor is kept in it, so an erasure has nothing there to delete, and it goes with the project's object. The settings answer both, to read and never to set: `site_hosts_learned`, each `{host, first_seen, last_seen, days}`, and `site_hosts_trusted`, `{source, hosts}`, the hosts acted on and what names them (`site_hosts`, `cloudflare_hosts`, `learned`, or null with none). Where none of the three names a host, nothing of the site is fetched or linked, and each of those says so (409 `no_site_host`, saying that one is learned once the site's Worker serves a page, or to set this; `extra.suggested_hosts` the hosts the project's page views of the last 30 days were on, for a person to check). Never read from the project's events, as they were before: a page view is sent with the project's public token, so anyone could name a host in enough of them to have the deployment fetch it. What is learned is the site's server's word and no more: a Worker that answers on its customers' own domains, or on every name under its domain, vouches for each of them, and any Worker on the deployment's account holding the `Site` binding may count a page for any of its projects; a project that wants neither sets `site_hosts`, which is then the whole of them. Full access sets it (403 `agent_no_limits` for a limited credential). And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And `attribution`, Plovent's own: what an `attribution` question reads where it says nothing (§5.70), `window_days`, a whole number 1 to 90, 90 until set, how long before a conversion a session can be credited for it, where PostHog's team keeps `attribution_window_days` within the same bounds and defaults; and `model`, `last_touch` until set, one of `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based`, the model its rows are ordered by. Each of the two replaces its own when sent; they change only what a question that names neither reads, so anyone with `project:write` sets them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -17884,6 +17884,183 @@ client, as the visitor's own event.
 plan's open question 13; `ask_site`, an answer written by a model, which
 would be the site's word without a person's review; and tools other
 origins' pages register.
+
+### 5.70 `attribution`: conversions credited across sessions **[built]**
+
+A goal's conversions in a window, each credited to the sessions the same
+person arrived by in the days before it, under five models at once. Until
+this, a conversion could be read only against the session it happened in
+(`web_stats`' goal, §5.13; ad performance, §5.64); a purchase on Friday by
+someone an ad brought on Monday went to whatever Friday's visit was.
+
+```json
+{
+  "kind": "attribution",
+  "window": { "from": "-30d" },
+  "conversion_goal": { "event": "purchase" },
+  "breakdown": "channel_type",
+  "lookback_days": 90,
+  "conversions": "all",
+  "value_property": "revenue",
+  "exclude_direct": false,
+  "exclude_unattributed": false,
+  "order_by": { "model": "last_touch", "field": "conversions" },
+  "limit": 100,
+  "offset": 0
+}
+```
+
+| Field | What it is | Unless said |
+| --- | --- | --- |
+| `window` | When the **conversions** happened. Sessions are read from `lookback_days` before its start. | the last 30 days |
+| `conversion_goal` | Required: an event or an action, with its own `filters`, as `web_stats`' takes one. | |
+| `breakdown` | What of a session a row is: `channel_type`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain` or `entry_pathname`. | `channel_type` |
+| `lookback_days` | How long before a conversion a session can be credited for it: a whole number, 1 to 90. | the project's `attribution.window_days` (§5.16), 90 until set |
+| `conversions` | `all`, every conversion; `first`, each person's earliest in the window alone. | `all` |
+| `value_property` | The conversion's own property summed as its value. `null` for none. | `revenue` |
+| `exclude_direct` | Sessions whose channel type is `Direct` are no touches, whatever the breakdown. | `false` |
+| `exclude_unattributed` | Sessions that name nothing for the breakdown are no touches. | `false` |
+| `order_by` | `model`, one of the five, and `field`, `conversions` or `value`: greatest first. | the project's `attribution.model`, `last_touch` until set; `conversions` |
+| `limit`, `offset` | 1 to 1,000 rows, from the row after `offset`. | 100, 0 |
+
+And what every question takes: `timezone`, `filters`,
+`filter_test_accounts`, `person_properties`, `dry_run`, `max_bytes`,
+`refresh`, `raw`. `filters`, and the project's test account filters, hold
+on **both** sides, a conversion and a session's views alike, so a person
+left out is neither a visitor nor a conversion; `conversion_goal.filters`
+hold on conversions alone. A session filter is refused (400): a conversion
+a server sent has no session to read one from.
+
+**The rules.**
+
+- **A conversion** is an event the goal matches, dated in the window,
+  counted once however often it was stored. Its value is `value_property`
+  read as a number, 0 where it is missing or no number, in no currency but
+  its own: nothing is converted, and `totals.currencies` says how many
+  `currency` values the conversions carry, so more than 1 means `value`
+  adds currencies together.
+- **Its person** is who the event is now known to be: an anonymous visit is
+  credited to the person who later identified. A conversion of no one, an
+  event kept on its own (§5.46), is counted in `totals.unlinked` and
+  credited to nothing.
+- **A touch** is a session, of any source: its `$pageview` and `$screen`
+  events, dated at the first of them, of the person its first view names.
+  Its value for the breakdown is its entry's, read as `web_stats` reads a
+  session's (§5.13): the UTM tags and referring domain of its first view
+  that has one, the path it entered on, or its channel type, by the
+  project's own rules first (§5.16).
+- **It is credited for a conversion** of the same person where it began no
+  more than `lookback_days` before the conversion and no later than it,
+  both ends counted, to the second.
+- **Exclusions come before credit**, so the touches that remain share the
+  whole conversion: `exclude_direct` drops `Direct` sessions, and
+  `exclude_unattributed` those with no value for the breakdown, an
+  `Unknown` channel type, or the referring domain `$direct`. A conversion
+  left with no touch is unattributed.
+- **Each model** shares one conversion among its `n` touches in order of
+  time, ties by session id, so exactly one is first and one last:
+
+  | Model | A touch's share |
+  | --- | --- |
+  | `first_touch` | 1 for the first, 0 for the rest |
+  | `last_touch` | 1 for the last |
+  | `linear` | `1 / n` each |
+  | `time_decay` | in proportion to `0.5 ^ (age / half-life)`: `age` from the touch to the conversion, the half-life a quarter of the lookback and never under a day |
+  | `position_based` | 0.4 to the first, 0.4 to the last, 0.2 shared among those between; 0.5 each of two; 1 of one |
+
+  Each model's shares of a conversion sum to 1.
+- **Ceilings**: a conversion keeps its most recent 500 touches, and a
+  person's most recent 500 conversions are credited. The totals still count
+  every conversion; one past the ceiling is unattributed.
+- **A sampled project** (§3.10) is weighted: each person counts as the
+  people they stand for, in visitors, conversions and value alike.
+
+**The answer.**
+
+```json
+{
+  "kind": "attribution",
+  "results": {
+    "breakdown": "channel_type",
+    "lookback_days": 90,
+    "conversions": "all",
+    "value_property": "revenue",
+    "models": ["first_touch", "last_touch", "linear", "time_decay", "position_based"],
+    "order_by": { "model": "last_touch", "field": "conversions" },
+    "totals": {
+      "conversions": 120, "attributed": 100, "unattributed": 15, "unlinked": 5,
+      "value": 5400.5, "attributed_value": 4900, "currencies": 1
+    },
+    "rows": [
+      {
+        "breakdown_value": "Paid Search",
+        "visitors": 2300,
+        "influenced_conversions": 40,
+        "influenced_value": 1800,
+        "first_touch": { "conversions": 31, "value": 1400, "conversion_rate": 0.013478 },
+        "last_touch": { "conversions": 22, "value": 990, "conversion_rate": 0.009565 },
+        "linear": { "conversions": 26.4, "value": 1188, "conversion_rate": 0.011478 },
+        "time_decay": { "conversions": 24.9, "value": 1120.5, "conversion_rate": 0.010826 },
+        "position_based": { "conversions": 26.9, "value": 1210.5, "conversion_rate": 0.011696 }
+      }
+    ],
+    "has_more": false
+  },
+  "meta": {}
+}
+```
+
+- **`visitors`**: people with a session of that value in the window or the
+  lookback before it, converters or not, once a value, after exclusions.
+- **`influenced_conversions`**, `influenced_value`: conversions with at
+  least one credited touch of that value, each once a value, so rows
+  overlap and do not sum to the total.
+- **Each model's** `conversions` and `value` are the shares it gave the
+  value, and do sum, over every row, to `totals.attributed` and
+  `attributed_value`; `conversion_rate` is `conversions` over `visitors`,
+  which with every conversion counted can pass 1.
+- **`totals`**: `conversions`, every one in the window; `attributed`,
+  those with a touch to credit; `unlinked`, those of no one; and
+  `unattributed`, the rest: a person's with no session in the lookback.
+- `breakdown_value` is null where the sessions name nothing for the
+  breakdown. Every value figure is null where `value_property` is null.
+  Rows are ordered by the model and figure asked, then visitors, then the
+  value, null last, and paged by `limit` and `offset`; the totals are of
+  the whole answer on every page.
+- A dry run answers `results: null` with the estimate in `meta` (§3.9).
+
+**What it reads.** The window's conversions and the views of the window
+and its lookback, joined once: priced as two reads of the window and one
+of the window and lookback together, so a 30-day window with a 90-day
+lookback reads about 180 days of the columns it needs, whatever the goal's
+event is. Held to the question's budget as any question. Asked, never
+saved: an insight holds PostHog's insight kinds (§5.28).
+
+**What it cannot see.**
+
+- A visitor counted without cookies (§5.46) is a new person each day, so
+  their touches reach back to the start of that day at most.
+- Where a visitor must be asked and has not said yes, the page's query and
+  campaign tags are cut before anything is kept, so those sessions are
+  classified by the referring site alone.
+- An event kept on its own where counting before a yes is contested is no
+  one's: a conversion among them is `unlinked`.
+- A conversion a server sent for a `distinct_id` the site never saw has no
+  touches: `unattributed`.
+- It assigns credit. It does not measure what an ad caused: that is an
+  experiment or a holdout (§5.18, §5.55).
+
+**Beside PostHog.** The rules are its marketing analytics' attribution
+table's, read at `91bf421c`, which answers the same five models side by
+side, and its tests' cases are held here with their expected credit. Where
+this differs: a touch is dated at its first page or screen view, where
+PostHog dates it at the session's first event of any kind; touches that tie
+on time are ordered by session id, so exactly one is first and one last,
+where PostHog gives every tied touch the end's share and renormalizes; each
+conversion keeps its own most recent 500 touches, where PostHog keeps a
+person's; a conversion of no one is counted, as `unlinked`; the value is
+one event property as sent, converted to no currency; and there is no
+mapping between an ad platform's campaign names and UTM tags.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
