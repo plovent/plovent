@@ -1554,6 +1554,7 @@ const SCOPES_READ = new Set<string>([
 	"PropertyDefinition",
 	"Project",
 	"ProjectSecretAPIKey",
+	"Link",
 ]);
 
 /** The record's page asked: filters, then a page of 1 to 500, 100 unless sent. */
@@ -1563,7 +1564,7 @@ function queryOf(url: URL, fixed: Partial<ActivityQuery>): ActivityQuery {
 	if (scope !== null && !SCOPES_READ.has(scope)) {
 		throw invalid(
 			"invalid_choice",
-			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill, Destination, Alert, EventDefinition, PropertyDefinition, Project or ProjectSecretAPIKey",
+			"`scope` is FeatureFlag, Experiment, Cohort, Insight, Dashboard, Skill, Destination, Alert, EventDefinition, PropertyDefinition, Project, ProjectSecretAPIKey or Link",
 			"scope",
 		);
 	}
@@ -1846,9 +1847,11 @@ export async function revertScope(store: FlagStore, id: string) {
 										? "property_definition:write"
 										: scope === "ProjectSecretAPIKey"
 											? "token:write"
-											: scope === "Project"
-												? "budget:write"
-												: "experiment:write";
+											: scope === "Link"
+												? "link:write"
+												: scope === "Project"
+													? "budget:write"
+													: "experiment:write";
 }
 
 /** `POST /v0/activity/{id}/revert`: a change put back, itself an entry that can be put back. */

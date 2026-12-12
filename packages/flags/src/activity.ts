@@ -36,6 +36,7 @@ export const ACTIVITY_SCOPES = [
 	"PropertyDefinition",
 	"Project",
 	"ProjectSecretAPIKey",
+	"Link",
 ] as const;
 /**
  * PostHog's scope names: what the record is of. A flag, whoever changes it:
@@ -59,7 +60,10 @@ export const ACTIVITY_SCOPES = [
  * app: PostHog's name for a project's secret API key, which is what one is.
  * Their entries keep the secret's id, label, project and times, never the
  * secret or its hash, and are never put back: a revoked secret is gone, and
- * an issued one is revoked.
+ * an issued one is revoked. And a campaign link (API.md §5.71), which the
+ * library object keeps and records here after: made and changed, whoever
+ * does it, and a limited credential's asked of a person; put back by
+ * changing it back.
  */
 export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
 
@@ -531,6 +535,13 @@ export function reversibility(
 					: "An issued proxy secret is revoked, not put back: DELETE /v0/tokens/{id} by its id.",
 		};
 	}
+	if (scope === "Link") {
+		return {
+			reversible: false,
+			irreversible:
+				"A link is put back by changing it back: PATCH /v0/links/{id}. Whoever followed it meanwhile went where it pointed.",
+		};
+	}
 	if (scope === "Project") {
 		return {
 			reversible: false,
@@ -778,6 +789,7 @@ export function entryOf(id: number, draft: ActivityDraft): ActivityEntry {
 				  draft.scope === "Destination" ||
 				  draft.scope === "Alert" ||
 				  draft.scope === "ProjectSecretAPIKey" ||
+				  draft.scope === "Link" ||
 				  SHARE_SCOPES.includes(draft.scope) ||
 				  DEFINITION_SCOPES.includes(draft.scope)
 				? (draft.exposure ?? "none")

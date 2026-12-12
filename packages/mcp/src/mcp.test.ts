@@ -624,6 +624,8 @@ describe("what the server may answer from", () => {
 			"subscriptions",
 			"annotations",
 			"create_annotation",
+			"links",
+			"save_link",
 			"notebooks",
 			"recording_playlists",
 			"playlist_recordings",
@@ -761,7 +763,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 93;
+	const NONPARKED = 95;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -780,6 +782,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 			"alerts",
 			"annotations",
 			"create_annotation",
+			"links",
+			"save_link",
 			"recording_playlists",
 			"error_issues",
 			"experiments",
@@ -1884,6 +1888,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"create_alert",
 			"update_alert",
 			"create_annotation",
+			"save_link",
 			"ad_accounts",
 			"diagnose_error_issue",
 			"preview_url",

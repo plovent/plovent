@@ -226,6 +226,7 @@ export const OPERATIONS = [
 			"property_definition:write",
 			"token:write",
 			"budget:write",
+			"link:write",
 		],
 	},
 	// Agents' tool calls and the gaps they report (§5.48): any credential reports one.
@@ -256,6 +257,7 @@ export const OPERATIONS = [
 			"alert:write",
 			"budget:write",
 			"error_tracking:write",
+			"link:write",
 		],
 	},
 	{
@@ -276,6 +278,7 @@ export const OPERATIONS = [
 			"alert:write",
 			"budget:write",
 			"error_tracking:write",
+			"link:write",
 		],
 	},
 	// A comment, by whoever reads the record or decides requests (§5.45).
@@ -546,6 +549,11 @@ export const OPERATIONS = [
 		path: "/v0/annotations/{id}",
 		needs: "annotation:write",
 	},
+	// Campaign links (§5.71): never deleted, since an address may be printed or posted.
+	{ id: "listLinks", method: "GET", path: "/v0/links", needs: "link:read" },
+	{ id: "createLink", method: "POST", path: "/v0/links", needs: "link:write" },
+	{ id: "link", method: "GET", path: "/v0/links/{id}", needs: "link:read" },
+	{ id: "updateLink", method: "PATCH", path: "/v0/links/{id}", needs: "link:write" },
 	{ id: "listNotebooks", method: "GET", path: "/v0/notebooks", needs: "notebook:read" },
 	{ id: "createNotebook", method: "POST", path: "/v0/notebooks", needs: "notebook:write" },
 	{ id: "notebook", method: "GET", path: "/v0/notebooks/{id}", needs: "notebook:read" },

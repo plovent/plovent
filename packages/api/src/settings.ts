@@ -38,6 +38,13 @@ import { type CurrencyCode, DEFAULT_BASE_CURRENCY, isCurrencyCode } from "@plove
 import type * as v from "valibot";
 import { invalid } from "./errors.ts";
 import { checkFilters } from "./filters.ts";
+import {
+	agentHostOf,
+	type LinksSettings,
+	linksSettingsChanged,
+	linksSettingsOf,
+	sitePathOf,
+} from "./linksettings.ts";
 import { type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
 import { type ProjectSettingsRequest, Question } from "./schema.ts";
 import { type SlotCheckSettings, slotCheckSettingsOf } from "./slotgates.ts";
@@ -146,6 +153,8 @@ export interface ProjectSettings {
 	slot_checks: SlotCheckSettings;
 	/** What an `attribution` question reads where it says nothing (§5.70). */
 	attribution: AttributionSettings;
+	/** Where the site serves campaign links, and the hosts agents' links may lead to (§5.71). */
+	links: LinksSettings;
 }
 
 /** An `attribution` question's defaults: the lookback in days, and the model its rows are ordered by. */
@@ -359,6 +368,7 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		agent_calls: agentCallsSettingsOf(stored.agent_calls),
 		slot_checks: slotCheckSettingsOf(stored.slot_checks),
 		attribution: attributionSettingsOf(stored.attribution),
+		links: linksSettingsOf(stored.links),
 	};
 }
 
@@ -428,6 +438,7 @@ type Change = v.InferOutput<typeof ProjectSettingsRequest>;
 export function checkSettings(change: Change, clock: Clock): void {
 	checkRevenueEvents(change);
 	checkReplaySettings(change);
+	checkLinksSettings(change);
 	if (change.test_account_filters) {
 		checkFilters(change.test_account_filters, "test_account_filters", clock, {
 			behavioral:
@@ -458,6 +469,32 @@ export function checkSettings(change: Change, clock: Clock): void {
 				pattern(value, typeof given === "string" ? at : `${at}[${k}]`);
 			}
 		}
+	}
+}
+
+/** The campaign links' settings sent (§5.71): each path a path, each host a host name, by its place. */
+function checkLinksSettings(change: Change): void {
+	const links = change.links;
+	if (!links) return;
+	const path = (value: string, at: string) => {
+		if (sitePathOf(value) !== null) return;
+		throw invalid(
+			"invalid_value",
+			`\`${at}\` is a path the site serves links under, such as \`/go\`: it starts with \`/\`, is not the root, holds no \`?\` or \`#\`, and is not under \`/_p\`. \`${value}\` is not one`,
+			at,
+		);
+	};
+	if (typeof links.site_path === "string") path(links.site_path, "links.site_path");
+	for (const [i, former] of (links.former_site_paths ?? []).entries()) {
+		path(former, `links.former_site_paths[${i}]`);
+	}
+	for (const [i, host] of (links.agent_hosts ?? []).entries()) {
+		if (agentHostOf(host) !== null) continue;
+		throw invalid(
+			"invalid_value",
+			`\`links.agent_hosts[${i}]\` is a host name, such as \`apps.apple.com\`, or \`*.\` and a host name for every name under it: no scheme, port or path, and never \`*\` alone. \`${host}\` is not one`,
+			`links.agent_hosts[${i}]`,
+		);
 	}
 }
 
@@ -539,6 +576,7 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 		attribution: change.attribution
 			? attributionSettingsOf({ ...kept.attribution, ...change.attribution })
 			: kept.attribution,
+		links: change.links ? linksSettingsChanged(kept.links, change.links) : kept.links,
 	};
 }
 
@@ -753,3 +791,5 @@ export function readsSettings(value: unknown): boolean {
 	if (record.math_property_revenue_currency !== undefined) return true;
 	return Object.values(record).some(readsSettings);
 }
+
+export { type LinksSettings, linksSettingsChanged, linksSettingsOf } from "./linksettings.ts";

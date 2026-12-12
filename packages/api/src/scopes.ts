@@ -80,6 +80,8 @@ export const SCOPES = [
 	"form:write",
 	"form_submission:read",
 	"slot_draft:write",
+	"link:read",
+	"link:write",
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -124,6 +126,7 @@ export const OAUTH_WRITES = [
 	"budget:write",
 	"error_tracking:write",
 	"form:write",
+	"link:write",
 ] as const satisfies readonly Scope[];
 
 /** What OAuth may grant: every read, and the writes it offers. */
@@ -225,6 +228,9 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 	"form:write": "Making, changing and turning off the site's forms",
 	"form_submission:read":
 		"What people wrote in the site's forms, exported, deleted and sent to destinations: names, emails and messages, never an agent's unless given by name",
+	"link:read": "The project's campaign links: where each leads and the tags it adds",
+	"link:write":
+		"Making, changing and archiving campaign links; a limited credential's lead only to the project's own hosts or those a person listed",
 	"slot_draft:write":
 		"Editing a slot's props by hand in the props editor, a person's signed in to the app: drafts that a person approves before any visitor sees them, images for them, and requests to the developer's agent; never launching, and never an agent's",
 };
@@ -293,6 +299,7 @@ const VIEWER: readonly Scope[] = [
 	"subscription:read",
 	"annotation:read",
 	"notebook:read",
+	"link:read",
 	"feature_flag:read",
 	"experiment:read",
 	"early_access_feature:read",
@@ -334,6 +341,7 @@ const BUILT: readonly Scope[] = [
 	"budget:write",
 	"release:write",
 	"form:write",
+	"link:write",
 	// A slot's props edited by hand, as drafts a person approves (§5.67).
 	"slot_draft:write",
 ];
@@ -424,6 +432,8 @@ export const PRESETS = {
 		// The site's forms, to build them with its pages: never what people wrote in them (§5.65).
 		"form:read",
 		"form:write",
+		// Campaign links, to its own hosts or those a person listed (§5.71).
+		"link:write",
 	],
 	/**
 	 * Changes a slot's props by hand in the props editor (§5.67), and reads

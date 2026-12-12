@@ -189,6 +189,7 @@ import {
 	budgetFloor,
 	budgetRaise,
 	DESTINATION_REVIEW,
+	foreignLinkHost,
 	notMadeByAgents,
 	quoted,
 	SHARE_REVIEW,
@@ -212,6 +213,8 @@ import * as routersApi from "./routers.ts";
 import * as adRoutingApi from "./adrouting.ts";
 import * as conversionsApi from "./conversions.ts";
 import * as formsApi from "./forms.ts";
+import * as linksApi from "./links.ts";
+import { hostAllowed, linksSettingsChanged, linksSettingsOf } from "./linksettings.ts";
 import * as seoCheck from "./seocheck.ts";
 import { checkAgentReadiness } from "./agentreadiness.ts";
 import * as globalHoldout from "./globalholdout.ts";
@@ -232,6 +235,7 @@ import {
 	type AlertView,
 	checkQuestionAt,
 	type LibraryClient,
+	type StoredLink,
 	type Writer,
 } from "@plovent/library";
 import {
@@ -2775,6 +2779,42 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		json(await subscriptionDeliveries(subscriptionsOf(a), a.id, a.url)),
 	subscriptionDelivery: async (a) =>
 		json(await subscriptionDeliveryAt(subscriptionsOf(a), a.id, a.ids[1] ?? "")),
+	// Campaign links (§5.71).
+	listLinks: async (a) =>
+		json(await linksApi.listLinks(libraryOf(a), a.url, await linkAddresses(a))),
+	createLink: async (a) => {
+		const input = linksApi.readNewLink(await readBody(a.request));
+		await refuseForeignLink(a, input.fields.url);
+		const link = await linksApi.createLink(libraryOf(a), input, libraryWriterOf(a));
+		await recordLink(a, "created", null, link);
+		return json(linksApi.linkJson(link, await linkAddresses(a)), 201);
+	},
+	link: async (a) =>
+		json(linksApi.linkJson(await linksApi.linkAt(libraryOf(a), a.id), await linkAddresses(a))),
+	updateLink: async (a) => {
+		const fields = linksApi.readLinkChange(await readBody(a.request));
+		if (isLimited(a.caller)) {
+			// One not there is the write's to answer, 404; a person's is asked of a person (§5.45).
+			const current = await linksApi.linkAt(libraryOf(a), a.id);
+			if (!current.agent_made) {
+				throw new agentWrites.PolicyRefusal(
+					notMadeByAgents(`the link \`${current.key}\``),
+					a.now(),
+				);
+			}
+			if (fields.url !== undefined && fields.url !== current.url) {
+				await refuseForeignLink(a, fields.url);
+			}
+		}
+		const { link, before } = await linksApi.updateLink(
+			libraryOf(a),
+			a.id,
+			fields,
+			libraryWriterOf(a),
+		);
+		if (linksApi.linkChanged(before, link)) await recordLink(a, "updated", before, link);
+		return json(linksApi.linkJson(link, await linkAddresses(a)));
+	},
 	listAnnotations: async (a) => json(await listAnnotations(libraryOf(a), a.url, clockOf(a))),
 	createAnnotation: async (a) =>
 		json(
@@ -4032,6 +4072,25 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 					}),
 				}
 			: {};
+		// Where links are served and whom agents may link to are full access's to say (§5.71): a
+		// limited credential listing a host would lead its links where it likes.
+		if (parsed.output.links && isLimited(a.caller)) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_no_limits",
+				detail: `The campaign links' settings are set with full access: this credential, on the \`${a.caller.template ?? "custom"}\` template, is limited, and may not change \`links\`.`,
+				attr: "links",
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
+		const linksKept = parsed.output.links
+			? {
+					links: linksSettingsChanged(
+						linksSettingsOf((await flagsOf(a).projectSettings()).links),
+						parsed.output.links,
+					),
+				}
+			: {};
 		// An attribution question's defaults only: each of the two replaces its own (§5.70).
 		const attributionKept = parsed.output.attribution
 			? {
@@ -4049,6 +4108,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				...callsKept,
 				...checksKept,
 				...attributionKept,
+				...linksKept,
 			},
 			a.now(),
 		);
@@ -4410,6 +4470,7 @@ async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Pro
 							alertName: alertNameOf(asked.options.library),
 							insightName: insightNameOf(asked.options.library),
 							dashboardName: dashboardNameOf(asked.options.library),
+							linkKey: linkKeyOf(asked.options.library),
 						}
 					: {}),
 			},
@@ -4445,6 +4506,12 @@ const dashboardNameOf =
 		/^[1-9][0-9]{0,14}$/.test(ref)
 			? ((await library.dashboard(Number(ref)))?.dashboard.name ?? null)
 			: null;
+
+/** A campaign link's key, by its id: what a change request about it is for. */
+const linkKeyOf =
+	(library: LibraryClient) =>
+	async (id: string): Promise<string | null> =>
+		(await linksApi.linkAt(library, id).catch(() => null))?.key ?? null;
 
 /** An internal event told to the asking project's internal destinations: a change request waiting (§5.45). */
 const notifyOf = (asked: Asked) => (event: InternalEvent) =>
@@ -5652,6 +5719,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			library: options.library !== undefined,
 			// The project's own skills (§5.44): kept in the library object. Plovent's own answer without it.
 			skills: options.library !== undefined,
+			// Campaign links (§5.71): kept in the library object.
+			links: options.library !== undefined,
 			// Each parked product (§3.12): offered, and its machinery bound.
 			batch_exports: options.batchExports !== undefined && on("batch_exports"),
 			warehouse: options.warehouse !== undefined && on("warehouse"),
@@ -6141,6 +6210,65 @@ async function refuseUnlessAgentMade(
 		notMadeByAgents(`the alert ${alert.name ? quoted(alert.name) : alert.id}`),
 		a.now(),
 	);
+}
+
+/**
+ * Where the project's campaign links answer (§5.71): the deployment's own
+ * address, under `PUBLIC_URL` or the request's origin, naming the project
+ * where the deployment serves several; and the site's own hosts, where the
+ * project says its Worker serves links (`links.site_path`).
+ */
+async function linkAddresses(a: Asked): Promise<linksApi.LinkAddresses> {
+	const origin = a.env.PUBLIC_URL?.replace(/\/+$/u, "") ?? new URL(a.request.url).origin;
+	const flags = a.options.flags;
+	const settings = flags ? linksSettingsOf((await flags.projectSettings()).links) : null;
+	const sitePath = settings?.site_path ?? null;
+	return {
+		origin,
+		project: a.project ? a.project.id : null,
+		sitePath,
+		siteHosts: sitePath === null ? [] : [...(await siteHosts(a))],
+	};
+}
+
+/**
+ * A limited credential's link to a host that is neither the project's own
+ * nor one a person listed (`links.agent_hosts`): asked of a person, `answer`
+ * making the change request (§5.71, §5.45). Full access links anywhere.
+ */
+async function refuseForeignLink(a: Asked, destination: string): Promise<void> {
+	if (!isLimited(a.caller)) return;
+	const host = new URL(destination).hostname;
+	const listed = linksSettingsOf((await flagsOf(a).projectSettings()).links).agent_hosts;
+	if (hostAllowed(host, listed) || hostAllowed(host, await siteHosts(a))) return;
+	throw new agentWrites.PolicyRefusal(foreignLinkHost(host), a.now());
+}
+
+/**
+ * A campaign link made or changed, in the project's activity record (§5.45)
+ * as `Link`, whoever did it: what it led to and added before, and after.
+ * Nothing where the flags object, which keeps the record, is not bound.
+ */
+async function recordLink(
+	a: Asked,
+	activity: "created" | "updated",
+	before: StoredLink | null,
+	after: StoredLink,
+): Promise<void> {
+	if (!a.options.flags?.recordActivity) return;
+	await a.options.flags.recordActivity({
+		at: a.now(),
+		scope: "Link",
+		item_id: after.id,
+		item_key: after.key,
+		activity,
+		note: agentWrites.noteOf(writesAsked(a)),
+		before: before ? linksApi.linkRecord(before) : null,
+		after: linksApi.linkRecord(after),
+		before_version: null,
+		after_version: null,
+		experiment_id: null,
+	});
 }
 
 /**

@@ -205,7 +205,9 @@ export interface Refused {
 		// A draft edited by hand in the props editor, launched only once a person approves it (§5.67).
 		| "slot_edit_review"
 		// A landing page made without a merge, made live only once a person approves it (§5.68).
-		| "page_publish_review";
+		| "page_publish_review"
+		// A campaign link to a host that is neither the project's nor one a person listed (§5.71).
+		| "agent_link_host";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -268,6 +270,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_generated_review: 9,
 	slot_edit_review: 9,
 	page_publish_review: 9,
+	agent_link_host: 9,
 	agent_share_review: 9,
 	agent_no_ship: 7,
 	agent_no_stop: 7,
@@ -530,7 +533,21 @@ export const budgetFloor = (to: number, floor: number): Refused => ({
 export const notMadeByAgents = (thing: string): Refused => ({
 	code: "agent_not_yours",
 	status: 403,
-	detail: `${capitalized(thing)} was made by a person, and a limited credential changes only the insights, dashboards and alerts limited credentials made: this change is made once a person with full access approves it, as a change request where the project has approvals on.`,
+	detail: `${capitalized(thing)} was made by a person, and a limited credential changes only the insights, dashboards, alerts and links limited credentials made: this change is made once a person with full access approves it, as a change request where the project has approvals on.`,
+});
+
+/**
+ * A campaign link a limited credential would point at a host that is neither
+ * the project's own nor one a person listed (API.md §5.71): a link is posted
+ * under the project's name and leads whoever follows it there, so an agent
+ * fooled by text planted in events cannot aim one at a page of its choosing.
+ * A person approves it, or lists the host for every link after.
+ */
+export const foreignLinkHost = (host: string): Refused => ({
+	code: "agent_link_host",
+	status: 403,
+	detail: `A limited credential's link leads only to the project's own hosts or one listed in \`links.agent_hosts\`, and \`${host}\` is neither: this link is made once a person with full access approves it, as a change request where the project has approvals on; or a person adds the host to \`links.agent_hosts\` (\`PATCH /v0/project/settings\`, with full access) for every link after.`,
+	extra: { host, setting: "links.agent_hosts" },
 });
 
 /**

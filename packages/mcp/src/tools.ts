@@ -2545,6 +2545,58 @@ const TOOLS_ALL: readonly Tool[] = [
 		outputSchema: answer("Annotation"),
 		request: (args) => ({ method: "POST", path: "/v0/annotations", body: args }),
 	},
+	{
+		name: "links",
+		title: "Campaign links",
+		description: `The project's campaign links (§5.71), newest first: a short \`key\` that redirects to \`url\`, adding the \`utm_*\` tags it holds; \`short_urls\` are the addresses to share. \`search\` matches the key, the destination and the note; \`archived: true\` lists archived ones too, which still redirect. ${WRITTEN_BY_THE_PROJECT}`,
+		scopes: ["link:read"],
+		feature: "library",
+		inputSchema: parameters("/v0/links"),
+		outputSchema: answer("LinkList"),
+		request: (args) => ({ method: "GET", path: "/v0/links", query: query(args) }),
+	},
+	folded({
+		name: "save_link",
+		title: "Save a campaign link",
+		description:
+			"Make a campaign link, or with `id` change one (§5.71). `url` is a whole `https:` address; each `utm_*` is added to it on redirect where it names none; `key` is made when left out and never changes. No delete: `archived: true` hides one, and it still redirects. A limited credential links only to the project's own hosts or those in `links.agent_hosts`, and changes only links limited credentials made: anything else is asked of a person. Share the `short_urls` answered.",
+		scopes: ["link:write"],
+		feature: "library",
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		by: "action",
+		pick: (args) => (args.id === undefined ? "create" : "update"),
+		shared: {
+			url: { type: "string", description: "Where it leads: `https://…`" },
+			utm_source: { type: ["string", "null"] },
+			utm_medium: { type: ["string", "null"] },
+			utm_campaign: { type: ["string", "null"] },
+			utm_term: { type: ["string", "null"] },
+			utm_content: { type: ["string", "null"] },
+			note: { type: ["string", "null"], description: "What it is for, for the team" },
+		},
+		operations: {
+			create: {
+				properties: {
+					key: { type: "string", description: "Lower-case letters, digits, `-`, `_`" },
+				},
+				required: ["url"],
+				outputSchema: answer("Link"),
+				request: ({ action: _action, ...body }) => ({ method: "POST", path: "/v0/links", body }),
+			},
+			update: {
+				properties: { id: { type: "string" }, archived: { type: "boolean" } },
+				required: ["id"],
+				outputSchema: answer("Link"),
+				request: ({ action: _action, id, ...body }) => ({
+					method: "PATCH",
+					path: `/v0/links/${encodeURIComponent(String(id))}`,
+					body,
+				}),
+			},
+		},
+	}),
 	folded({
 		name: "notebooks",
 		title: "Notebooks",

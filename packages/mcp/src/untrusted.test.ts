@@ -285,6 +285,9 @@ describe("no writing tool", () => {
 		// before anything is sent (API.md §5.25): never a limited credential's to aim alone.
 		// `preview_url`'s `url` is the site's page its link is made from, given back with the
 		// token in its query: never fetched, never sent to (§5.46).
+		// `save_link`'s `url` is where a campaign link leads, never fetched: a limited
+		// credential's is one of the project's own hosts or one a person listed
+		// (`links.agent_hosts`), any other asked of a person (§5.71).
 		// Any other such field is a new path to review.
 		const RISKY =
 			/^(url|urls|webhook|hook|email|emails|recipient|recipients|address|addresses|payload|payloads|script|html|code|template|hog|inputs|destination|destinations)$/i;
@@ -293,6 +296,7 @@ describe("no writing tool", () => {
 				!/\.links(\.|$)/.test(field) &&
 				!/^create_alert\.destinations(\.|$)/.test(field) &&
 				field !== "preview_url.url" &&
+				field !== "save_link.url" &&
 				(field.split(".").pop() ?? "").split("_").some((word) => RISKY.test(word)),
 		);
 		expect(risky).toEqual([]);

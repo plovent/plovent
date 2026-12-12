@@ -166,6 +166,7 @@ describe("the project's settings", () => {
 				agent_calls: AGENT_CALLS_DEFAULTS,
 				slot_checks: { render: true, renders_per_day: 50, vision: false },
 				attribution: { window_days: 90, model: "last_touch" },
+				links: { site_path: null, former_site_paths: [], agent_hosts: [] },
 			},
 		});
 	});
@@ -203,6 +204,7 @@ describe("the project's settings", () => {
 			agent_calls: AGENT_CALLS_DEFAULTS,
 			slot_checks: { render: true, renders_per_day: 50, vision: false },
 			attribution: { window_days: 90, model: "last_touch" },
+			links: { site_path: null, former_site_paths: [], agent_hosts: [] },
 		});
 		const cleaning = [{ regex: "\\/user\\/\\d+", alias: "/user/:id" }];
 		await call("PATCH", "/v0/project/settings", { path_cleaning_filters: cleaning });
@@ -244,6 +246,7 @@ describe("the project's settings", () => {
 			agent_calls: AGENT_CALLS_DEFAULTS,
 			slot_checks: { render: true, renders_per_day: 50, vision: false },
 			attribution: { window_days: 90, model: "last_touch" },
+			links: { site_path: null, former_site_paths: [], agent_hosts: [] },
 		});
 		await call("PATCH", "/v0/project/settings", { test_account_filters: [] });
 		expect((await call("GET", "/v0/project/settings")).body).toMatchObject({

@@ -15,6 +15,7 @@ import { DASHBOARD_TABLES } from "./dashboards.ts";
 import { DEFINITION_TABLES } from "./definitions.ts";
 import { ENDPOINT_TABLES } from "./endpoints.ts";
 import { INSIGHT_TABLES } from "./insights.ts";
+import { LINK_TABLES } from "./links.ts";
 import { NOTEBOOK_TABLES } from "./notebooks.ts";
 import { PLAYLIST_TABLES } from "./playlists.ts";
 import { PRINCIPAL_TABLES } from "./principals.ts";
@@ -138,6 +139,8 @@ export const MIGRATIONS: readonly Migration[] = [
 		name: "alert_firing_started",
 		statements: ["ALTER TABLE alerts ADD COLUMN firing_started_at INTEGER"],
 	},
+	// Campaign links: a key that redirects to a destination, with its campaign tags (API.md §5.71).
+	{ version: 22, name: "links", statements: LINK_TABLES },
 ];
 
 /**

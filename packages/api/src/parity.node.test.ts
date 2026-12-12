@@ -235,6 +235,8 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/subscriptions/{id}/deliveries/{delivery}": "a delivery",
 	"/v0/annotations": "annotations, kept in the library object (API.md §5.30): read no event",
 	"/v0/annotations/{id}": "an annotation",
+	"/v0/links": "campaign links, kept in the library object (API.md §5.71): read no event",
+	"/v0/links/{id}": "a campaign link",
 	"/v0/notebooks": "notebooks, kept in the library object (API.md §5.31): read no event",
 	"/v0/notebooks/{id}": "a notebook's markdown",
 	"/v0/notebooks/{id}/revisions": "a notebook's revisions",

@@ -79,6 +79,15 @@ import {
 	type StoredAnnotation,
 } from "./annotations.ts";
 import {
+	type LinkChange,
+	type LinkChanged,
+	type LinkOutcome,
+	type LinkQuery,
+	Links,
+	type NewLink,
+	type StoredLink,
+} from "./links.ts";
+import {
 	Definitions,
 	type EventDefinitionChange,
 	type EventDefinitionOutcome,
@@ -354,6 +363,8 @@ export class Library {
 	readonly agents: AgentRecord;
 	/** Who wrote here, by id and label (API.md §5.51). */
 	readonly principals: Principals;
+	/** Campaign links (API.md §5.71). */
+	readonly links: Links;
 	private readonly transact: Transact;
 
 	constructor(sql: Sql, options: { transact?: Transact; now?: number } = {}) {
@@ -362,6 +373,7 @@ export class Library {
 		this.insights = new InsightsState(sql);
 		this.dashboards = new DashboardsState(sql);
 		this.annotations = new Annotations(sql, this.transact, this.insights, this.dashboards);
+		this.links = new Links(sql, this.transact);
 		this.notebooks = new Notebooks(sql, this.transact);
 		this.playlists = new Playlists(sql, this.transact);
 		this.alerts = new AlertBook(sql, this.transact, this.insights);
@@ -1255,6 +1267,23 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		return this.of(project).sharing.unlocks(shareId, sessionHash, now);
 	}
 
+	// Campaign links (API.md §5.71).
+	createLink(project: string, input: NewLink) {
+		return this.of(project).links.create(input);
+	}
+	link(project: string, id: string) {
+		return this.of(project).links.get(id);
+	}
+	linkByKey(project: string, key: string) {
+		return this.of(project).links.byKey(key);
+	}
+	updateLink(project: string, id: string, change: LinkChange) {
+		return this.of(project).links.update(id, change);
+	}
+	listLinks(project: string, query: LinkQuery) {
+		return this.of(project).links.list(query);
+	}
+
 	// Annotations, notebooks and recording playlists (API.md §5.30 to §5.32).
 	createAnnotation(project: string, input: NewAnnotation) {
 		return this.of(project).annotations.create(input);
@@ -1781,6 +1810,9 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			this.prototype.shareUnlocked,
 			this.prototype.annotation,
 			this.prototype.listAnnotations,
+			this.prototype.link,
+			this.prototype.linkByKey,
+			this.prototype.listLinks,
 			this.prototype.notebook,
 			this.prototype.listNotebooks,
 			this.prototype.notebookRevisions,
@@ -1919,6 +1951,16 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			),
 		shareUnlocked: (shareId: number, sessionHash: string, now: number) =>
 			answered<boolean>(stub().shareUnlocked(project, shareId, sessionHash, now)),
+		createLink: (input: NewLink) =>
+			answered<LinkOutcome>(stub().createLink(project, structuredClone(input))),
+		link: (id: string) => answered<StoredLink | null>(stub().link(project, id)),
+		linkByKey: (key: string) => answered<StoredLink | null>(stub().linkByKey(project, key)),
+		updateLink: (id: string, change: LinkChange) =>
+			answered<LinkChanged | null>(stub().updateLink(project, id, structuredClone(change))),
+		listLinks: (query: LinkQuery) =>
+			answered<{ links: StoredLink[]; has_more: boolean }>(
+				stub().listLinks(project, structuredClone(query)),
+			),
 		createAnnotation: (input: NewAnnotation) =>
 			answered<AnnotationOutcome>(stub().createAnnotation(project, structuredClone(input))),
 		annotation: (id: number) => answered<StoredAnnotation | null>(stub().annotation(project, id)),

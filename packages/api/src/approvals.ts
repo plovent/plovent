@@ -120,6 +120,8 @@ export interface Escalation {
 	insightName?: (ref: string) => Promise<string | null>;
 	/** A dashboard's name, by its id: what a request about it is for. */
 	dashboardName?: (ref: string) => Promise<string | null>;
+	/** A campaign link's key, by its id: what a request about it is for. */
+	linkKey?: (id: string) => Promise<string | null>;
 	/**
 	 * The request told to the project's internal destinations, as
 	 * `$change_request_created` (§5.45): those hearing it, an email or a chat
@@ -868,6 +870,19 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 	refreshDashboardSharing: dashboardAsked,
 	createDashboardSharePassword: dashboardAsked,
 	deleteDashboardSharePassword: dashboardAsked,
+	// A limited credential's campaign link to a host no one listed, or its change to a person's (§5.71).
+	createLink: async (_e, body) => ({
+		scope: "Link",
+		item_id: null,
+		item_key: typeof body.key === "string" && body.key !== "" ? body.key : "a new link",
+		version: null,
+	}),
+	updateLink: async (e) => ({
+		scope: "Link",
+		item_id: e.id,
+		item_key: (await e.linkKey?.(e.id).catch(() => null)) || `link ${e.id}`,
+		version: null,
+	}),
 };
 
 /**
@@ -916,7 +931,8 @@ export type RequestScope =
 	| "dashboard:write"
 	| "alert:write"
 	| "budget:write"
-	| "error_tracking:write";
+	| "error_tracking:write"
+	| "link:write";
 
 /** What each operation a request makes again needs, where it is not its object's scope's. */
 const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
@@ -956,7 +972,9 @@ function scopeNeeded(request: Pick<ChangeRequest, "operation" | "scope">): Reque
 								? "dashboard:write"
 								: request.scope === "Alert"
 									? "alert:write"
-									: "experiment:write")
+									: request.scope === "Link"
+										? "link:write"
+										: "experiment:write")
 	);
 }
 
@@ -1673,11 +1691,12 @@ export async function listRequests(a: ApprovalsAsked): Promise<Response> {
 		scope !== "Insight" &&
 		scope !== "Dashboard" &&
 		scope !== "Alert" &&
-		scope !== "Project"
+		scope !== "Project" &&
+		scope !== "Link"
 	) {
 		throw invalid(
 			"invalid_choice",
-			"`scope` is FeatureFlag, Experiment, Cohort, Skill, Destination, Insight, Dashboard, Alert or Project",
+			"`scope` is FeatureFlag, Experiment, Cohort, Skill, Destination, Insight, Dashboard, Alert, Project or Link",
 			"scope",
 		);
 	}
@@ -1919,7 +1938,9 @@ async function standing(
 		request.scope === "Insight" ||
 		request.scope === "Dashboard" ||
 		request.scope === "Alert" ||
-		request.scope === "Project"
+		request.scope === "Project" ||
+		// A link keeps no version either: its call, made again, changes it as it then is.
+		request.scope === "Link"
 	)
 		return { version: request.version };
 	// A flag whole, for the rules it holds: whose bandits may have written it since.

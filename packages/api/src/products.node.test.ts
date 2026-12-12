@@ -84,6 +84,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"forms",
 	// Ad accounts (§5.64): the warehouse's ad tables, unparked for the loop's acquisition pages.
 	"ad_accounts",
+	// Campaign links (§5.71): where the loop's pages' visitors come by, read in attribution.
+	"links",
 	// The brand pack slot variants are held to (§5.53): the slots' own.
 	"brand",
 	// A flag's graduation's code references and stale flags (§5.54): the flags' own.
