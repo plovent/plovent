@@ -318,6 +318,20 @@ export interface ServerOptions {
 	 * the project's `links.site_path` to the same path. Default off.
 	 */
 	links?: boolean | { path?: string; former?: string[] };
+	/**
+	 * Each page the site's server serves counted at the deployment as a plain
+	 * number by page, day and country, for everyone, with nothing of the
+	 * visitor kept (`@plovent/worker`'s `servedPages`, API.md §5.46). `false`
+	 * to count none. On unless set.
+	 */
+	servedPages?: boolean;
+	/**
+	 * What search engines' crawlers were answered, and the pages not found
+	 * people navigated to, counted at the deployment beside the pages served
+	 * (`@plovent/worker`'s `crawls`, API.md §5.49). `false` to count neither.
+	 * On wherever `servedPages` is.
+	 */
+	crawls?: boolean;
 }
 
 /** The first-party path as named, whether or not capture is served there: `/_p` unless said, as forms are posted below. */
@@ -791,6 +805,10 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			...(serverOptions.firstParty !== undefined ? { firstParty: serverOptions.firstParty } : {}),
 			...(serverOptions.markdown !== undefined ? { markdown: serverOptions.markdown } : {}),
 			...(serverOptions.links !== undefined ? { links: serverOptions.links } : {}),
+			...(serverOptions.servedPages !== undefined
+				? { servedPages: serverOptions.servedPages }
+				: {}),
+			...(serverOptions.crawls !== undefined ? { crawls: serverOptions.crawls } : {}),
 			// The site's tools for agents, over MCP, where the site offers them.
 			...(siteTools && siteTools.mcp !== false
 				? {

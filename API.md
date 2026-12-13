@@ -13579,7 +13579,8 @@ two counters sees it, chosen by host with nothing to set: the site's own
 Worker, or else Cloudflare, which serves it:
 
 - **Counted by `@plovent/worker`** (`servedPages`, on unless `false`, where
-  the Worker has a way to the deployment): each page that is a page view
+  the Worker has a way to the deployment; `server: { servedPages }` in
+  `@plovent/vite` and `@plovent/astro`): each page that is a page view
   (`wantsPageview`: a `GET` for the page itself, 2xx HTML, not a frame, a
   prefetch or a prerender) is posted, after the response, to
   `POST /posthog/served` as `{"api_key", "host", "path"}`: the path without
@@ -14741,7 +14742,8 @@ it, and Cloudflare's own Markdown for Agents keeps its count in the zone's
 point beside agents' requests, what search engines' crawlers were answered
 and the pages not found people navigated to, neither of which a site's
 capture ever sees. Its option `crawls` (`false` counts neither; on wherever
-`servedPages` is) does it where the fetch handler is wrapped
+`servedPages` is; `server: { crawls }` in `@plovent/vite` and
+`@plovent/astro`) does it where the fetch handler is wrapped
 (`serveForAgents`), once, as that sees every request the Worker answers,
 else in `handle`.
 

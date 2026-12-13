@@ -394,6 +394,10 @@ export interface ServerConfig {
 	pageviews?: "beacon" | "requests";
 	/** Campaign links followed on the site's own address: `@plovent/worker`'s `links`. */
 	links?: boolean | { path?: string; former?: string[] };
+	/** Each page served counted at the deployment: `@plovent/worker`'s `servedPages`. */
+	servedPages?: boolean;
+	/** What search crawlers were answered, and pages not found: `@plovent/worker`'s `crawls`. */
+	crawls?: boolean;
 }
 
 /** What `virtual:plovent/server` gives a server's build besides its configuration: its slots. */

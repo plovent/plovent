@@ -73,4 +73,16 @@ describe("the site's server's configuration", () => {
 			former: ["/go"],
 		});
 	});
+
+	it("carries pages served and search crawls turned off where the site says, and neither where it does not", async () => {
+		const unset = await serverConfigOf();
+		expect(unset).not.toHaveProperty("servedPages");
+		expect(unset).not.toHaveProperty("crawls");
+		expect(await serverConfigOf({ crawls: false })).toMatchObject({ crawls: false });
+		expect(await serverConfigOf({ crawls: false })).not.toHaveProperty("servedPages");
+		expect(await serverConfigOf({ servedPages: false, crawls: true })).toMatchObject({
+			servedPages: false,
+			crawls: true,
+		});
+	});
 });

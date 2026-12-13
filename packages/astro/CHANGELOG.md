@@ -8,6 +8,9 @@
   in a production build alone. It warns and never fails the build unless
   `seo: { strict: true }`; `seo: false` turns it off. Pages with `prerender = false` are not
   seen.
+- **Pages served and search crawls can be turned off:** `server: { servedPages: false }` and
+  `server: { crawls: false }` reach the middleware and the Worker's entry through
+  `@plovent/vite`. Both on unless set, as before.
 
 ## 0.2.1
 

@@ -149,7 +149,9 @@ Other options:
   or `"server"`;
   `server.serverTiming: false` names no Ray ID, nor Plovent's step;
   `server.binding`: a service binding's name, which the site's server asks
-  the deployment through (below).
+  the deployment through (below); `server.servedPages: false` counts no
+  page served, and `server.crawls: false` neither what search engines'
+  crawlers were answered nor the pages not found (below).
 - `sourcemaps: false`: leave the build's maps alone.
 - `sourcemaps.deleteAfterUpload`: delete the maps once the upload is done,
   whether it succeeded or not, so a failed upload never leaves them to be
@@ -319,6 +321,17 @@ and counts the click. `links: { path: "/r", former: ["/go"] }` names the
 path, and every path the site answered under before, so a changed path
 breaks no link already shared. Set the project's `links.site_path` to the
 same path. Off unless set.
+
+### Pages served and search crawlers
+
+The site's server counts each page it serves at the deployment as a plain
+number by page, day and country, with nothing of the visitor
+(`@plovent/worker`'s `servedPages`, read back as the Overview's "Pages
+served, everyone"), and beside it what search engines' crawlers were
+answered and the pages not found people navigated to (`crawls`, read on
+the Search page's Crawlers tab). Both are on; `server: { crawls: false }`
+counts no crawl or page not found, and `server: { servedPages: false }`
+counts none of them.
 
 ### Agents: Markdown and `llms.txt`
 
@@ -946,7 +959,7 @@ an unchanged chunk is one set across releases.
 
 - `virtual:plovent/server` — the site's server's `@plovent/worker` options,
   from the build: `{ projectToken, host, release, bootstrap, serverTiming,
-  binding, firstParty, consent, pageviews, links }`, or null in the client and with
+  binding, firstParty, consent, pageviews, links, servedPages, crawls }`, or null in the client and with
   `server: false`. The public token only: never the API token.
 - `virtual:plovent/consent` — the banner, `<plovent-consent>`
   (`defineConsentElement`, `mountConsent`, `openConsent`), and `options`, the

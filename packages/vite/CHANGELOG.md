@@ -9,6 +9,9 @@
   parse, or a title another page has, each kind counted with its first five pages. It warns
   and never fails the build unless `seo: { strict: true }`; `seo: false` turns it off. Pages
   rendered on each request are not seen.
+- **Pages served and search crawls can be turned off:** `server: { servedPages: false }` and
+  `server: { crawls: false }` are passed to `@plovent/worker`, which counts no page served, or no
+  crawl and page not found. Both on unless set, as before.
 
 ## 0.2.1
 

@@ -218,7 +218,7 @@ The Worker also counts **pages not found** that people navigated to (404 or 410)
 
 The Search page's **Crawlers** tab shows, over the range: findings first ("Googlebot got 404 on /old-pricing 37 times", noindex served to a crawler on a page your sitemap lists, broken links on your own pages), then each crawler with its requests, errors, redirects and noindex, then each path with its latest status, canonical and noindex, marked when the site audit found it in your sitemaps, then the pages not found and where they were linked from. Agents ask with the `crawler_view` MCP tool, or `{ "kind": "crawls" }` on `POST /v0/query`.
 
-To count neither, set `crawls: false` in the Worker's options; `servedPages: false` turns it off too. Only requests that reach the Worker are counted: a file served from your static assets first never does, unless `run_worker_first` names it.
+To count neither, set `crawls: false` in the Worker's options, or `server: { crawls: false }` in the Vite plugin's or the Astro integration's; `servedPages: false` turns it off too. Only requests that reach the Worker are counted: a file served from your static assets first never does, unless `run_worker_first` names it.
 
 ## At build time [#build]
 

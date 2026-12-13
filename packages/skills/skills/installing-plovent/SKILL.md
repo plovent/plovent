@@ -398,7 +398,7 @@ Options: `server: false` for none of it; `server: { bootstrap: false }` for
 no flags in pages, or `{ bootstrap: { timeoutMs, flagKeys } }` to wait more
 or less than 150 ms or ask for fewer; `server: { serverTiming: false }` for
 no `Server-Timing`; `server: { links: true }` to follow the project's campaign links at the
-site's own `/go/<key>` (off unless set; the project's `links.site_path` set to the same path).
+site's own `/go/<key>` (off unless set; the project's `links.site_path` set to the same path); `server: { servedPages: false }` or `{ crawls: false }` to count no page served, or no search crawl and page not found.
 In the client, `capture: { tracing: false }` sends no headers and
 `capture: { cookie: false }` keeps no cookie; without them the server knows
 no one.
