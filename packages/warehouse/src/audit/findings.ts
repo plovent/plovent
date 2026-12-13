@@ -19,6 +19,12 @@
  *   Google no longer shows;
  * - `hreflang_no_return`: an `hreflang` link to a fetched page that links
  *   no way back;
+ * - of Google's own index status, where URL Inspection was asked (each
+ *   URL's latest inspection of the last 14 days): `not_indexed`, with
+ *   Google's coverage state for why; `unknown_to_google`, a sitemap URL
+ *   Google has never seen; `google_canonical_elsewhere`, Google choosing
+ *   another canonical than the page names (or than itself, naming none);
+ *   `rich_result_invalid`, a rich result Google reports an error in;
  * - `sitemap_unreadable`, `sitemap_too_many_urls`, `sitemap_too_large`.
  */
 
@@ -56,6 +62,36 @@ export interface AuditPageRow {
 	truncated: boolean;
 }
 
+/** A rich result Google detected on a page, as `search_url_inspection` keeps it. */
+export interface InspectedRich {
+	type: string;
+	items: Array<{ name: string | null; issues: Array<{ message: string; severity: string }> }>;
+}
+
+/** A row of `search_url_inspection`, as read. */
+export interface InspectionRow {
+	date: string;
+	url: string;
+	property: string;
+	inspected_at: number;
+	reason: string | null;
+	audit_sitemap: string | null;
+	verdict: string | null;
+	coverage_state: string | null;
+	indexing_state: string | null;
+	robots_txt_state: string | null;
+	page_fetch_state: string | null;
+	google_canonical: string | null;
+	user_canonical: string | null;
+	last_crawl_time: number | null;
+	crawled_as: string | null;
+	google_sitemaps: string[];
+	rich_results_verdict: string | null;
+	rich_results: InspectedRich[];
+	inspection_link: string | null;
+	error: string | null;
+}
+
 /** A row of `site_audit_sitemaps`, as read. */
 export interface AuditSitemapRow {
 	date: string;
@@ -87,6 +123,10 @@ export const AUDIT_FINDING_KINDS = [
 	"rich_result_missing",
 	"rich_result_retired",
 	"hreflang_no_return",
+	"not_indexed",
+	"unknown_to_google",
+	"google_canonical_elsewhere",
+	"rich_result_invalid",
 	"sitemap_unreadable",
 	"sitemap_too_many_urls",
 	"sitemap_too_large",
@@ -186,6 +226,26 @@ const SAID: Record<AuditFindingKind, { severity: AuditSeverity; title: string; f
 		title: "hreflang links with no link back",
 		fix: "Each page an `hreflang` link names must link back to the page: add the return link there.",
 	},
+	not_indexed: {
+		severity: "error",
+		title: "Pages Google has not indexed",
+		fix: "Read Google's reason (its coverage state, beside each URL) and mend what it names; then ask Google to index the page again in Search Console's URL Inspection.",
+	},
+	unknown_to_google: {
+		severity: "warning",
+		title: "Sitemap URLs unknown to Google",
+		fix: "Submit the sitemap in Search Console (Sitemaps), and link the page from pages Google already knows.",
+	},
+	google_canonical_elsewhere: {
+		severity: "warning",
+		title: "Pages Google chose another canonical for",
+		fix: "Google indexes the other URL in the page's place. Point the page's `rel=canonical`, internal links, redirects and sitemap at one URL, or make the page's content its own.",
+	},
+	rich_result_invalid: {
+		severity: "error",
+		title: "Rich results Google reports invalid",
+		fix: "Fix the errors Google names in the page's structured data: an item with an error can't show as a rich result.",
+	},
 	sitemap_unreadable: {
 		severity: "error",
 		title: "Sitemaps that couldn't be read",
@@ -236,10 +296,18 @@ const indexable = (row: AuditPageRow) =>
 
 const quoted = (text: string) => `"${text.length > 80 ? `${text.slice(0, 77)}…` : text}"`;
 
-/** The findings of the rows given: each URL's latest page row, and the latest sitemaps. */
+/** Whether a coverage state says Google has never seen the URL (read 2026-12-13: "URL is unknown to Google"). */
+export const unknownToGoogle = (coverage: string | null) =>
+	coverage !== null && /unknown to google/iu.test(coverage);
+
+/**
+ * The findings of the rows given: each URL's latest page row, the latest
+ * sitemaps, and each URL's latest URL Inspection.
+ */
 export function auditFindings(
 	pages: readonly AuditPageRow[],
 	sitemaps: readonly AuditSitemapRow[],
+	inspections: readonly InspectionRow[] = [],
 ): AuditFinding[] {
 	const found = new Map<AuditFindingKind, Array<{ url: string; detail: string | null }>>();
 	const add = (kind: AuditFindingKind, url: string, detail: string | null = null) => {
@@ -322,6 +390,39 @@ export function auditFindings(
 			if (!back.some((one) => sameUrl(one.href, url)))
 				add("hreflang_no_return", url, `${link.href} (${link.lang}) links no way back`);
 		}
+	}
+
+	// Google's own index status, as URL Inspection said it.
+	for (const row of inspections) {
+		if (row.error) continue;
+		const coverage = row.coverage_state;
+		if (unknownToGoogle(coverage)) {
+			if (row.audit_sitemap) add("unknown_to_google", row.url, coverage);
+			else add("not_indexed", row.url, coverage);
+		} else if (row.verdict === "FAIL" || row.verdict === "NEUTRAL") {
+			add("not_indexed", row.url, coverage ?? row.verdict);
+		}
+		const own = row.user_canonical ?? row.url;
+		if (row.google_canonical && !sameUrl(row.google_canonical, own))
+			add(
+				"google_canonical_elsewhere",
+				row.url,
+				`Google chose ${row.google_canonical}; the page names ${row.user_canonical ?? "none, so itself"}`,
+			);
+		const errors = row.rich_results.flatMap((rich) =>
+			rich.items.flatMap((item) =>
+				item.issues
+					.filter((issue) => issue.severity === "ERROR")
+					.map((issue) => `${rich.type}${item.name ? ` "${item.name}"` : ""}: ${issue.message}`),
+			),
+		);
+		if (errors.length > 0) add("rich_result_invalid", row.url, errors.join("; "));
+		else if (row.rich_results_verdict === "FAIL")
+			add(
+				"rich_result_invalid",
+				row.url,
+				row.rich_results.map((rich) => rich.type).join(", ") || "Google's verdict: invalid",
+			);
 	}
 
 	for (const sitemap of sitemaps) {
@@ -409,6 +510,43 @@ export function auditPageRowOf(row: Record<string, unknown>): AuditPageRow {
 		hreflang: list<{ lang: string; href: string }>(row.hreflang),
 		bytes: number(row.bytes),
 		truncated: flag(row.truncated),
+	};
+}
+
+/** Each URL's latest inspection: the one made last. */
+export function latestInspections(rows: readonly InspectionRow[]): InspectionRow[] {
+	const latest = new Map<string, InspectionRow>();
+	for (const row of rows) {
+		const kept = latest.get(row.url);
+		if (!kept || row.inspected_at > kept.inspected_at) latest.set(row.url, row);
+	}
+	return [...latest.values()].sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
+}
+
+/** A `search_url_inspection` row as SQL answers it, its lists read from their JSON. */
+export function inspectionRowFrom(row: Record<string, unknown>): InspectionRow {
+	const crawled = row.last_crawl_time;
+	return {
+		date: text(row.date) ?? "",
+		url: text(row.url) ?? "",
+		property: text(row.property) ?? "",
+		inspected_at: instant(row.inspected_at),
+		reason: text(row.reason),
+		audit_sitemap: text(row.audit_sitemap),
+		verdict: text(row.verdict),
+		coverage_state: text(row.coverage_state),
+		indexing_state: text(row.indexing_state),
+		robots_txt_state: text(row.robots_txt_state),
+		page_fetch_state: text(row.page_fetch_state),
+		google_canonical: text(row.google_canonical),
+		user_canonical: text(row.user_canonical),
+		last_crawl_time: crawled === null || crawled === undefined ? null : instant(crawled) || null,
+		crawled_as: text(row.crawled_as),
+		google_sitemaps: list<string>(row.google_sitemaps),
+		rich_results_verdict: text(row.rich_results_verdict),
+		rich_results: list<InspectedRich>(row.rich_results),
+		inspection_link: text(row.inspection_link),
+		error: text(row.error),
 	};
 }
 

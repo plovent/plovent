@@ -7,6 +7,7 @@
 import type { AdsDO } from "../ads/object.ts";
 import type {
 	NewSearchConnection,
+	SearchPageDay,
 	SearchConnectionChange,
 	SearchNotStarted,
 	SearchRunContext,
@@ -51,6 +52,8 @@ export function objectSearchConsole(namespace: DurableObjectNamespace<AdsDO>, pr
 			answered<SearchRun | null>(stub().searchFinishRun(project, runId, structuredClone(outcome))),
 		tablesMade: (kinds: SearchTableKind[]) =>
 			answered<undefined>(stub().searchTablesMade(project, kinds)),
+		pageImpressions: (runId: string, days: SearchPageDay[]) =>
+			answered<undefined>(stub().searchPageImpressions(project, runId, structuredClone(days))),
 	};
 }
 

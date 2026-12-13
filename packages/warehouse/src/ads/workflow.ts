@@ -84,6 +84,20 @@ export function adReadWorkflow<Env extends AdReadEnv>(
 						fetch: fetcher(this.env),
 						now: Date.now,
 						target,
+						// URL Inspection asks Google with a Search Console connection's own key.
+						...(ENCRYPTION_KEY
+							? {
+									inspection: {
+										credential: (connection: { id: string; sealed: string }) =>
+											opened<GoogleServiceAccount>(
+												connection.sealed,
+												searchSealedFor(params.project, connection.id),
+											),
+										fetch: fetcher(this.env),
+										wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+									},
+								}
+							: {}),
 					},
 					{ ...params, source: "site_audit" },
 				);

@@ -211,6 +211,7 @@ async function setup(options: { test?: SearchTest | null; readThrough?: string }
 			active: async (run) => consoles.active(run),
 			finishRun: async (run, outcome) => consoles.finishRun(run, outcome),
 			tablesMade: async (kinds) => consoles.tablesMade(kinds),
+			pageImpressions: async (run, days) => consoles.pageImpressions(run, days),
 		},
 		credential: async () => credential,
 		fetch: fetcher,
@@ -452,6 +453,40 @@ describe.skipIf(!hasIceberg)("a read, into the tables", () => {
 		expect(p.table("ai_by_date", "date", "date").map((r) => r.date)).toEqual([d1]);
 	});
 });
+
+describe.skipIf(!hasIceberg)(
+	"web's pages by impressions, for the site audit's URL Inspection",
+	() => {
+		it("are kept by property and day from each by-page read, AI Overviews' never, summed over 28 days", async () => {
+			const p = await setup({ test: null, readThrough: shiftDay(TODAY, -4) });
+			await p.consoles.syncNow(p.connection.id, "admin");
+			await runSearchRead(
+				steps().steps,
+				p.deps(fakeConsole().fetch),
+				p.started[0] as SearchReadParams,
+			);
+			// Two days of /shoes at 150; AI Overviews' /guide not among them.
+			expect(p.consoles.state.topPages([PROPERTY], 10)).toEqual([
+				{ property: PROPERTY, page: "https://example.com/shoes", impressions: 300 },
+			]);
+			// A day read again replaces its count; a day 28 days before the latest is dropped.
+			const state = p.consoles.state;
+			state.putPageImpressions(PROPERTY, shiftDay(TODAY, -3), [["https://example.com/shoes", 10]]);
+			state.putPageImpressions(PROPERTY, shiftDay(TODAY, 24), [["https://example.com/new", 5]]);
+			expect(state.topPages([PROPERTY], 10)).toEqual([
+				{ property: PROPERTY, page: "https://example.com/shoes", impressions: 10 },
+				{ property: PROPERTY, page: "https://example.com/new", impressions: 5 },
+			]);
+			state.putPageImpressions(PROPERTY, shiftDay(TODAY, 25), [["https://example.com/new", 1]]);
+			expect(state.topPages([PROPERTY], 10)).toEqual([
+				{ property: PROPERTY, page: "https://example.com/new", impressions: 6 },
+			]);
+			// Disconnected: forgotten.
+			p.consoles.remove(p.connection.id);
+			expect(state.topPages([PROPERTY], 10)).toEqual([]);
+		});
+	},
+);
 
 describe("a read that stops part way", () => {
 	it("defers on the day's quota, keeps what it read through, and the next takes up from there", async () => {

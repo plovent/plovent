@@ -6,10 +6,16 @@
  * once a UTC day from `AUDIT_HOUR_UTC`, never without a host; robots.txt's
  * sitemaps and indexes walked; only the project's own hosts fetched, as
  * `PloventAudit`, one page at a time; robots.txt kept to; pages never
- * fetched first, then the longest since; each day's row a URL kept.
+ * fetched first, then the longest since; each day's row a URL kept;
+ * gzipped sitemaps decompressed within the size read. And Google's index
+ * status of the pages asked of URL Inspection, where a Search Console
+ * connection covers them: the pages with the most impressions first, then
+ * those with findings, none asked again within seven days unless found
+ * something new of, a property refused asked no more.
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -17,8 +23,17 @@ import { RestCatalog } from "@plovent/iceberg";
 import { MemoryCatalog, MemoryStore } from "../../../iceberg/src/testing.ts";
 import { nodeSql } from "../../../destinations/src/sql.fixture.ts";
 import { duckRows, hasIceberg, scanSql, tablesOnDisk } from "../iceberg.fixture.ts";
+import { type Answer, fakeFetch, serviceAccount } from "../ads/fakes.fixture.ts";
 import type { AdSteps } from "../ads/read.ts";
-import { auditFindings, auditPageRowOf, auditSitemapRowOf, latestRows } from "./findings.ts";
+import { SearchConsoles } from "../search/object.ts";
+import {
+	auditFindings,
+	auditPageRowOf,
+	auditSitemapRowOf,
+	inspectionRowFrom,
+	latestInspections,
+	latestRows,
+} from "./findings.ts";
 import { SiteAudits } from "./object.ts";
 import { type AuditReadDeps, runSiteAudit } from "./read.ts";
 import { type AuditTableKind, auditTableName } from "./tables.ts";
@@ -129,7 +144,7 @@ const SITE: Record<string, () => Response> = {
 		),
 };
 
-function site() {
+function site(answers: Record<string, () => Response> = SITE) {
 	const asked: Array<{ url: string; agent: string | null; at: number }> = [];
 	let inFlight = 0;
 	let most = 0;
@@ -140,7 +155,7 @@ function site() {
 		inFlight -= 1;
 		const headers = new Headers(init.headers);
 		asked.push({ url, agent: headers.get("user-agent"), at: asked.length });
-		const answer = SITE[url];
+		const answer = answers[url];
 		return answer
 			? answer()
 			: new Response("Not found", { status: 404, headers: { "content-type": "text/html" } });
@@ -148,7 +163,9 @@ function site() {
 	return { fetch, asked, most: () => most };
 }
 
-function setup() {
+function setup(
+	options: { site?: Record<string, () => Response>; google?: ReturnType<typeof fakeFetch> } = {},
+) {
 	const store = new MemoryStore();
 	const memory = new MemoryCatalog({}, store);
 	const catalog = new RestCatalog({
@@ -159,26 +176,45 @@ function setup() {
 	});
 	let now = NOW;
 	const started: AuditReadParams[] = [];
+	const sql = nodeSql();
 	const audits = new SiteAudits(
-		nodeSql(),
+		sql,
 		"proj-1",
 		{ start: async (params) => void started.push(params) },
 		() => now,
 	);
-	const fake = site();
+	const fake = site(options.site);
+	const opened: string[] = [];
 	const deps: AuditReadDeps = {
 		object: {
 			startRun: async (run) => audits.startRun(run),
 			active: async (run) => audits.active(run),
 			listed: async (run, listed) => audits.listed(run, listed),
-			fetched: async (run, step, urls, requests) => audits.fetched(run, step, urls, requests),
+			fetched: async (run, step, urls, requests, findings) =>
+				audits.fetched(run, step, urls, requests, findings),
+			inspectPlan: async (run) => audits.inspectPlan(run),
+			inspected: async (run, step, urls, requests, problems) =>
+				audits.inspected(run, step, urls, requests, problems),
 			finishRun: async (run, outcome) => audits.finishRun(run, outcome),
 			tablesMade: async (kinds) => audits.tablesMade(kinds),
 		},
 		fetch: fake.fetch,
 		now: () => now,
 		target: () => ({ catalog, store, namespace: "warehouse", project: "proj-1" }),
+		...(options.google
+			? {
+					inspection: {
+						credential: async (connection) => {
+							opened.push(connection.sealed);
+							return (await keyPair).key;
+						},
+						fetch: options.google.fetch,
+						wait: async () => {},
+					},
+				}
+			: {}),
 	};
+	const consoles = new SearchConsoles(sql, "proj-1", { start: async () => {} }, () => now);
 	const table = (kind: AuditTableKind, order: string) => {
 		const root = tablesOnDisk(memory, store, join(work, crypto.randomUUID())).get(
 			auditTableName("proj-1", kind),
@@ -191,8 +227,20 @@ function setup() {
 		await runSiteAudit(steps(), deps, started.at(-1) as AuditReadParams);
 		return audits.state.run(ticked.started.id);
 	};
-	return { audits, started, deps, table, fake, runDay, setNow: (ms: number) => (now = ms) };
+	return {
+		audits,
+		consoles,
+		opened,
+		started,
+		deps,
+		table,
+		fake,
+		runDay,
+		setNow: (ms: number) => (now = ms),
+	};
 }
+
+const keyPair = serviceAccount();
 
 describe("when an audit starts", () => {
 	it("starts once a UTC day from its hour, never without a host, in the ad reads' Workflow", async () => {
@@ -359,5 +407,293 @@ describe.skipIf(!hasIceberg)("an audit's run", () => {
 		expect(table("pages", "url").filter((row) => row.url === "https://example.com/")).toHaveLength(
 			2,
 		);
+	});
+});
+
+describe.skipIf(!hasIceberg)("a gzipped sitemap", () => {
+	const urlsetOf = (paths: string[]) => urlset(paths);
+	const gz = (text: string, headers: Record<string, string>) => () =>
+		new Response(new Uint8Array(gzipSync(text)), { headers });
+	const answers = (more: Record<string, () => Response>): Record<string, () => Response> => ({
+		"https://example.com/robots.txt": () =>
+			new Response(
+				"User-agent: *\nAllow: /\n\nSitemap: https://example.com/sitemap.xml.gz\nSitemap: https://example.com/encoded.xml\nSitemap: https://example.com/broken.xml.gz\nSitemap: https://example.com/huge.xml.gz\n",
+				{ headers: { "content-type": "text/plain" } },
+			),
+		"https://example.com/": SITE["https://example.com/"] as () => Response,
+		"https://example.com/a": SITE["https://example.com/a"] as () => Response,
+		...more,
+	});
+
+	it("is decompressed, a `.gz` or one sent with Content-Encoding the runtime left as it was, to 10 MiB", async () => {
+		const huge = `<urlset><url><loc>https://example.com/</loc></url>${" ".repeat(11 * 1_048_576)}</urlset>`;
+		const { runDay, table } = setup({
+			site: answers({
+				"https://example.com/sitemap.xml.gz": gz(urlsetOf(["/"]), {
+					"content-type": "application/x-gzip",
+				}),
+				"https://example.com/encoded.xml": gz(urlsetOf(["/a"]), {
+					"content-type": "application/xml",
+					"content-encoding": "gzip",
+				}),
+				"https://example.com/broken.xml.gz": () =>
+					new Response(new Uint8Array([0x1f, 0x8b, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), {
+						headers: { "content-type": "application/gzip" },
+					}),
+				"https://example.com/huge.xml.gz": gz(huge, { "content-type": "application/gzip" }),
+			}),
+		});
+		const run = await runDay();
+		expect(run).toMatchObject({ status: "completed", planned: 2, fetched: 2 });
+		const sitemaps = table("sitemaps", "url");
+		const at = (url: string) => sitemaps.find((row) => row.url === `https://example.com/${url}`);
+		expect(at("sitemap.xml.gz")).toMatchObject({ kind: "urlset", parse_error: null });
+		expect(Number(at("sitemap.xml.gz")?.url_count)).toBe(1);
+		expect(at("encoded.xml")).toMatchObject({ kind: "urlset", parse_error: null });
+		expect(String(at("broken.xml.gz")?.parse_error)).toMatch(
+			/^gzipped, but it does not decompress/u,
+		);
+		// Decompressed to 10 MiB and no further: read in part, its URLs before the cut kept.
+		expect(at("huge.xml.gz")).toMatchObject({ truncated: true });
+		expect(String(at("huge.xml.gz")?.parse_error)).toMatch(
+			/^only its first 10 MiB were read decompressed/u,
+		);
+		expect(Number(at("huge.xml.gz")?.bytes)).toBe(10 * 1_048_576);
+	});
+});
+
+/** A stand-in Search Console's URL Inspection: each URL's answer, else indexed. */
+function inspector(
+	answers: Record<string, Record<string, unknown>> = {},
+	refuse?: (body: Record<string, unknown>) => Answer | null,
+) {
+	return fakeFetch((request) => {
+		if (request.url === "https://oauth2.googleapis.com/token")
+			return { body: { access_token: "ya29.token", expires_in: 3599 } };
+		if (request.url === "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect") {
+			const body = JSON.parse(request.body) as Record<string, unknown>;
+			const refused = refuse?.(body);
+			if (refused) return refused;
+			const url = String(body.inspectionUrl);
+			return {
+				body: {
+					inspectionResult: {
+						inspectionResultLink: `https://search.google.com/search-console/inspect?resource_id=x&id=${encodeURIComponent(url)}`,
+						indexStatusResult: {
+							verdict: "PASS",
+							coverageState: "Submitted and indexed",
+							robotsTxtState: "ALLOWED",
+							indexingState: "INDEXING_ALLOWED",
+							pageFetchState: "SUCCESSFUL",
+							lastCrawlTime: "2026-12-10T08:00:00Z",
+							googleCanonical: url,
+							userCanonical: url,
+							sitemap: ["https://example.com/sitemap-pages.xml"],
+							crawledAs: "MOBILE",
+							...answers[url],
+						},
+						...(url.endsWith("/product")
+							? {
+									richResultsResult: {
+										verdict: "FAIL",
+										detectedItems: [
+											{
+												richResultType: "Product snippets",
+												items: [
+													{
+														name: "A product",
+														issues: [{ issueMessage: 'Missing field "name"', severity: "ERROR" }],
+													},
+												],
+											},
+										],
+									},
+								}
+							: {}),
+					},
+				},
+			};
+		}
+		return { status: 404, body: { error: { code: 404, message: "not found" } } };
+	});
+}
+
+const inspectedUrls = (google: ReturnType<typeof fakeFetch>) =>
+	google.requests
+		.filter((one) => one.url.endsWith("index:inspect"))
+		.map((one) => (JSON.parse(one.body) as { inspectionUrl: string }).inspectionUrl);
+
+async function connected(p: ReturnType<typeof setup>) {
+	const { key } = await keyPair;
+	const connection = await p.consoles.connect(
+		{
+			property: "sc-domain:example.com",
+			search_types: ["web"],
+			credential: { kind: "service_account", hint: key.client_email, cloud_project: "acme" },
+			by: "admin",
+		},
+		"v1.sealed-key",
+		null,
+	);
+	p.consoles.state.putPageImpressions("sc-domain:example.com", "2026-12-08", [
+		["https://blog.example.com/top", 900],
+		["https://example.com/product", 500],
+	]);
+	// Not under the property: never asked.
+	p.consoles.state.putPageImpressions("https://other.example.org/", "2026-12-08", [
+		["https://other.example.org/x", 5_000],
+	]);
+	return connection;
+}
+
+describe.skipIf(!hasIceberg)("Google's index status, asked of URL Inspection", () => {
+	it("asks about the pages with the most impressions, then those with findings, and finds what Google says", async () => {
+		const google = inspector({
+			"https://example.com/product": {
+				googleCanonical: "https://example.com/other",
+				userCanonical: "https://example.com/a",
+			},
+			"https://example.com/a": {
+				verdict: "NEUTRAL",
+				coverageState: "Crawled - currently not indexed",
+				googleCanonical: undefined,
+			},
+			"https://example.com/chain": {
+				verdict: "NEUTRAL",
+				coverageState: "URL is unknown to Google",
+				pageFetchState: "PAGE_FETCH_STATE_UNSPECIFIED",
+				googleCanonical: undefined,
+				userCanonical: undefined,
+				lastCrawlTime: undefined,
+				sitemap: undefined,
+			},
+		});
+		const p = setup({ google });
+		await connected(p);
+		const run = await p.runDay({ ...CONFIG, inspect_per_day: 4 });
+		expect(run).toMatchObject({
+			status: "completed",
+			inspect_per_day: 4,
+			inspection: { planned: 4, inspected: 4, problems: [] },
+		});
+		expect(inspectedUrls(google)).toEqual([
+			"https://blog.example.com/top",
+			"https://example.com/product",
+			"https://example.com/a",
+			"https://example.com/chain",
+		]);
+		const asked = google.requests.find((one) => one.url.endsWith("index:inspect"));
+		expect(JSON.parse(asked?.body ?? "{}")).toMatchObject({ siteUrl: "sc-domain:example.com" });
+		expect(asked?.headers.authorization).toBe("Bearer ya29.token");
+		expect(p.opened).toEqual(["v1.sealed-key"]);
+
+		const rows = p.table("inspection", "url");
+		expect(rows.map((row) => [row.url, row.reason, row.audit_sitemap ?? null])).toEqual([
+			["https://blog.example.com/top", "impressions", null],
+			["https://example.com/a", "findings", "https://example.com/sitemap-pages.xml"],
+			["https://example.com/chain", "findings", "https://example.com/sitemap-pages.xml"],
+			["https://example.com/product", "impressions", "https://example.com/sitemap-pages.xml"],
+		]);
+		expect(rows[0]).toMatchObject({
+			verdict: "PASS",
+			coverage_state: "Submitted and indexed",
+			page_fetch_state: "SUCCESSFUL",
+			crawled_as: "MOBILE",
+			google_sitemaps: '["https://example.com/sitemap-pages.xml"]',
+		});
+
+		const findings = auditFindings(
+			latestRows(p.table("pages", "url").map(auditPageRowOf)),
+			p.table("sitemaps", "url").map(auditSitemapRowOf),
+			latestInspections(rows.map(inspectionRowFrom)),
+		);
+		const of = (kind: string) => findings.find((one) => one.kind === kind)?.urls;
+		expect(of("not_indexed")).toEqual([
+			{ url: "https://example.com/a", detail: "Crawled - currently not indexed" },
+		]);
+		expect(of("unknown_to_google")).toEqual([
+			{ url: "https://example.com/chain", detail: "URL is unknown to Google" },
+		]);
+		expect(of("google_canonical_elsewhere")).toEqual([
+			{
+				url: "https://example.com/product",
+				detail: "Google chose https://example.com/other; the page names https://example.com/a",
+			},
+		]);
+		expect(of("rich_result_invalid")).toEqual([
+			{
+				url: "https://example.com/product",
+				detail: 'Product snippets "A product": Missing field "name"',
+			},
+		]);
+	});
+
+	it("asks no URL again within seven days unless it has a finding it didn't have, and none past the day's number", async () => {
+		const google = inspector();
+		const p = setup({ google });
+		await connected(p);
+		await p.runDay({ ...CONFIG, inspect_per_day: 4 });
+		p.setNow(NOW + DAY);
+		const before = inspectedUrls(google).length;
+		const second = await p.runDay({ ...CONFIG, inspect_per_day: 4 });
+		expect(second?.inspection).toMatchObject({ planned: 4, inspected: 4 });
+		// Yesterday's four left alone; the next with findings asked.
+		expect(inspectedUrls(google).slice(before)).toEqual([
+			"https://example.com/gone",
+			"https://example.com/header-hidden",
+			"https://example.com/hidden",
+			"https://example.com/old",
+		]);
+		// A finding /a did not have when asked: asked again the next day.
+		p.setNow(NOW + 2 * DAY);
+		p.audits.state.putFindings(
+			"https://example.com/a",
+			["description_missing", "noindex"],
+			NOW + 2 * DAY,
+		);
+		const plan = await (async () => {
+			const ticked = await p.audits.tick({ ...CONFIG, inspect_per_day: 1 });
+			return p.audits.inspectPlan(ticked.started?.id ?? "");
+		})();
+		expect(plan.targets.map((one) => [one.url, one.reason])).toEqual([
+			["https://example.com/a", "findings"],
+		]);
+		expect(plan.connections.map((one) => one.property)).toEqual(["sc-domain:example.com"]);
+	});
+
+	it("asks a property refused no more this run, and says why", async () => {
+		const google = inspector({}, () => ({
+			status: 403,
+			body: {
+				error: {
+					code: 403,
+					message: "User does not have sufficient permission for site 'sc-domain:example.com'.",
+					errors: [{ domain: "global", reason: "forbidden" }],
+				},
+			},
+		}));
+		const p = setup({ google });
+		await connected(p);
+		const run = await p.runDay({ ...CONFIG, inspect_per_day: 10 });
+		expect(run?.status).toBe("completed");
+		expect(inspectedUrls(google)).toHaveLength(1);
+		expect(run?.inspection).toMatchObject({
+			planned: 10,
+			inspected: 0,
+			problems: [{ property: "sc-domain:example.com", problem: { code: "permission_denied" } }],
+		});
+		expect(p.table("inspection", "url")).toEqual([]);
+	});
+
+	it("asks nothing where no connection covers the site, or none is given", async () => {
+		const google = inspector();
+		const p = setup({ google });
+		const run = await p.runDay({ ...CONFIG, inspect_per_day: 10 });
+		expect(run?.inspection).toBeNull();
+		expect(google.requests).toEqual([]);
+		const off = setup({ google });
+		await connected(off);
+		expect((await off.runDay({ ...CONFIG, inspect_per_day: 0 }))?.inspection).toBeNull();
+		expect(google.requests).toEqual([]);
 	});
 });

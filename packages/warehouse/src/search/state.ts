@@ -14,6 +14,12 @@
  * deferred by the day's quota the next day. A run silent six hours is
  * failed as lost. What a run read is kept whatever its end, so the next
  * starts where it stopped.
+ *
+ * **Pages by impressions.** Each `web` read of `by_page` also keeps here,
+ * by property and Pacific day, the day's `SEARCH_PAGES_KEPT` pages with the
+ * most impressions, 28 days of them after the latest held: what the daily
+ * site audit asks URL Inspection about first (`../audit/`), so it never
+ * reads the Iceberg tables. Pages and counts, never a visitor.
  */
 
 import { nextDailyRead, RUN_LOST_MS } from "../ads/state.ts";
@@ -33,6 +39,10 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** Runs kept per connection. */
 export const SEARCH_RUNS_KEPT = 60;
+/** A day's pages with the most impressions kept, by property: as many as URL Inspection allows a day. */
+export const SEARCH_PAGES_KEPT = 2_000;
+/** The search days pages' impressions are summed over. */
+export const SEARCH_PAGE_DAYS = 28;
 
 export class SearchState {
 	private readonly sql: Sql;
@@ -59,6 +69,13 @@ export class SearchState {
 		sql.exec(
 			"CREATE TABLE IF NOT EXISTS search_tables (kind TEXT PRIMARY KEY, made_at INTEGER NOT NULL)",
 		);
+		sql.exec(`CREATE TABLE IF NOT EXISTS search_page_impressions (
+			property TEXT NOT NULL,
+			date TEXT NOT NULL,
+			page TEXT NOT NULL,
+			impressions INTEGER NOT NULL,
+			PRIMARY KEY (property, date, page)
+		)`);
 	}
 
 	// ---- Connections ---------------------------------------------------------------
@@ -110,8 +127,10 @@ export class SearchState {
 		return connection;
 	}
 
-	/** The connection gone, its runs with it: its tables' rows stay. */
+	/** The connection gone, its runs and pages by impressions with it: its tables' rows stay. */
 	deleteConnection(id: string): void {
+		const property = this.connection(id)?.property;
+		if (property) this.sql.exec("DELETE FROM search_page_impressions WHERE property = ?", property);
 		this.sql.exec("DELETE FROM search_runs WHERE connection = ?", id);
 		this.sql.exec("DELETE FROM search_connections WHERE id = ?", id);
 	}
@@ -206,6 +225,77 @@ export class SearchState {
 				kind,
 				now,
 			);
+	}
+
+	// ---- Pages by impressions -------------------------------------------------------
+
+	/**
+	 * A property's day of pages, replacing what the day held: the
+	 * `SEARCH_PAGES_KEPT` with the most impressions. Days more than
+	 * `SEARCH_PAGE_DAYS` before the latest held are dropped.
+	 */
+	putPageImpressions(
+		property: string,
+		date: string,
+		pages: ReadonlyArray<readonly [string, number]>,
+	): void {
+		this.sql.exec(
+			"DELETE FROM search_page_impressions WHERE property = ? AND date = ?",
+			property,
+			date,
+		);
+		const kept = [...pages]
+			.filter(([, impressions]) => impressions > 0)
+			.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+			.slice(0, SEARCH_PAGES_KEPT);
+		for (const [page, impressions] of kept)
+			this.sql.exec(
+				`INSERT INTO search_page_impressions (property, date, page, impressions) VALUES (?, ?, ?, ?)
+				 ON CONFLICT (property, date, page) DO UPDATE SET impressions = excluded.impressions`,
+				property,
+				date,
+				page,
+				impressions,
+			);
+		const latest = this.sql
+			.exec<{ date: string | null }>(
+				"SELECT max(date) AS date FROM search_page_impressions WHERE property = ?",
+				property,
+			)
+			.toArray()[0]?.date;
+		if (latest)
+			this.sql.exec(
+				"DELETE FROM search_page_impressions WHERE property = ? AND date <= ?",
+				property,
+				new Date(Date.parse(`${latest}T00:00:00Z`) - SEARCH_PAGE_DAYS * DAY)
+					.toISOString()
+					.slice(0, 10),
+			);
+	}
+
+	/**
+	 * The pages with the most impressions over a property's last
+	 * `SEARCH_PAGE_DAYS` days held, of the properties named, `limit` at most.
+	 */
+	topPages(
+		properties: readonly string[],
+		limit: number,
+	): Array<{ property: string; page: string; impressions: number }> {
+		if (properties.length === 0 || limit <= 0) return [];
+		return this.sql
+			.exec<{ property: string; page: string; impressions: number }>(
+				`SELECT property, page, sum(impressions) AS impressions FROM search_page_impressions
+				 WHERE property IN (${properties.map(() => "?").join(", ")})
+				 GROUP BY property, page ORDER BY impressions DESC, page LIMIT ?`,
+				...properties,
+				limit,
+			)
+			.toArray()
+			.map((row) => ({
+				property: row.property,
+				page: row.page,
+				impressions: Number(row.impressions),
+			}));
 	}
 
 	// ---- The schedule ---------------------------------------------------------------

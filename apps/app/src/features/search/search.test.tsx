@@ -29,6 +29,7 @@ import {
 	rowLabel,
 	type SearchAnswer,
 } from "./search.ts";
+import { inspectionSaid, type SiteAuditResults } from "./site-audit.tsx";
 
 const HAS = {
 	project: { id: "shop", name: "Shop" },
@@ -202,6 +203,7 @@ function auditAnswer(status: "ok" | "no_site_hosts") {
 			hosts: ok ? ["example.com"] : [],
 			hosts_source: ok ? "site_hosts" : null,
 			pages_per_day: 200,
+			inspect_per_day: 100,
 			last_run: ok
 				? {
 						id: "aud_x_20261213_d1",
@@ -213,6 +215,22 @@ function auditAnswer(status: "ok" | "no_site_hosts") {
 						pages_per_day: 200,
 						read: [{ host: "example.com", robots_status: 200, sitemaps: 2, listed: 40 }],
 						off_host: 0,
+						inspect_per_day: 100,
+						inspection: {
+							planned: 4,
+							inspected: 3,
+							requests: 4,
+							problems: [
+								{
+									property: "https://example.com/",
+									problem: {
+										code: "daily_quota_exhausted",
+										message: "Quota exceeded",
+										fix: "The read goes on tomorrow.",
+									},
+								},
+							],
+						},
 						planned: 4,
 						fetched: 4,
 						requests: 9,
@@ -222,6 +240,7 @@ function auditAnswer(status: "ok" | "no_site_hosts") {
 			days: ok ? { from: "2026-12-07", to: "2026-12-13" } : null,
 			pages: ok ? 4 : 0,
 			sitemaps: ok ? 2 : 0,
+			inspected: ok ? 3 : 0,
 			rich_results_read: "2026-12-13",
 			findings: ok
 				? [
@@ -642,6 +661,13 @@ test("the Site audit tab says its last run and its findings, each opening its UR
 	expect(app.host.textContent).toContain(
 		"4 pages fetched of 40 listed in 2 sitemaps, up to 200 a day.",
 	);
+	// Google's own index status, asked of URL Inspection, and the property it stopped at.
+	expect(app.host.textContent).toContain(
+		"Google's index status: 3 of 4 URLs asked of Search Console's URL Inspection last run, up to 100 a day; 3 read in the last 14 days.",
+	);
+	expect(app.host.textContent).toContain(
+		"https://example.com/: Quota exceeded. The read goes on tomorrow.",
+	);
 	expect(app.host.textContent).toContain("1 error");
 	expect(app.host.textContent).toContain("2 warnings");
 	expect(app.host.textContent).toContain("Titles more than one page shares (2)");
@@ -677,4 +703,18 @@ test("the site audit is shown with no Search Console property connected, and not
 	expect(
 		without.sent.some((one) => (one.body as { kind?: string } | null)?.kind === "site_audit"),
 	).toBe(false);
+});
+
+test("the Site audit tab offers Search Console where no property covers the site, and says nothing where none is asked", () => {
+	const results = auditAnswer("ok").results as unknown as SiteAuditResults;
+	const unconnected = {
+		...results,
+		inspected: 0,
+		last_run: results.last_run ? { ...results.last_run, inspection: null } : null,
+	};
+	expect(inspectionSaid(unconnected)).toMatchObject({ connect: true, problems: [] });
+	expect(inspectionSaid({ ...unconnected, inspected: 2 })?.said).toBe(
+		"Google's index status of 2 URLs, as Search Console's URL Inspection said in the last 14 days.",
+	);
+	expect(inspectionSaid({ ...unconnected, inspect_per_day: 0 })).toBeNull();
 });

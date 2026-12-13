@@ -20,6 +20,7 @@ import {
 	type NewSearchConnection,
 	type SearchConnectionChange,
 	SearchConsoles,
+	type SearchPageDay,
 	type SearchTest,
 } from "../search/object.ts";
 import type { SearchTableKind } from "../search/tables.ts";
@@ -625,6 +626,9 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	async searchTablesMade(project: string, kinds: SearchTableKind[]) {
 		this.searches(project).tablesMade(kinds);
 	}
+	async searchPageImpressions(project: string, runId: string, days: SearchPageDay[]) {
+		this.searches(project).pageImpressions(runId, days);
+	}
 
 	// ---- The site audit (§5.72) ---------------------------------------------------
 
@@ -652,8 +656,22 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 		step: number,
 		urls: string[],
 		requests: number,
+		findings?: Record<string, string[]>,
 	) {
-		this.audits(project).fetched(runId, step, urls, requests);
+		this.audits(project).fetched(runId, step, urls, requests, findings);
+	}
+	async auditInspectPlan(project: string, runId: string) {
+		return this.audits(project).inspectPlan(runId);
+	}
+	async auditInspected(
+		project: string,
+		runId: string,
+		step: number,
+		urls: string[],
+		requests: number,
+		problems: Array<{ property: string; problem: SetupProblem }>,
+	) {
+		this.audits(project).inspected(runId, step, urls, requests, problems);
 	}
 	async auditFinishRun(project: string, runId: string, outcome: AuditRunOutcome) {
 		return this.audits(project).finishRun(runId, outcome);

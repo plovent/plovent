@@ -155,6 +155,7 @@ describe("the project's settings", () => {
 				source_map_hosts: [],
 				site_hosts: [],
 				audit_pages_per_day: 200,
+				inspect_per_day: 100,
 				// What its site's own server vouched for, and what the deployment acts on: none yet.
 				site_hosts_learned: [],
 				site_hosts_trusted: { source: null, hosts: [] },
@@ -195,6 +196,7 @@ describe("the project's settings", () => {
 			source_map_hosts: [],
 			site_hosts: [],
 			audit_pages_per_day: 200,
+			inspect_per_day: 100,
 			site_hosts_learned: [],
 			site_hosts_trusted: { source: null, hosts: [] },
 			autocapture_opt_out: false,
@@ -227,6 +229,12 @@ describe("the project's settings", () => {
 			(await call("PATCH", "/v0/project/settings", { audit_pages_per_day: 1001 })).status,
 		).toBe(400);
 		await call("PATCH", "/v0/project/settings", { audit_pages_per_day: 500 });
+		// URL Inspection's URLs a day (§5.72): 0 for none, at most Google's 2,000 a day.
+		expect((await call("PATCH", "/v0/project/settings", { inspect_per_day: 2001 })).status).toBe(
+			400,
+		);
+		expect((await call("PATCH", "/v0/project/settings", { inspect_per_day: -1 })).status).toBe(400);
+		await call("PATCH", "/v0/project/settings", { inspect_per_day: 0 });
 		await call("PATCH", "/v0/project/settings", { test_account_filters_default_checked: false });
 		expect((await call("GET", "/v0/project/settings")).body).toEqual({
 			...TESTS,
@@ -239,6 +247,7 @@ describe("the project's settings", () => {
 			// The site's own hosts, the main one first, each once (`seocheck.ts`' `ownHosts`).
 			site_hosts: ["www.example.com", "shop.example.com"],
 			audit_pages_per_day: 500,
+			inspect_per_day: 0,
 			// Read only beside it: nothing its site's server vouched for, and the setting's own acted on.
 			site_hosts_learned: [],
 			site_hosts_trusted: {

@@ -5,8 +5,10 @@
  * read last (`site_audit`). Each finding says how many URLs, what to change,
  * and opens its URLs with what was found of each. It needs no Search
  * Console property: the audit fetches the site itself, as `PloventAudit`.
- * A project naming no host of its own is told what to set. Of pages, never
- * visitors.
+ * A project naming no host of its own is told what to set. Where a
+ * connected Search Console property covers the site, Google's own index
+ * status of its pages (URL Inspection) is among the findings, and the tab
+ * says how many URLs Google was asked about. Of pages, never visitors.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -56,6 +58,40 @@ export function lastRunSaid(results: SiteAuditResults): string | null {
 	return `Last audit ${state} ${when}: ${formatCount(run.fetched)} ${run.fetched === 1 ? "page" : "pages"} fetched of ${formatCount(listed)} listed in ${formatCount(sitemaps)} ${sitemaps === 1 ? "sitemap" : "sitemaps"}, up to ${formatCount(run.pages_per_day)} a day.`;
 }
 
+/**
+ * What the tab says of Google's own index status: how many URLs the last
+ * run asked of URL Inspection and any property it stopped asking, or that
+ * connecting Search Console adds it; null where the project asks none.
+ */
+export function inspectionSaid(results: SiteAuditResults): {
+	said: string;
+	problems: string[];
+	connect: boolean;
+} | null {
+	if (results.inspect_per_day === 0) return null;
+	const inspection = results.last_run?.inspection ?? null;
+	if (inspection) {
+		return {
+			said: `Google's index status: ${formatCount(inspection.inspected)} of ${formatCount(inspection.planned)} ${inspection.planned === 1 ? "URL" : "URLs"} asked of Search Console's URL Inspection last run, up to ${formatCount(results.inspect_per_day ?? inspection.planned)} a day; ${formatCount(results.inspected)} read in the last 14 days.`,
+			problems: inspection.problems.map(
+				(one) => `${one.property}: ${one.problem.message}. ${one.problem.fix}`,
+			),
+			connect: false,
+		};
+	}
+	if (results.inspected > 0)
+		return {
+			said: `Google's index status of ${formatCount(results.inspected)} ${results.inspected === 1 ? "URL" : "URLs"}, as Search Console's URL Inspection said in the last 14 days.`,
+			problems: [],
+			connect: false,
+		};
+	return {
+		said: "Connect a Search Console property that covers the site, and Google's own index status of its pages is asked each day too.",
+		problems: [],
+		connect: true,
+	};
+}
+
 /** The findings by severity, errors first, each kind once, its URLs counted. */
 export function auditTally(findings: readonly SiteAuditFinding[]) {
 	const tally = { error: 0, warning: 0, info: 0 };
@@ -88,12 +124,29 @@ export function SiteAudit() {
 		);
 	}
 	const tally = auditTally(results.findings);
+	const google = inspectionSaid(results);
 	return (
 		<Stack gap="m">
 			<Stack gap="xs">
 				<Text variant="small" tone="muted" wrap="pretty">
 					{lastRunSaid(results)}
 				</Text>
+				{google && (
+					<Text variant="small" tone="muted" wrap="pretty">
+						{google.said}
+						{google.connect && (
+							<>
+								{" "}
+								<Link href="/connections">Connect Search Console</Link>
+							</>
+						)}
+					</Text>
+				)}
+				{google?.problems.map((problem) => (
+					<Text key={problem} variant="small" wrap="pretty">
+						{problem}
+					</Text>
+				))}
 				<Text variant="small" tone="muted" wrap="pretty">
 					{`${formatCount(results.pages)} ${results.pages === 1 ? "page" : "pages"} on ${results.hosts.join(", ")} read, each as last fetched in the 7 days to ${results.days?.to ?? "today"}. `}
 					<Link href={AUDIT_DOCS} target="_blank" rel="noreferrer">

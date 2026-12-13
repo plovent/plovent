@@ -3,8 +3,9 @@
 // audit's tables, read by DuckDB; the project's own hosts read as every
 // check that fetches the site reads them, and a project naming none told
 // what to set; a page's latest fetch of the seven days kept; the findings
-// worked out as asked; never saved; and the tables in SQL's schema. The
-// audit's state is the real one over `node:sqlite`.
+// worked out as asked, Google's index status from URL Inspection beside
+// them; never saved; and the tables in SQL's schema. The audit's state is
+// the real one over `node:sqlite`.
 
 import { MemoryFlagStore } from "@plovent/flags";
 import type { QueryEngine, QueryPlan } from "@plovent/query";
@@ -120,6 +121,81 @@ const SITEMAPS: Rows = [
 	},
 ];
 
+const inspection = (over: Json): Json => ({
+	date: "2026-12-13",
+	url: "https://example.com/",
+	property: "sc-domain:example.com",
+	inspected_at: "2026-12-13T04:30:00Z",
+	reason: "impressions",
+	audit_sitemap: "https://example.com/sitemap.xml",
+	verdict: "PASS",
+	coverage_state: "Submitted and indexed",
+	indexing_state: "INDEXING_ALLOWED",
+	robots_txt_state: "ALLOWED",
+	page_fetch_state: "SUCCESSFUL",
+	google_canonical: "https://example.com/",
+	user_canonical: "https://example.com/",
+	last_crawl_time: "2026-12-11T09:00:00Z",
+	crawled_as: "MOBILE",
+	google_sitemaps: '["https://example.com/sitemap.xml"]',
+	rich_results_verdict: null,
+	rich_results: null,
+	inspection_link: null,
+	error: null,
+	run: "aud_x_20261213_d1",
+	inspect_key: "k",
+	...over,
+});
+
+const INSPECTIONS: Rows = [
+	inspection({}),
+	// Indexed once, then dropped: its latest inspection is what counts.
+	inspection({
+		url: "https://example.com/pricing",
+		date: "2026-12-05",
+		inspected_at: "2026-12-05T04:30:00Z",
+	}),
+	inspection({
+		url: "https://example.com/pricing",
+		verdict: "NEUTRAL",
+		coverage_state: "Crawled - currently not indexed",
+		google_canonical: null,
+	}),
+	inspection({
+		url: "https://example.com/shoe",
+		google_canonical: "https://example.com/",
+		user_canonical: null,
+		rich_results_verdict: "FAIL",
+		rich_results:
+			'[{"type":"Product snippets","items":[{"name":"Shoe","issues":[{"message":"Missing field \\"offers\\"","severity":"ERROR"}]}]}]',
+	}),
+	inspection({
+		url: "https://example.com/new",
+		reason: "sitemap",
+		verdict: "NEUTRAL",
+		coverage_state: "URL is unknown to Google",
+		google_canonical: null,
+		user_canonical: null,
+		last_crawl_time: null,
+	}),
+	// Another host's page Search Console reported: found, and kept to its host when asked by one.
+	inspection({
+		url: "https://blog.example.com/post",
+		audit_sitemap: null,
+		verdict: "FAIL",
+		coverage_state: "Server error (5xx)",
+		google_canonical: null,
+	}),
+	// More than 14 days before: not read.
+	inspection({
+		url: "https://example.com/old",
+		date: "2026-11-20",
+		inspected_at: "2026-11-20T04:30:00Z",
+		verdict: "FAIL",
+		coverage_state: "Not found (404)",
+	}),
+];
+
 const sqlValue = (value: unknown) =>
 	value === null || value === undefined
 		? "NULL"
@@ -153,7 +229,13 @@ function duckEngine(tables: Partial<Record<AuditTableKind, Rows>>) {
 const CONFIG: AuditConfig = { hosts: ["example.com"], source: "site_hosts", pages_per_day: 200 };
 
 async function setup(
-	options: { hosts?: string[]; ran?: boolean; bound?: boolean; perDay?: number } = {},
+	options: {
+		hosts?: string[];
+		ran?: boolean;
+		bound?: boolean;
+		perDay?: number;
+		inspected?: boolean;
+	} = {},
 ) {
 	const tokens = new MemoryTokenStore();
 	const flags = new MemoryFlagStore();
@@ -177,7 +259,9 @@ async function setup(
 		});
 		audits.fetched(id, 0, ["https://example.com/"], 4);
 		audits.finishRun(id, { status: "completed", fetched: 4, requests: 6, error: null });
-		audits.tablesMade(["pages", "sitemaps"]);
+		audits.tablesMade(
+			options.inspected ? ["pages", "sitemaps", "inspection"] : ["pages", "sitemaps"],
+		);
 	}
 	const siteAudit: SiteAuditDeps = {
 		store: {
@@ -186,7 +270,11 @@ async function setup(
 		},
 		namespace: "warehouse",
 	};
-	const { engine, asked } = duckEngine({ pages: PAGES, sitemaps: SITEMAPS });
+	const { engine, asked } = duckEngine({
+		pages: PAGES,
+		sitemaps: SITEMAPS,
+		...(options.inspected ? { inspection: INSPECTIONS } : {}),
+	});
 	const call = async (method: string, path: string, token: string, body?: unknown) => {
 		const response = await handleApi(
 			new Request(`https://example.com${path}`, {
@@ -308,9 +396,72 @@ describe.skipIf(!hasDuckDb())("the site audit, asked", () => {
 	});
 
 	it("puts its tables in SQL's schema once made", async () => {
-		const { call } = await setup();
+		const { call } = await setup({ inspected: true });
 		const schema = await call("GET", "/v0/schema", ADMIN);
 		expect(JSON.stringify(schema.body)).toContain("site_audit_pages");
 		expect(JSON.stringify(schema.body)).toContain("site_audit_sitemaps");
+		expect(JSON.stringify(schema.body)).toContain("search_url_inspection");
+		const without = await setup();
+		const before = await without.call("GET", "/v0/schema", ADMIN);
+		expect(JSON.stringify(before.body)).not.toContain("search_url_inspection");
+	});
+
+	it("finds what Google says of each URL's latest inspection these 14 days", async () => {
+		const { ask, asked } = await setup({ inspected: true });
+		const results = (await ask({ kind: "site_audit" })).body.results as Json;
+		expect(results).toMatchObject({ status: "ok", inspected: 5 });
+		const findings = results.findings as Array<{
+			kind: string;
+			urls: Array<{ url: string; detail: string | null }>;
+		}>;
+		const of = (kind: string) => findings.find((one) => one.kind === kind)?.urls ?? [];
+		expect(of("not_indexed")).toEqual([
+			{ url: "https://blog.example.com/post", detail: "Server error (5xx)" },
+			{ url: "https://example.com/pricing", detail: "Crawled - currently not indexed" },
+		]);
+		expect(of("unknown_to_google")).toEqual([
+			{ url: "https://example.com/new", detail: "URL is unknown to Google" },
+		]);
+		expect(of("google_canonical_elsewhere")).toEqual([
+			{
+				url: "https://example.com/shoe",
+				detail: "Google chose https://example.com/; the page names none, so itself",
+			},
+		]);
+		expect(of("rich_result_invalid")).toEqual([
+			{
+				url: "https://example.com/shoe",
+				detail: 'Product snippets "Shoe": Missing field "offers"',
+			},
+		]);
+		expect(asked.join("\n")).not.toMatch(/\bOVER\b|\bJOIN\b/u);
+		// Kept to a host: the blog's page is not example.com's.
+		const one = (await ask({ kind: "site_audit", host: "example.com" })).body.results as Json;
+		expect(one.inspected).toBe(4);
+	});
+
+	it("answers a page's latest inspection, and one Google was asked about but the audit never fetched", async () => {
+		const { ask } = await setup({ inspected: true });
+		const pricing = (await ask({ kind: "site_audit_page", url: "https://example.com/pricing" }))
+			.body.results as Json;
+		expect(pricing).toMatchObject({
+			inspection: {
+				verdict: "NEUTRAL",
+				coverage_state: "Crawled - currently not indexed",
+				inspected_at: "2026-12-13T04:30:00.000Z",
+				last_crawl_time: "2026-12-11T09:00:00.000Z",
+				google_sitemaps: ["https://example.com/sitemap.xml"],
+			},
+		});
+		expect((pricing.findings as Array<{ kind: string }>).map((one) => one.kind)).toEqual([
+			"not_indexed",
+		]);
+		const blog = (await ask({ kind: "site_audit_page", url: "https://blog.example.com/post" })).body
+			.results as Json;
+		expect(blog).toMatchObject({ record: null, inspection: { verdict: "FAIL" } });
+		expect(String(blog.detail)).toContain("not fetched");
+		expect((blog.findings as Array<{ kind: string }>).map((one) => one.kind)).toEqual([
+			"not_indexed",
+		]);
 	});
 });

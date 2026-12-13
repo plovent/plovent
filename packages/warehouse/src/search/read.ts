@@ -9,6 +9,8 @@
  *    after its commit writes nothing again; AI Overviews and AI Mode's
  *    window last, into the `search_ai_*` tables, asked with `scope:
  *    "generativeAi"` and kept without a position, as Google sends none;
+ *    `web`'s pages by impressions told to the object too, for the site
+ *    audit's URL Inspection;
  * 3. **sitemaps**, once a UTC day, replaced whole for the property;
  * 4. **finish**: the outcome told to the object, with how far each search
  *    type was read through, so the next run starts there.
@@ -37,7 +39,8 @@ import {
 	addUserFix,
 	type SearchWho,
 } from "./google.ts";
-import type { SearchRunContext, SearchTest } from "./object.ts";
+import type { SearchPageDay, SearchRunContext, SearchTest } from "./object.ts";
+import { SEARCH_PAGES_KEPT } from "./state.ts";
 import {
 	isPropertyForm,
 	isSearchConsoleUiUrl,
@@ -72,6 +75,8 @@ export interface SearchReadObject {
 	finishRun(run: string, outcome: SearchRunOutcome): Promise<unknown>;
 	/** Tables the run made or wrote: SQL may read them from now on. */
 	tablesMade(kinds: SearchTableKind[]): Promise<unknown>;
+	/** `web`'s pages by impressions of the days read, for the site audit's URL Inspection. */
+	pageImpressions(run: string, days: SearchPageDay[]): Promise<unknown>;
 }
 
 export interface SearchReadDeps {
@@ -221,6 +226,7 @@ export async function runSearchRead(
 				const ended = await attempt(`${type} ${kind} ${first}`, async (who, counted) => {
 					const token = await searchToken(who.key, deps);
 					const read: Record<string, unknown>[] = [];
+					const pageDays: SearchPageDay[] = [];
 					for (const day of days) {
 						const got = await queryDay(
 							token,
@@ -235,6 +241,18 @@ export async function runSearchRead(
 							throttle,
 							counted,
 						);
+						if (kind === "by_page" && type === "web" && !ai) {
+							const pages = got
+								.map((row) => analyticsRowOf(row, spec.dimensions, day))
+								.map((row): [string, number] => [
+									typeof row.page === "string" ? row.page : "",
+									Number(row.impressions),
+								])
+								.filter(([page, impressions]) => page !== "" && impressions > 0)
+								.sort((a, b) => b[1] - a[1])
+								.slice(0, SEARCH_PAGES_KEPT);
+							pageDays.push({ date: day, pages });
+						}
 						for (const row of got) {
 							const shaped = analyticsRowOf(row, spec.dimensions, day);
 							// Google sends no position for AI Overviews: none is kept.
@@ -260,6 +278,7 @@ export async function runSearchRead(
 							summary: { "plovent.search-property": property },
 						},
 					);
+					if (pageDays.length > 0) await deps.object.pageImpressions(run.id, pageDays);
 					return done.rows;
 				});
 				if (ended.end !== "done") return;

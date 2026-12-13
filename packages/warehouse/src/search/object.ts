@@ -335,4 +335,18 @@ export class SearchConsoles {
 	tablesMade(kinds: readonly SearchTableKind[]): void {
 		this.state.markTables(kinds, this.now());
 	}
+
+	/** A run's `web` days of pages by impressions, kept for the site audit's URL Inspection. */
+	pageImpressions(runId: string, days: readonly SearchPageDay[]): void {
+		const run = this.state.run(runId);
+		const connection = run ? this.state.connection(run.connection) : null;
+		if (!connection) return;
+		for (const day of days) this.state.putPageImpressions(connection.property, day.date, day.pages);
+	}
+}
+
+/** A day's pages by impressions, as a read tells them: `[page, impressions]`. */
+export interface SearchPageDay {
+	date: string;
+	pages: Array<[string, number]>;
 }

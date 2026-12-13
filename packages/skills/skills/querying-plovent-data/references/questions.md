@@ -356,6 +356,20 @@ clean. Ask `site_audit_page` with a `url` for one page's record. The audit
 reads pages, never visitors, and is no measure of traffic: pair a finding
 with `search_performance` for the page before saying it cost clicks.
 
+Where a connected Search Console property covers the site, the same run
+asks Google's URL Inspection about up to `inspect_per_day` URLs a day (100
+unless set): the pages with the most impressions first, then those with
+findings, then the sitemaps' other URLs, none again within 7 days unless
+found something new of. Its findings sit among the rest: `not_indexed`
+(the `detail` is Google's own reason; quote it), `unknown_to_google`,
+`google_canonical_elsewhere` and `rich_result_invalid`. Google's word is
+about the page as Google last crawled it (`last_crawl_time` in
+`site_audit_page`'s `inspection`), which can be older than the audit's own
+fetch. `last_run.inspection` says how many were asked and any property
+refused (`problems`, each with what a person must do); `inspected: 0` with
+no `inspection` means no property covers the site, so say Google's view is
+unknown, not fine. SQL reads the answers as `search_url_inspection`.
+
 ## Limits
 
 | | Limit |

@@ -6,10 +6,21 @@
  * by the run, with `source: "site_audit"`, which reports back here. A run
  * silent six hours is failed as lost; a project whose hosts are gone has
  * its settings dropped and starts none.
+ *
+ * **URL Inspection.** Where one of the project's Search Console connections
+ * (`../search/`, kept in the same object) covers a URL, a run asks Google's
+ * index status of up to `inspect_per_day` URLs: first the pages with the
+ * most impressions over the last 28 days read, then the sitemap URLs the
+ * audit found something of at their latest fetch, then the other sitemap
+ * URLs, those never inspected first. A URL inspected in the last seven days
+ * is not asked again unless it has a finding it did not have then.
  */
 
 import { RUN_LOST_MS } from "../ads/state.ts";
-import { dayOf } from "../ads/types.ts";
+import { dayOf, type SetupProblem } from "../ads/types.ts";
+import { propertyCoversUrl } from "../search/property.ts";
+import { SearchState } from "../search/state.ts";
+import type { SearchConnection } from "../search/types.ts";
 import type { Sql } from "../store.ts";
 import { AuditState } from "./state.ts";
 import type { AuditTableKind } from "./tables.ts";
@@ -22,8 +33,16 @@ import {
 	type AuditRunContext,
 	type AuditRunOutcome,
 	type AuditUrl,
+	INSPECT_AGAIN_DAYS,
+	type InspectPlan,
+	type InspectTarget,
+	inspectPerDayOf,
 	tagOf,
 } from "./types.ts";
+
+const DAY = 86_400_000;
+/** Inspections remembered: past this, a URL is as if never inspected. */
+const INSPECTED_KEPT_DAYS = 90;
 
 /** What starts a run's Workflow. */
 export interface AuditRunStarter {
@@ -45,12 +64,15 @@ export interface AuditListed {
 
 export class SiteAudits {
 	readonly state: AuditState;
+	/** The project's Search Console connections and pages by impressions, kept beside it. */
+	private readonly search: SearchState;
 	private readonly project: string;
 	private readonly starter: AuditRunStarter;
 	private readonly now: () => number;
 
 	constructor(sql: Sql, project: string, starter: AuditRunStarter, now: () => number = Date.now) {
 		this.state = new AuditState(sql);
+		this.search = new SearchState(sql);
 		this.project = project;
 		this.starter = starter;
 		this.now = now;
@@ -92,6 +114,8 @@ export class SiteAudits {
 			day,
 			hosts: config.hosts,
 			pages_per_day: config.pages_per_day,
+			inspect_per_day: inspectPerDayOf(config.inspect_per_day),
+			inspection: null,
 			status: "running",
 			started_at: now,
 			finished_at: null,
@@ -164,12 +188,23 @@ export class SiteAudits {
 		return turn;
 	}
 
-	/** A step's pages fetched: each URL's turn moved on, the run's counts added to once a step. */
-	fetched(runId: string, step: number, urls: readonly string[], requests: number): void {
+	/**
+	 * A step's pages fetched: each URL's turn moved on and its own findings
+	 * kept (by URL, the kinds found of it alone), the run's counts added to
+	 * once a step.
+	 */
+	fetched(
+		runId: string,
+		step: number,
+		urls: readonly string[],
+		requests: number,
+		findings: Readonly<Record<string, readonly string[]>> = {},
+	): void {
 		const run = this.state.run(runId);
 		if (!run) return;
 		const now = this.now();
 		this.state.fetched(urls, now);
+		for (const url of urls) this.state.putFindings(url, findings[url] ?? [], now);
 		if (run.steps.includes(step)) return;
 		this.state.putRun({
 			...run,
@@ -192,5 +227,115 @@ export class SiteAudits {
 
 	tablesMade(kinds: readonly AuditTableKind[]): void {
 		this.state.markTables(kinds, this.now());
+	}
+
+	// ---- URL Inspection ------------------------------------------------------------
+
+	/**
+	 * The run's URLs to ask URL Inspection about, each with the connection
+	 * whose property covers it, and those connections' sealed keys: none
+	 * where no active connection covers any.
+	 */
+	inspectPlan(runId: string): InspectPlan {
+		const none: InspectPlan = { targets: [], connections: [] };
+		const run = this.state.run(runId);
+		if (!run || run.status !== "running") return none;
+		const limit = run.inspect_per_day ?? 0;
+		// A URL-prefix property first, the longest; a domain property last.
+		const connections = this.search
+			.connections()
+			.filter((one) => one.status === "active")
+			.sort(
+				(a, b) =>
+					Number(a.property.startsWith("sc-domain:")) -
+						Number(b.property.startsWith("sc-domain:")) || b.property.length - a.property.length,
+			);
+		if (limit <= 0 || connections.length === 0) {
+			this.state.putRun({ ...run, inspection: null });
+			return none;
+		}
+		const covering = (url: string): SearchConnection | null =>
+			connections.find((one) => propertyCoversUrl(one.property, url)) ?? null;
+		this.state.forgetInspections(this.now() - INSPECTED_KEPT_DAYS * DAY);
+		const inspected = this.state.inspected();
+		const again = new Date(Date.parse(`${run.day}T00:00:00Z`) - INSPECT_AGAIN_DAYS * DAY)
+			.toISOString()
+			.slice(0, 10);
+		const findings = new Map(this.state.urlFindings().map((one) => [one.url, one.kinds]));
+		const due = (url: string) => {
+			const last = inspected.get(url);
+			if (!last) return true;
+			if (last.day <= again) return true;
+			// A finding it did not have when last asked: asked again now.
+			return (findings.get(url) ?? []).some((kind) => !last.kinds.includes(kind));
+		};
+		const targets: InspectTarget[] = [];
+		const chosen = new Set<string>();
+		const take = (url: string, reason: InspectTarget["reason"], sitemap: string | null) => {
+			if (targets.length >= limit || chosen.has(url) || !due(url)) return;
+			const connection = covering(url);
+			if (!connection) return;
+			chosen.add(url);
+			targets.push({ url, connection: connection.id, reason, sitemap });
+		};
+		for (const page of this.search.topPages(
+			connections.map((one) => one.property),
+			limit * 2,
+		))
+			take(page.page, "impressions", this.state.sitemapOf(page.page));
+		for (const one of findings.keys()) take(one, "findings", this.state.sitemapOf(one));
+		for (const one of this.state.listedByInspection(run.day)) {
+			if (targets.length >= limit) break;
+			take(one.url, "sitemap", one.sitemap);
+		}
+		const used = new Set(targets.map((one) => one.connection));
+		this.state.putRun({
+			...run,
+			inspection: { planned: targets.length, inspected: 0, requests: 0, problems: [], steps: [] },
+		});
+		return {
+			targets,
+			connections: connections
+				.filter((one) => used.has(one.id))
+				.flatMap((one) => {
+					const sealed = this.search.sealed(one.id);
+					return sealed ? [{ id: one.id, property: one.property, sealed }] : [];
+				}),
+		};
+	}
+
+	/**
+	 * A step's URLs inspected: each marked with the day and the findings it
+	 * had, the run's counts and any property's problem added to once a step.
+	 */
+	inspected(
+		runId: string,
+		step: number,
+		urls: readonly string[],
+		requests: number,
+		problems: ReadonlyArray<{ property: string; problem: SetupProblem }>,
+	): void {
+		const run = this.state.run(runId);
+		if (!run) return;
+		const now = this.now();
+		for (const url of urls) this.state.markInspected(url, run.day, now);
+		const inspection = run.inspection ?? {
+			planned: 0,
+			inspected: 0,
+			requests: 0,
+			problems: [],
+			steps: [],
+		};
+		if (inspection.steps.includes(step)) return;
+		this.state.putRun({
+			...run,
+			inspection: {
+				...inspection,
+				inspected: inspection.inspected + urls.length,
+				requests: inspection.requests + requests,
+				problems: [...inspection.problems, ...problems],
+				steps: [...inspection.steps, step],
+			},
+		});
 	}
 }

@@ -149,3 +149,31 @@ export function propertyCovers(property: string, host: string): boolean {
 	if (property.startsWith("sc-domain:")) return asked === own || asked.endsWith(`.${own}`);
 	return asked === own;
 }
+
+/**
+ * Whether a property covers a page's URL, as URL Inspection takes it (read
+ * 2026-12-13: the URL "must be under the property"): a domain property any
+ * scheme on its domain and every subdomain, a URL-prefix property a URL
+ * that starts with it, scheme, host and path alike.
+ */
+export function propertyCoversUrl(property: string, url: string): boolean {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+	if (property.startsWith("sc-domain:")) return propertyCovers(property, parsed.hostname);
+	let prefix: URL;
+	try {
+		prefix = new URL(property);
+	} catch {
+		return false;
+	}
+	return (
+		parsed.protocol === prefix.protocol &&
+		parsed.host.toLowerCase() === prefix.host.toLowerCase() &&
+		parsed.pathname.startsWith(prefix.pathname)
+	);
+}

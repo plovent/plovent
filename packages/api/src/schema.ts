@@ -6579,6 +6579,12 @@ const SettingsFields = {
 			"The page URLs the daily site audit fetches a day of the project's sitemaps (§5.72), those never fetched first, then the longest since: 200 unless set, at most 1,000. The audit runs only where the project has hosts of its own (`site_hosts_trusted`)",
 		),
 	),
+	inspect_per_day: v.pipe(
+		int(0, 2000),
+		v.description(
+			"The URLs the daily site audit asks Search Console's URL Inspection about a day, where a connected property covers them (§5.72): the pages with the most impressions over the last 28 days first, then those the audit found something of, then the sitemaps' other URLs; none asked again within seven days unless found something new of. 100 unless set, 0 for none, at most 2,000, Google's day for a property",
+		),
+	),
 	autocapture_opt_out: v.pipe(
 		v.boolean(),
 		v.description(
@@ -7380,6 +7386,7 @@ export const ProjectSettingsRequest = v.pipe(
 		source_map_hosts: v.optional(SettingsFields.source_map_hosts),
 		site_hosts: v.optional(SettingsFields.site_hosts),
 		audit_pages_per_day: v.optional(SettingsFields.audit_pages_per_day),
+		inspect_per_day: v.optional(SettingsFields.inspect_per_day),
 		autocapture_opt_out: v.optional(SettingsFields.autocapture_opt_out),
 		base_currency: v.optional(SettingsFields.base_currency),
 		revenue_analytics: v.optional(SettingsFields.revenue_analytics),
@@ -8819,6 +8826,12 @@ const SiteAuditKnown = {
 		v.nullable(v.number()),
 		v.description("The page URLs fetched a day: the project's `audit_pages_per_day`"),
 	),
+	inspect_per_day: v.pipe(
+		v.nullable(v.number()),
+		v.description(
+			"The URLs asked of Search Console's URL Inspection a day, where a connected property covers them: the project's `inspect_per_day`",
+		),
+	),
 	last_run: v.pipe(
 		v.nullable(
 			v.object({
@@ -8846,6 +8859,25 @@ const SiteAuditKnown = {
 					v.number(),
 					v.description("URLs the sitemaps listed on another host, never fetched"),
 				),
+				inspect_per_day: v.nullable(v.number()),
+				inspection: v.pipe(
+					v.nullable(
+						v.object({
+							planned: v.number(),
+							inspected: v.number(),
+							requests: v.number(),
+							problems: v.array(
+								v.object({
+									property: v.string(),
+									problem: v.object({ code: v.string(), message: v.string(), fix: v.string() }),
+								}),
+							),
+						}),
+					),
+					v.description(
+						"Its URL Inspection: the URLs chosen and those Google answered for, the calls made, and each property asked no more and why; null where no connected Search Console property covers the site",
+					),
+				),
 				planned: v.number(),
 				fetched: v.number(),
 				requests: v.pipe(
@@ -8863,7 +8895,7 @@ const SiteAuditFinding = v.object({
 	kind: v.pipe(
 		v.string(),
 		v.description(
-			"One of `not_ok`, `redirected`, `redirect_chain`, `noindex`, `canonical_elsewhere`, `robots_blocked`, `not_audited`, `title_missing`, `description_missing`, `duplicate_title`, `duplicate_description`, `jsonld_invalid`, `rich_result_missing`, `rich_result_retired`, `hreflang_no_return`, `sitemap_unreadable`, `sitemap_too_many_urls` or `sitemap_too_large`",
+			"One of `not_ok`, `redirected`, `redirect_chain`, `noindex`, `canonical_elsewhere`, `robots_blocked`, `not_audited`, `title_missing`, `description_missing`, `duplicate_title`, `duplicate_description`, `jsonld_invalid`, `rich_result_missing`, `rich_result_retired`, `hreflang_no_return`, `not_indexed`, `unknown_to_google`, `google_canonical_elsewhere`, `rich_result_invalid`, `sitemap_unreadable`, `sitemap_too_many_urls` or `sitemap_too_large`",
 		),
 	),
 	severity: v.picklist(["error", "warning", "info"]),
@@ -8882,6 +8914,12 @@ export const SiteAuditAnswer = v.object({
 			),
 			pages: v.pipe(v.number(), v.description("Pages fetched in those days")),
 			sitemaps: v.pipe(v.number(), v.description("Sitemaps read by the latest run")),
+			inspected: v.pipe(
+				v.number(),
+				v.description(
+					"URLs with an answer from Search Console's URL Inspection in the last 14 days, each URL's latest read",
+				),
+			),
 			rich_results_read: v.pipe(
 				v.string(),
 				v.description("When Google's rich results' required properties were last read"),
@@ -8911,6 +8949,12 @@ export const SiteAuditPageAnswer = v.object({
 				v.nullable(v.record(v.string(), v.unknown())),
 				v.description(
 					"Its latest row of `site_audit_pages` but `jsonld`: its status, redirects, robots and noindex, canonical, title, description, headings, JSON-LD types and errors, hreflang links and size",
+				),
+			),
+			inspection: v.pipe(
+				v.nullable(v.record(v.string(), v.unknown())),
+				v.description(
+					"Its latest row of `search_url_inspection` in the last 30 days: Google's verdict, coverage, indexing, robots.txt and fetch states, Google's canonical and the page's, its last crawl, the sitemaps Google knows listing it, its rich results, and why it was asked; null where it was not",
 				),
 			),
 			history: v.pipe(

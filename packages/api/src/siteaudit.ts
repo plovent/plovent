@@ -12,6 +12,9 @@
  *   that names none is said to, with what to set.
  * - **A page's latest row** within the seven days is read, so a page fixed
  *   and fetched again shows as it is now.
+ * - **Google's own index status**, where the run asked Search Console's URL
+ *   Inspection (`search_url_inspection`): each URL's latest inspection of
+ *   the last 14 days, its findings beside the audit's.
  * - **Of pages, never of visitors**: nothing here names a person.
  */
 
@@ -25,6 +28,10 @@ import {
 	type AuditConfig,
 	auditFindings,
 	type AuditPageRow,
+	INSPECT_FINDING_DAYS,
+	inspectionRowFrom,
+	type InspectionRow,
+	latestInspections,
 	auditPageRowOf,
 	type AuditRun,
 	auditSitemapRowOf,
@@ -49,13 +56,17 @@ export interface SiteAuditDeps {
 /** What the questions read a project's audit with. */
 export interface AuditReader {
 	/** The project's own hosts and what names them, and its pages a day. */
-	setting(): Promise<SiteHosts & { pages_per_day: number }>;
+	setting(): Promise<AuditSetting>;
 	runs(): Promise<readonly AuditRun[]>;
 	tables(): Promise<readonly WarehouseTableRef[]>;
 }
 
+/** The project's own hosts and what names them, its pages a day and its URLs inspected a day. */
+export type AuditSetting = SiteHosts & { pages_per_day: number; inspect_per_day: number };
+
 /**
- * The project's own hosts, the main one first, and its pages a day: its
+ * The project's own hosts, the main one first, its pages a day and its URLs
+ * inspected a day: its
  * `site_hosts`, else the deployment's `cloudflare_hosts`, else the hosts
  * its site's own server served a page on these 30 days, as every check
  * that fetches the site reads them.
@@ -64,7 +75,7 @@ export async function siteAuditSetting(
 	flags: Pick<FlagStore, "projectSettings" | "siteHostsSeen"> | undefined,
 	cloudflareHosts: string | undefined,
 	now: number,
-): Promise<SiteHosts & { pages_per_day: number }> {
+): Promise<AuditSetting> {
 	const settings = settingsOf(flags ? await flags.projectSettings() : {});
 	const named = settings.site_hosts;
 	const learned =
@@ -74,6 +85,7 @@ export async function siteAuditSetting(
 	return {
 		...siteHostsOf(named, cloudflareHosts, learned),
 		pages_per_day: settings.audit_pages_per_day,
+		inspect_per_day: settings.inspect_per_day,
 	};
 }
 
@@ -85,14 +97,19 @@ export async function siteAuditConfigOf(
 ): Promise<AuditConfig | null> {
 	const setting = await siteAuditSetting(flags, cloudflareHosts, now);
 	if (setting.source === null || setting.hosts.length === 0) return null;
-	return { hosts: setting.hosts, source: setting.source, pages_per_day: setting.pages_per_day };
+	return {
+		hosts: setting.hosts,
+		source: setting.source,
+		pages_per_day: setting.pages_per_day,
+		inspect_per_day: setting.inspect_per_day,
+	};
 }
 
 /** The questions' reader, over the project's object and its settings. */
 export function auditReaderOf(
 	deps: SiteAuditDeps,
 	project: string,
-	setting: () => Promise<SiteHosts & { pages_per_day: number }>,
+	setting: () => Promise<AuditSetting>,
 ): AuditReader {
 	return {
 		setting,
@@ -116,6 +133,9 @@ export async function auditSqlTables(
 const PAGE_COLUMNS = AUDIT_TABLES.pages.columns
 	.map(([column]) => column)
 	.filter((column) => column !== "page_key" && column !== "run");
+const INSPECTION_COLUMNS = AUDIT_TABLES.inspection.columns
+	.map(([column]) => column)
+	.filter((column) => column !== "inspect_key" && column !== "run");
 const SITEMAP_COLUMNS = AUDIT_TABLES.sitemaps.columns
 	.map(([column]) => column)
 	.filter((column) => column !== "day_key" && column !== "run");
@@ -137,6 +157,21 @@ export function auditPagesSql(
 FROM ${location}
 WHERE ${where.join(" AND ")}
 ORDER BY fetched_at DESC
+LIMIT ${PAGE_ROWS_READ}`;
+}
+
+/** The inspections' rows of the days, the latest first; one URL's alone where named. */
+export function auditInspectionsSql(
+	location: string,
+	days: { from: string; to: string },
+	url?: string,
+): string {
+	const where = [`date >= ${literal(days.from)}`, `date <= ${literal(days.to)}`];
+	if (url !== undefined) where.push(`url = ${literal(url)}`);
+	return `SELECT ${INSPECTION_COLUMNS.join(", ")}
+FROM ${location}
+WHERE ${where.join(" AND ")}
+ORDER BY inspected_at DESC
 LIMIT ${PAGE_ROWS_READ}`;
 }
 
@@ -164,6 +199,15 @@ function runView(run: AuditRun) {
 		finished_at: iso(run.finished_at),
 		hosts: run.hosts,
 		pages_per_day: run.pages_per_day,
+		inspect_per_day: run.inspect_per_day ?? null,
+		inspection: run.inspection
+			? {
+					planned: run.inspection.planned,
+					inspected: run.inspection.inspected,
+					requests: run.inspection.requests,
+					problems: run.inspection.problems,
+				}
+			: null,
 		read: run.read,
 		off_host: run.off_host,
 		planned: run.planned,
@@ -185,16 +229,24 @@ type Resolved =
 			days: { from: string; to: string };
 			pages: string;
 			sitemaps: string | undefined;
+			inspections: string | undefined;
 	  };
 
 interface Known {
 	hosts: string[];
 	hosts_source: SiteHosts["source"];
 	pages_per_day: number | null;
+	inspect_per_day: number | null;
 	last_run: ReturnType<typeof runView> | null;
 }
 
-const UNKNOWN: Known = { hosts: [], hosts_source: null, pages_per_day: null, last_run: null };
+const UNKNOWN: Known = {
+	hosts: [],
+	hosts_source: null,
+	pages_per_day: null,
+	inspect_per_day: null,
+	last_run: null,
+};
 
 async function resolve(answering: Answering): Promise<Resolved> {
 	const reader = answering.audit;
@@ -217,6 +269,7 @@ async function resolve(answering: Answering): Promise<Resolved> {
 		hosts: setting.hosts,
 		hosts_source: setting.source,
 		pages_per_day: setting.pages_per_day,
+		inspect_per_day: setting.inspect_per_day,
 		last_run: last ? runView(last) : null,
 	};
 	if (setting.hosts.length === 0) {
@@ -252,6 +305,7 @@ async function resolve(answering: Answering): Promise<Resolved> {
 		days: { from: shiftDay(to, -(AUDIT_FINDING_DAYS - 1)), to },
 		pages,
 		sitemaps: located.get(AUDIT_TABLES.sitemaps.name),
+		inspections: located.get(AUDIT_TABLES.inspection.name),
 	};
 }
 
@@ -259,7 +313,18 @@ async function resolve(answering: Answering): Promise<Resolved> {
 const runOf = (answering: Answering) => async (sql: string) =>
 	(await answering.engine.run({ sql, reads: [], tables: [], source: "raw" } as never)).rows;
 
-/** Each URL's latest row of the days, and the latest sitemaps: what findings are read from. */
+/** The days of inspections read: the 14 to the last day the audit's pages were read to. */
+const inspectionDays = (to: string) => ({ from: shiftDay(to, -(INSPECT_FINDING_DAYS - 1)), to });
+
+const hostOf = (url: string) => {
+	try {
+		return new URL(url).hostname.toLowerCase();
+	} catch {
+		return "";
+	}
+};
+
+/** Each URL's latest row of the days, the latest sitemaps, and each URL's latest inspection: what findings are read from. */
 async function readRows(
 	answering: Answering,
 	found: Extract<Resolved, { ok: true }>,
@@ -267,9 +332,12 @@ async function readRows(
 ) {
 	const run = runOf(answering);
 	const sitemapDay = found.known.last_run?.read.length ? found.known.last_run.day : found.last.day;
-	const [pageRows, sitemapRows] = await Promise.all([
+	const [pageRows, sitemapRows, inspectionRows] = await Promise.all([
 		run(auditPagesSql(found.pages, found.days)),
 		found.sitemaps ? run(auditSitemapsSql(found.sitemaps, sitemapDay)) : Promise.resolve([]),
+		found.inspections
+			? run(auditInspectionsSql(found.inspections, inspectionDays(found.days.to)))
+			: Promise.resolve([]),
 	]);
 	const latest = new Map<string, AuditPageRow>();
 	for (const raw of pageRows) {
@@ -281,7 +349,10 @@ async function readRows(
 	const sitemaps = sitemapRows
 		.map(auditSitemapRowOf)
 		.filter((row) => host === undefined || row.host === host);
-	return { pages: [...latest.values()], sitemaps };
+	const inspections = latestInspections(inspectionRows.map(inspectionRowFrom)).filter(
+		(row) => host === undefined || hostOf(row.url) === host,
+	);
+	return { pages: [...latest.values()], sitemaps, inspections };
 }
 
 /** `site_audit`: the findings of the pages fetched these seven days and the latest sitemaps. */
@@ -298,6 +369,7 @@ export async function askSiteAudit(
 			days: null,
 			pages: 0,
 			sitemaps: 0,
+			inspected: 0,
 			findings: [],
 			rich_results_read: RICH_RESULTS_READ,
 			...more,
@@ -315,14 +387,15 @@ export async function askSiteAudit(
 			"host",
 		);
 	}
-	const { pages, sitemaps } = await readRows(answering, found, host);
-	const findings = auditFindings(pages, sitemaps).filter(
+	const { pages, sitemaps, inspections } = await readRows(answering, found, host);
+	const findings = auditFindings(pages, sitemaps, inspections).filter(
 		(finding) => question.severity === undefined || finding.severity === question.severity,
 	);
 	return said("ok", null, found.known, {
 		days: found.days,
 		pages: pages.length,
 		sitemaps: sitemaps.length,
+		inspected: inspections.length,
 		findings,
 	});
 }
@@ -333,7 +406,16 @@ function recordView(row: AuditPageRow) {
 	return { ...rest, fetched_at: iso(fetched_at) as string };
 }
 
-/** `site_audit_page`: one URL's latest row, its days fetched, and what was found of it. */
+/** An inspection as the answer says it: its times as ISO text. */
+function inspectionView(row: InspectionRow) {
+	return {
+		...row,
+		inspected_at: iso(row.inspected_at) as string,
+		last_crawl_time: iso(row.last_crawl_time),
+	};
+}
+
+/** `site_audit_page`: one URL's latest row, its days fetched, its latest inspection, and what was found of it. */
 export async function askSiteAuditPage(
 	question: SiteAuditPageQuestion,
 	answering: Answering,
@@ -347,6 +429,7 @@ export async function askSiteAuditPage(
 			...known,
 			url,
 			record: null,
+			inspection: null,
 			history: [],
 			findings: [],
 			...more,
@@ -365,17 +448,29 @@ export async function askSiteAuditPage(
 		.map(auditPageRowOf)
 		.sort((a, b) => b.fetched_at - a.fetched_at);
 	const latest = history[0];
-	if (!latest) {
-		return said(
-			"ok",
-			"The audit has not fetched this URL in the last 30 days: it fetches the URLs the site's sitemaps list, those never fetched first",
-			found.known,
-		);
-	}
+	const inspection = found.inspections
+		? (latestInspections(
+				(
+					await run(
+						auditInspectionsSql(
+							found.inspections,
+							{ from: shiftDay(found.days.to, -29), to: found.days.to },
+							url,
+						),
+					)
+				).map(inspectionRowFrom),
+			)[0] ?? null)
+		: null;
+	const unfetched =
+		"The audit has not fetched this URL in the last 30 days: it fetches the URLs the site's sitemaps list, those never fetched first";
+	if (!latest && !inspection) return said("ok", unfetched, found.known);
 	// Found as the whole audit finds it, so a title another page shares is said.
-	const { pages, sitemaps } = await readRows(answering, found);
-	const others = pages.filter((one) => one.url !== url);
-	const findings = auditFindings([...others, latest], sitemaps).flatMap((finding) =>
+	const { pages, sitemaps, inspections } = await readRows(answering, found);
+	const findings = auditFindings(
+		[...pages.filter((one) => one.url !== url), ...(latest ? [latest] : [])],
+		sitemaps,
+		[...inspections.filter((one) => one.url !== url), ...(inspection ? [inspection] : [])],
+	).flatMap((finding) =>
 		finding.urls
 			.filter((one) => one.url === url)
 			.map((one) => ({
@@ -386,8 +481,14 @@ export async function askSiteAuditPage(
 				detail: one.detail,
 			})),
 	);
+	if (!latest)
+		return said("ok", unfetched, found.known, {
+			inspection: inspection ? inspectionView(inspection) : null,
+			findings,
+		});
 	return said("ok", null, found.known, {
 		record: recordView(latest),
+		inspection: inspection ? inspectionView(inspection) : null,
 		history: history.map((one) => ({
 			date: one.date,
 			fetched_at: iso(one.fetched_at) as string,

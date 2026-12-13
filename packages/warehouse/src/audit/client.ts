@@ -7,7 +7,15 @@
 import type { AdsDO } from "../ads/object.ts";
 import type { AuditListed, AuditTick } from "./object.ts";
 import type { AuditTableKind } from "./tables.ts";
-import type { AuditConfig, AuditRun, AuditRunContext, AuditRunOutcome, AuditUrl } from "./types.ts";
+import type { SetupProblem } from "../ads/types.ts";
+import type {
+	AuditConfig,
+	AuditRun,
+	AuditRunContext,
+	AuditRunOutcome,
+	AuditUrl,
+	InspectPlan,
+} from "./types.ts";
 
 const answered = <T>(call: unknown) => call as Promise<T>;
 
@@ -24,8 +32,27 @@ export function objectSiteAudit(namespace: DurableObjectNamespace<AdsDO>, projec
 		active: (runId: string) => answered<boolean>(stub().auditActive(project, runId)),
 		listed: (runId: string, listed: AuditListed) =>
 			answered<AuditUrl[]>(stub().auditListed(project, runId, structuredClone(listed))),
-		fetched: (runId: string, step: number, urls: string[], requests: number) =>
-			answered<undefined>(stub().auditFetched(project, runId, step, urls, requests)),
+		fetched: (
+			runId: string,
+			step: number,
+			urls: string[],
+			requests: number,
+			findings: Record<string, string[]>,
+		) =>
+			answered<undefined>(
+				stub().auditFetched(project, runId, step, urls, requests, structuredClone(findings)),
+			),
+		inspectPlan: (runId: string) => answered<InspectPlan>(stub().auditInspectPlan(project, runId)),
+		inspected: (
+			runId: string,
+			step: number,
+			urls: string[],
+			requests: number,
+			problems: Array<{ property: string; problem: SetupProblem }>,
+		) =>
+			answered<undefined>(
+				stub().auditInspected(project, runId, step, urls, requests, structuredClone(problems)),
+			),
 		finishRun: (runId: string, outcome: AuditRunOutcome) =>
 			answered<AuditRun | null>(stub().auditFinishRun(project, runId, structuredClone(outcome))),
 		tablesMade: (kinds: AuditTableKind[]) =>

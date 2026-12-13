@@ -11,6 +11,7 @@ import {
 	isSearchConsoleUiUrl,
 	normalizeProperty,
 	propertyCovers,
+	propertyCoversUrl,
 	propertyHost,
 	suggestRegisteredProperty,
 } from "./property.ts";
@@ -120,5 +121,21 @@ describe("the hosts a property covers", () => {
 		expect(propertyCovers("sc-domain:example.com", "notexample.com")).toBe(false);
 		expect(propertyCovers("https://www.example.com/", "example.com")).toBe(false);
 		expect(propertyCovers("https://www.example.com/", "WWW.example.com")).toBe(true);
+	});
+});
+
+describe("the URLs a property covers, as URL Inspection takes them", () => {
+	it("is any URL on a domain property's hosts, and one under a URL-prefix property's scheme, host and path", () => {
+		expect(propertyCoversUrl("sc-domain:example.com", "https://example.com/a")).toBe(true);
+		expect(propertyCoversUrl("sc-domain:example.com", "http://blog.example.com/b")).toBe(true);
+		expect(propertyCoversUrl("sc-domain:example.com", "https://notexample.com/")).toBe(false);
+		expect(propertyCoversUrl("https://example.com/", "https://example.com/a?b=1")).toBe(true);
+		expect(propertyCoversUrl("https://example.com/", "http://example.com/a")).toBe(false);
+		expect(propertyCoversUrl("https://example.com/", "https://www.example.com/a")).toBe(false);
+		expect(propertyCoversUrl("https://example.com/shop/", "https://example.com/shop/x")).toBe(true);
+		expect(propertyCoversUrl("https://example.com/shop/", "https://example.com/blog/x")).toBe(
+			false,
+		);
+		expect(propertyCoversUrl("sc-domain:example.com", "not a url")).toBe(false);
 	});
 });

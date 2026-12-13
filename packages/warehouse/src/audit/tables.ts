@@ -2,12 +2,16 @@
  * The tables the daily site audit writes (API.md §5.72): one Iceberg table
  * of each kind a project, in the deployment's `warehouse` namespace, named
  * as the ad and Search Console tables are (`projectTableName`), read by SQL
- * as `site_audit_pages` and `site_audit_sitemaps`.
+ * as `site_audit_pages`, `site_audit_sitemaps` and `search_url_inspection`
+ * (Google's index status of a page, asked of Search Console's URL
+ * Inspection by the same run).
  *
  * - **A page's row is its day's**: each fetch replaces what the URL's row
  *   of that UTC day held (an equality delete on `page_key`,
  *   `2026-12-13|https://example.com/a`), so an audit run again the same day
  *   leaves one row a URL, and the days before stay as history.
+ * - **A URL's inspection is its day's** too, replaced on `inspect_key`
+ *   (`2026-12-13|https://example.com/a`).
  * - **A host's sitemaps are its day's**: replaced on `day_key`
  *   (`example.com|2026-12-13`) by each run that reads them.
  * - **Lists are JSON text** (hops, JSON-LD shapes, `hreflang`), read by the
@@ -89,6 +93,37 @@ export const AUDIT_TABLES = {
 		description:
 			"Each sitemap the daily audit read, a row a sitemap and UTC day: its status, whether a urlset or an index and the index that named it, its URL count, bytes, parse errors, and whether robots.txt names it",
 	},
+	inspection: {
+		name: "search_url_inspection",
+		version: 1,
+		key: "inspect_key",
+		columns: [
+			["date", "string"],
+			["url", "string"],
+			["property", "string"],
+			["inspected_at", "timestamptz"],
+			["reason", "string"],
+			["audit_sitemap", "string"],
+			["verdict", "string"],
+			["coverage_state", "string"],
+			["indexing_state", "string"],
+			["robots_txt_state", "string"],
+			["page_fetch_state", "string"],
+			["google_canonical", "string"],
+			["user_canonical", "string"],
+			["last_crawl_time", "timestamptz"],
+			["crawled_as", "string"],
+			["google_sitemaps", "string"],
+			["rich_results_verdict", "string"],
+			["rich_results", "string"],
+			["inspection_link", "string"],
+			["error", "string"],
+			["run", "string"],
+			["inspect_key", "string"],
+		],
+		description:
+			"Google's index status of each URL the daily audit asked Search Console's URL Inspection about, a row a URL and UTC day: its verdict, coverage, indexing, robots.txt and fetch states, Google's canonical and the page's, its last crawl, the sitemaps Google knows listing it, and its rich results' verdict and items with their issues",
+	},
 } as const satisfies Record<string, AuditTableSpec>;
 
 export type AuditTableKind = keyof typeof AUDIT_TABLES;
@@ -96,6 +131,8 @@ export const AUDIT_TABLE_KINDS = Object.keys(AUDIT_TABLES) as AuditTableKind[];
 
 /** A URL's day, as `page_key` holds it. */
 export const auditPageKey = (date: string, url: string) => `${date}|${url}`;
+/** A URL's day of inspection, as `inspect_key` holds it. */
+export const auditInspectKey = (date: string, url: string) => `${date}|${url}`;
 /** A host's day, as `day_key` holds it. */
 export const auditDayKey = (host: string, date: string) => `${host}|${date}`;
 

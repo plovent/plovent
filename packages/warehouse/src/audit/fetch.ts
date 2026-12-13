@@ -6,7 +6,10 @@
  * redirects at most, 5 seconds and 1 MiB a page unless said, within a
  * budget of requests the caller sets. What the experiments' check for
  * search engines, the agent readiness check and the daily site audit share
- * (`@plovent/api`'s `seocheck.ts` re-exports it).
+ * (`@plovent/api`'s `seocheck.ts` re-exports it). A body sent gzipped and
+ * not decoded on the way (a `.xml.gz` sitemap, or `Content-Encoding: gzip`
+ * the runtime left as it was) is decompressed where the caller asks, within
+ * the same size, before and after.
  */
 
 import { privateNameRefusal } from "@plovent/flags";
@@ -53,7 +56,12 @@ export interface Fetched {
 	status: number | null;
 	headers: Headers | null;
 	html: string | null;
+	/** Whether only part of it was read: the size reached, compressed or decompressed. */
 	truncated: boolean;
+	/** Whether the body was gzip's, decompressed here (`gunzip`). */
+	gunzipped?: boolean;
+	/** Why a gzipped body did not decompress, where it did not. */
+	gunzipError?: string | null;
 	/** What stopped it, where something did. */
 	failed: {
 		code: "refused" | "budget" | "timeout" | "network" | "redirects" | "not_html";
@@ -90,13 +98,13 @@ function bounded<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 	});
 }
 
-/** A body's first `max` bytes as text, and whether there was more. */
+/** A body's first `max` bytes, and whether there was more. */
 async function readCapped(
 	response: Response,
 	max: number,
 	signal: AbortSignal,
-): Promise<{ text: string; truncated: boolean }> {
-	if (!response.body) return { text: "", truncated: false };
+): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+	if (!response.body) return { bytes: new Uint8Array(0), truncated: false };
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
 	let size = 0;
@@ -124,7 +132,65 @@ async function readCapped(
 		all.set(chunk, at);
 		at += chunk.byteLength;
 	}
-	return { text: new TextDecoder().decode(all), truncated };
+	return { bytes: all, truncated };
+}
+
+/** Whether bytes open as gzip's do: `1f 8b`. */
+export const isGzip = (bytes: Uint8Array) =>
+	bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+
+/**
+ * Gzip's bytes decompressed, the first `max` of what they hold: `truncated`
+ * where there was more, or where the bytes themselves were cut (`cut`), and
+ * `error` where they are no gzip a stream decodes. What decoded before an
+ * error is kept.
+ */
+export async function gunzipCapped(
+	bytes: Uint8Array,
+	max: number,
+	signal: AbortSignal,
+	cut = false,
+): Promise<{ bytes: Uint8Array; truncated: boolean; error: string | null }> {
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	let truncated = false;
+	let error: string | null = null;
+	const reader = new Blob([bytes])
+		.stream()
+		.pipeThrough(new DecompressionStream("gzip"))
+		.getReader();
+	try {
+		for (;;) {
+			const { done, value } = await bounded(reader.read(), signal);
+			if (done) break;
+			const room = max - size;
+			if (value.byteLength > room) {
+				chunks.push(value.subarray(0, room));
+				size = max;
+				truncated = true;
+				break;
+			}
+			chunks.push(value);
+			size += value.byteLength;
+		}
+	} catch (failure) {
+		if (failure instanceof TimedOut) throw failure;
+		// Bytes cut at the size read end mid-stream: read in part, not broken.
+		if (cut) truncated = true;
+		else
+			error =
+				(failure instanceof Error ? failure.message : String(failure)) ||
+				"its bytes are no gzip stream";
+	} finally {
+		if (truncated) reader.cancel().catch(() => undefined);
+	}
+	const all = new Uint8Array(size);
+	let at = 0;
+	for (const chunk of chunks) {
+		all.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return { bytes: all, truncated: truncated || cut, error };
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -148,6 +214,8 @@ export async function fetchPage(
 		accept?: string;
 		/** Any type read, a `robots.txt` or a page's Markdown, where a page's HTML alone is unless said. */
 		anyType?: boolean;
+		/** A gzipped body decompressed, to `maxBytes` again: a sitemap's `.xml.gz`. */
+		gunzip?: boolean;
 	},
 ): Promise<Fetched> {
 	const fetched: Fetched = {
@@ -227,8 +295,17 @@ export async function fetchPage(
 				fetched.failed = { code: "not_html", detail: `answered ${type || "no content type"}` };
 				return fetched;
 			}
-			const read = await readCapped(response, given.maxBytes ?? PAGE_MAX_BYTES, controller.signal);
-			fetched.html = read.text;
+			const max = given.maxBytes ?? PAGE_MAX_BYTES;
+			const read = await readCapped(response, max, controller.signal);
+			if (given.gunzip && isGzip(read.bytes)) {
+				const plain = await gunzipCapped(read.bytes, max, controller.signal, read.truncated);
+				fetched.html = new TextDecoder().decode(plain.bytes);
+				fetched.truncated = plain.truncated;
+				fetched.gunzipped = true;
+				fetched.gunzipError = plain.error;
+				return fetched;
+			}
+			fetched.html = new TextDecoder().decode(read.bytes);
 			fetched.truncated = read.truncated;
 			return fetched;
 		}

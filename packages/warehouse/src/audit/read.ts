@@ -24,7 +24,10 @@
  */
 
 import type { AdSteps } from "../ads/read.ts";
+import { AdReadError, type GoogleServiceAccount, type SetupProblem } from "../ads/types.ts";
 import { type AdTarget, replaceRowsByKey } from "../ads/write.ts";
+import { type Fetch, searchToken, type SearchWho } from "../search/google.ts";
+import { inspectionRowOf, inspectThrottle, inspectUrl } from "../search/inspect.ts";
 import {
 	type FetchBudget,
 	type Fetched,
@@ -33,6 +36,7 @@ import {
 	refusalOf,
 	type SiteFetcher,
 } from "./fetch.ts";
+import { auditFindings, auditPageRowOf } from "./findings.ts";
 import type { AuditListed } from "./object.ts";
 import { readPage } from "./page.ts";
 import { parseRobots, type Robots, robotsAllows } from "./robots.ts";
@@ -41,6 +45,7 @@ import {
 	AUDIT_TABLES,
 	type AuditTableKind,
 	auditDayKey,
+	auditInspectKey,
 	auditPageKey,
 	auditTableName,
 } from "./tables.ts";
@@ -57,6 +62,8 @@ import {
 	type AuditRunOutcome,
 	type AuditUrl,
 	GOOGLEBOT_TOKEN,
+	INSPECT_PER_STEP,
+	type InspectPlan,
 } from "./types.ts";
 
 export interface AuditReadObject {
@@ -65,7 +72,24 @@ export interface AuditReadObject {
 	active(run: string): Promise<boolean>;
 	/** What the sitemaps listed: the day's turn answered. */
 	listed(run: string, listed: AuditListed): Promise<AuditUrl[]>;
-	fetched(run: string, step: number, urls: string[], requests: number): Promise<unknown>;
+	/** A step's pages fetched, and by URL the kinds found of each page alone. */
+	fetched(
+		run: string,
+		step: number,
+		urls: string[],
+		requests: number,
+		findings: Record<string, string[]>,
+	): Promise<unknown>;
+	/** The URLs to ask URL Inspection about, and the connections whose keys ask. */
+	inspectPlan(run: string): Promise<InspectPlan>;
+	/** A step's URLs inspected, and the properties that stopped. */
+	inspected(
+		run: string,
+		step: number,
+		urls: string[],
+		requests: number,
+		problems: Array<{ property: string; problem: SetupProblem }>,
+	): Promise<unknown>;
 	finishRun(run: string, outcome: AuditRunOutcome): Promise<unknown>;
 	/** Tables the run made or wrote: SQL may read them from now on. */
 	tablesMade(kinds: AuditTableKind[]): Promise<unknown>;
@@ -76,6 +100,14 @@ export interface AuditReadDeps {
 	fetch: SiteFetcher;
 	now: () => number;
 	target(): AdTarget;
+	/** How Google is asked about the pages: absent, no URL Inspection. */
+	inspection?: {
+		/** A connection's key, opened. */
+		credential(connection: { id: string; sealed: string }): Promise<GoogleServiceAccount>;
+		fetch: Fetch;
+		/** Waits within a step, between paced calls. */
+		wait: (ms: number) => Promise<void>;
+	};
 }
 
 /** `robots.txt` as a step keeps it: the groups naming Googlebot, the audit or everyone. */
@@ -205,19 +237,19 @@ async function readSitemaps(
 					anyType: true,
 					maxBytes: AUDIT_SITEMAP_READ_BYTES,
 					accept: XML_ACCEPT,
+					gunzip: true,
 				});
-				const type = (fetched.headers?.get("content-type") ?? "").toLowerCase();
-				const gzipped = type.includes("gzip") || /\.gz$/iu.test(new URL(fetched.final).pathname);
 				const ok = fetched.status === 200 && !fetched.failed;
-				const parsed = ok && !gzipped ? parseSitemap(fetched.html ?? "", AUDIT_URLS_KEPT) : null;
+				const parsed =
+					ok && !fetched.gunzipError ? parseSitemap(fetched.html ?? "", AUDIT_URLS_KEPT) : null;
 				const error = fetched.failed
 					? `${fetched.failed.code}: ${fetched.failed.detail}`
 					: fetched.status !== 200
 						? `answered ${fetched.status}`
-						: gzipped
-							? "a gzipped sitemap is not read: serve it uncompressed, or name an uncompressed one"
+						: fetched.gunzipError
+							? `gzipped, but it does not decompress: ${fetched.gunzipError}`
 							: fetched.truncated
-								? `only its first ${AUDIT_SITEMAP_READ_BYTES / 1_048_576} MiB were read${parsed?.error ? `; ${parsed.error}` : ""}`
+								? `only its first ${AUDIT_SITEMAP_READ_BYTES / 1_048_576} MiB were read${fetched.gunzipped ? " decompressed" : ""}${parsed?.error ? `; ${parsed.error}` : ""}`
 								: (parsed?.error ?? null);
 				if (parsed?.kind) found = true;
 				rows.push({
@@ -413,11 +445,20 @@ export async function runSiteAudit(
 					summary: { "plovent.site-audit": run.id },
 				},
 			);
+			// Each page's own findings, warnings and errors: what URL Inspection asks Google about next.
+			const findings: Record<string, string[]> = {};
+			for (const row of rows) {
+				const kinds = auditFindings([auditPageRowOf(row)], [])
+					.filter((finding) => finding.severity !== "info")
+					.map((finding) => finding.kind);
+				if (kinds.length > 0) findings[String(row.url)] = kinds;
+			}
 			await deps.object.fetched(
 				run.id,
 				step + 1,
 				pages.map((page) => page.url),
 				budget.used,
+				findings,
 			);
 			return { stopped: false, rows: rows.length, requests: budget.used };
 		});
@@ -425,6 +466,12 @@ export async function runSiteAudit(
 		made.add("pages");
 		fetched += done.rows;
 		requests += done.requests;
+	}
+
+	if (deps.inspection) {
+		const inspected = await inspect(steps, deps, run, deps.inspection);
+		if (inspected === "stopped") return;
+		if (inspected) made.add("inspection");
 	}
 
 	await steps.do("finish", async () => {
@@ -437,4 +484,145 @@ export async function runSiteAudit(
 		});
 		return true;
 	});
+}
+
+/** What an inspect step did: never the key, never Google's whole answer. */
+type InspectStep = {
+	stopped: boolean;
+	rows: number;
+	requests: number;
+	/** Connections asked no more this run. */
+	ended: string[];
+};
+
+/**
+ * The run's URL Inspection: the object's choice, then 50 URLs a step. Its
+ * end: whether any row was written, or `stopped` where the run was.
+ */
+async function inspect(
+	steps: AdSteps,
+	deps: AuditReadDeps,
+	run: AuditRunContext["run"],
+	google: NonNullable<AuditReadDeps["inspection"]>,
+): Promise<boolean | "stopped"> {
+	const plan = await steps.do("inspection", () => deps.object.inspectPlan(run.id));
+	if (plan.targets.length === 0) return false;
+	const connections = new Map(plan.connections.map((one) => [one.id, one]));
+	const ended = new Set<string>();
+	let wrote = false;
+	for (let step = 0; step * INSPECT_PER_STEP < plan.targets.length; step++) {
+		const batch = plan.targets.slice(step * INSPECT_PER_STEP, (step + 1) * INSPECT_PER_STEP);
+		const stoppedBefore = [...ended];
+		const done = await steps.do<InspectStep>(`inspect ${step + 1}`, async () => {
+			if (!(await deps.object.active(run.id)))
+				return { stopped: true, rows: 0, requests: 0, ended: [] };
+			const callDeps = { fetch: google.fetch, now: deps.now, wait: google.wait };
+			const throttle = inspectThrottle(callDeps);
+			const off = new Set(stoppedBefore);
+			const newlyEnded: string[] = [];
+			const problems: Array<{ property: string; problem: SetupProblem }> = [];
+			const tokens = new Map<string, { who: SearchWho; token: string }>();
+			const rows: Record<string, unknown>[] = [];
+			const asked: string[] = [];
+			let requests = 0;
+			const counted = () => {
+				requests++;
+			};
+			const stop = (id: string, property: string, problem: SetupProblem) => {
+				off.add(id);
+				newlyEnded.push(id);
+				problems.push({ property, problem });
+			};
+			for (const target of batch) {
+				const connection = connections.get(target.connection);
+				if (!connection || off.has(connection.id)) continue;
+				try {
+					let open = tokens.get(connection.id);
+					if (!open) {
+						let key: GoogleServiceAccount;
+						try {
+							key = await google.credential(connection);
+						} catch {
+							stop(connection.id, connection.property, {
+								code: "credential_unreadable",
+								message: "The connection's key could not be opened",
+								fix: "Give the connection its key again (PATCH /v0/search_console/{id}), then test it.",
+							});
+							continue;
+						}
+						const who: SearchWho = { property: connection.property, key };
+						open = { who, token: await searchToken(key, callDeps) };
+						tokens.set(connection.id, open);
+					}
+					const result = await inspectUrl(
+						open.token,
+						open.who,
+						target.url,
+						callDeps,
+						throttle,
+						counted,
+					);
+					rows.push(
+						inspectionRow(run, target, connection.property, deps.now(), inspectionRowOf(result)),
+					);
+					asked.push(target.url);
+				} catch (error) {
+					if (!(error instanceof AdReadError)) throw error;
+					// Google refused the URL alone (a 400): its row says so, the rest are asked.
+					if (error.kind === "invalid") {
+						rows.push(
+							inspectionRow(run, target, connection.property, deps.now(), {
+								error: `${error.problem.code}: ${error.problem.message}`,
+							}),
+						);
+						asked.push(target.url);
+						continue;
+					}
+					stop(connection.id, connection.property, error.problem);
+				}
+			}
+			if (rows.length > 0) {
+				await replaceRowsByKey(
+					deps.target(),
+					AUDIT_TABLES.inspection,
+					auditTableName(deps.target().project, "inspection"),
+					{
+						column: AUDIT_TABLES.inspection.key,
+						replaced: rows.map((row) => String(row.inspect_key)),
+						rows,
+						batch: `audit:${run.id}:inspect:${step + 1}`,
+						summary: { "plovent.site-audit": run.id },
+					},
+				);
+			}
+			await deps.object.inspected(run.id, step + 1, asked, requests, problems);
+			return { stopped: false, rows: rows.length, requests, ended: newlyEnded };
+		});
+		if (done.stopped) return "stopped";
+		if (done.rows > 0) wrote = true;
+		for (const id of done.ended) ended.add(id);
+		if (plan.connections.every((one) => ended.has(one.id))) break;
+	}
+	return wrote;
+}
+
+/** An inspection's row: the URL's day, why it was asked, and Google's answer as kept. */
+function inspectionRow(
+	run: AuditRunContext["run"],
+	target: InspectPlan["targets"][number],
+	property: string,
+	at: number,
+	answer: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		date: run.day,
+		url: target.url,
+		property,
+		inspected_at: at,
+		reason: target.reason,
+		audit_sitemap: target.sitemap,
+		...answer,
+		run: run.id,
+		inspect_key: auditInspectKey(run.day, target.url),
+	};
 }

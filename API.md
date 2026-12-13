@@ -4525,7 +4525,11 @@ is served on (its `cloudflare_hosts`); a project that names none fetches
 nothing, and resolves stacks from uploaded source maps alone (§5.22;
 before 2026-11-12, empty meant the site of the page each exception came
 from). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `site_hosts`, Plovent's own, since 2026-11-25, empty until set: the hosts the project's site is served on, the main one first, each a name such as `www.example.com` (no scheme, port, path or `*`), at most 20, each kept once in lower case. They are the project's **own hosts**: the only ones the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on where a request names a page (§5.45) or names no origin (§5.68), and offers the props editor (§5.67). They are read from the first of three that names any: this setting, its owner's word, and then nothing else; empty, the hosts the deployment's own configuration says the site is served on, the project's `cloudflare_hosts` (`CLOUDFLARE_HOSTS` where the deployment lists no projects); and, since 2026-11-25, where neither names one, the hosts the site's own server said it served a page on in the last 30 days, **learned** with nothing to set: each page `@plovent/worker` counts as served (§5.46, `POST /posthog/served`) names its host, and the deployment takes such a count only through the `Site` binding or signed under a proxy secret of the project's own, never from a visitor, with the project's public token alone, or by the test country header, so a host there is one the site's Worker answered on. A host is kept only where a page of it could be fetched (a name as this setting takes one: no port, so no development server's `localhost:5173`, and no address or private network's name), 20 at most, a new one past them only in the place of one no page was served on for 30 days, so hosts still served on are never pushed out; the main one is the one seen on the most days, then the one seen first. They are kept by the project's flags object, each with when it was first and last seen and on how many days, written when a host is new or was last written a day ago or more, never a request: an isolate sends a host once a day, after its answer. Nothing of a visitor is kept in it, so an erasure has nothing there to delete, and it goes with the project's object. The settings answer both, to read and never to set: `site_hosts_learned`, each `{host, first_seen, last_seen, days}`, and `site_hosts_trusted`, `{source, hosts}`, the hosts acted on and what names them (`site_hosts`, `cloudflare_hosts`, `learned`, or null with none). Where none of the three names a host, nothing of the site is fetched or linked, and each of those says so (409 `no_site_host`, saying that one is learned once the site's Worker serves a page, or to set this; `extra.suggested_hosts` the hosts the project's page views of the last 30 days were on, for a person to check). Never read from the project's events, as they were before: a page view is sent with the project's public token, so anyone could name a host in enough of them to have the deployment fetch it. What is learned is the site's server's word and no more: a Worker that answers on its customers' own domains, or on every name under its domain, vouches for each of them, and any Worker on the deployment's account holding the `Site` binding may count a page for any of its projects; a project that wants neither sets `site_hosts`, which is then the whole of them; the daily site audit fetches their pages too (§5.72). Full access sets it (403 `agent_no_limits` for a limited credential). And `audit_pages_per_day`, Plovent's own, since 2026-12-13, a whole number 1 to 1,000, 200 until set: how many page URLs of the project's sitemaps the daily site audit fetches a day, those never fetched first, then those fetched longest ago (§5.72); anyone with `project:write` sets it. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And `attribution`, Plovent's own: what an `attribution` question reads where it says nothing (§5.70), `window_days`, a whole number 1 to 90, 90 until set, how long before a conversion a session can be credited for it, where PostHog's team keeps `attribution_window_days` within the same bounds and defaults; and `model`, `last_touch` until set, one of `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based`, the model its rows are ordered by. Each of the two replaces its own when sent; they change only what a question that names neither reads, so anyone with `project:write` sets them. And `links`, Plovent's own, the project's campaign links' (§5.71): `site_path`, null until set, the path the site's own Worker serves links under, such as `/go` (it starts with `/`, is not the root, holds no `?` or `#`, and is not under `/_p`; a slash after it is dropped), with which a link's `short_urls` are made on the project's own hosts; `former_site_paths`, 20 at most, the paths the site served them under before, to which the path that `site_path` is changed from is added, once, and from which the new one is taken; and `agent_hosts`, 50 at most, empty until set, the hosts a limited credential's link may lead to beside the project's own, each a host name kept in lower case (`apps.apple.com`) or `*.` and a host name for every name under it and never the bare name (`*.partner.com`): a scheme, a port, a path, an address or `*` alone is 400 at its place (`links.agent_hosts[1]`). Each of the three replaces its own when sent. A limited credential may not change them (403 `agent_no_limits`, `attr` `links`): one that listed a host would lead its links where it likes. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And `consent_before_answer`, Plovent's own, since 2026-12-12, `hash` until set: how a visitor who must be asked and has not answered is counted, and what is kept of their events: `hash`, as PostHog's cookieless mode counts everyone, in every country, by the daily hash of their whole address and browser, their events kept as sent but for what was hashed; or `by_country`, by each country's regulators' reading, which alone reads `consent_strict_countries`, `consent_strict_counting`, `consent_hash_countries` and `consent_cookie_countries`: under `hash` each of the four is kept as set and does nothing (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `site_hosts`, Plovent's own, since 2026-11-25, empty until set: the hosts the project's site is served on, the main one first, each a name such as `www.example.com` (no scheme, port, path or `*`), at most 20, each kept once in lower case. They are the project's **own hosts**: the only ones the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on where a request names a page (§5.45) or names no origin (§5.68), and offers the props editor (§5.67). They are read from the first of three that names any: this setting, its owner's word, and then nothing else; empty, the hosts the deployment's own configuration says the site is served on, the project's `cloudflare_hosts` (`CLOUDFLARE_HOSTS` where the deployment lists no projects); and, since 2026-11-25, where neither names one, the hosts the site's own server said it served a page on in the last 30 days, **learned** with nothing to set: each page `@plovent/worker` counts as served (§5.46, `POST /posthog/served`) names its host, and the deployment takes such a count only through the `Site` binding or signed under a proxy secret of the project's own, never from a visitor, with the project's public token alone, or by the test country header, so a host there is one the site's Worker answered on. A host is kept only where a page of it could be fetched (a name as this setting takes one: no port, so no development server's `localhost:5173`, and no address or private network's name), 20 at most, a new one past them only in the place of one no page was served on for 30 days, so hosts still served on are never pushed out; the main one is the one seen on the most days, then the one seen first. They are kept by the project's flags object, each with when it was first and last seen and on how many days, written when a host is new or was last written a day ago or more, never a request: an isolate sends a host once a day, after its answer. Nothing of a visitor is kept in it, so an erasure has nothing there to delete, and it goes with the project's object. The settings answer both, to read and never to set: `site_hosts_learned`, each `{host, first_seen, last_seen, days}`, and `site_hosts_trusted`, `{source, hosts}`, the hosts acted on and what names them (`site_hosts`, `cloudflare_hosts`, `learned`, or null with none). Where none of the three names a host, nothing of the site is fetched or linked, and each of those says so (409 `no_site_host`, saying that one is learned once the site's Worker serves a page, or to set this; `extra.suggested_hosts` the hosts the project's page views of the last 30 days were on, for a person to check). Never read from the project's events, as they were before: a page view is sent with the project's public token, so anyone could name a host in enough of them to have the deployment fetch it. What is learned is the site's server's word and no more: a Worker that answers on its customers' own domains, or on every name under its domain, vouches for each of them, and any Worker on the deployment's account holding the `Site` binding may count a page for any of its projects; a project that wants neither sets `site_hosts`, which is then the whole of them; the daily site audit fetches their pages too (§5.72). Full access sets it (403 `agent_no_limits` for a limited credential). And `audit_pages_per_day`, Plovent's own, since 2026-12-13, a whole number 1 to 1,000, 200 until set: how many page URLs of the project's sitemaps the daily site audit fetches a day, those never fetched first, then those fetched longest ago (§5.72); anyone with `project:write` sets it. And `inspect_per_day`, Plovent's
+own, since 2026-12-13, a whole number 0 to 2,000, 100 until set: how many
+URLs the daily site audit asks Search Console's URL Inspection about a
+day, where a connected property covers them, 0 for none (§5.72); anyone
+with `project:write` sets it. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And `attribution`, Plovent's own: what an `attribution` question reads where it says nothing (§5.70), `window_days`, a whole number 1 to 90, 90 until set, how long before a conversion a session can be credited for it, where PostHog's team keeps `attribution_window_days` within the same bounds and defaults; and `model`, `last_touch` until set, one of `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based`, the model its rows are ordered by. Each of the two replaces its own when sent; they change only what a question that names neither reads, so anyone with `project:write` sets them. And `links`, Plovent's own, the project's campaign links' (§5.71): `site_path`, null until set, the path the site's own Worker serves links under, such as `/go` (it starts with `/`, is not the root, holds no `?` or `#`, and is not under `/_p`; a slash after it is dropped), with which a link's `short_urls` are made on the project's own hosts; `former_site_paths`, 20 at most, the paths the site served them under before, to which the path that `site_path` is changed from is added, once, and from which the new one is taken; and `agent_hosts`, 50 at most, empty until set, the hosts a limited credential's link may lead to beside the project's own, each a host name kept in lower case (`apps.apple.com`) or `*.` and a host name for every name under it and never the bare name (`*.partner.com`): a scheme, a port, a path, an address or `*` alone is 400 at its place (`links.agent_hosts[1]`). Each of the three replaces its own when sent. A limited credential may not change them (403 `agent_no_limits`, `attr` `links`): one that listed a host would lead its links where it likes. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And `consent_before_answer`, Plovent's own, since 2026-12-12, `hash` until set: how a visitor who must be asked and has not answered is counted, and what is kept of their events: `hash`, as PostHog's cookieless mode counts everyone, in every country, by the daily hash of their whole address and browser, their events kept as sent but for what was hashed; or `by_country`, by each country's regulators' reading, which alone reads `consent_strict_countries`, `consent_strict_counting`, `consent_hash_countries` and `consent_cookie_countries`: under `hash` each of the four is kept as set and does nothing (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -18805,8 +18809,11 @@ served a page on), as every check that fetches the site; a project naming
 none is not audited, and the questions say so (`no_site_hosts`, with what to
 set). For each host: `robots.txt`; its sitemaps, those its `Sitemap:` lines
 name, else `/sitemap.xml`, else `/sitemap-index.xml`, a sitemap index
-walked, 50 sitemaps a run at most, each read to 10 MiB (a gzipped sitemap is said
-unreadable); and then up to `audit_pages_per_day` (§5.16, 200 unless set,
+walked, 50 sitemaps a run at most, each read to 10 MiB (since 2026-12-13 a
+gzipped one, a `.xml.gz` or one sent with `Content-Encoding: gzip` the
+runtime left as it was, told by its first two bytes, is decompressed with
+`DecompressionStream("gzip")` to 10 MiB again, past which it is said read
+in part, and one that does not decompress is said unreadable); and then up to `audit_pages_per_day` (§5.16, 200 unless set,
 at most 1,000) of the page URLs they list, those never fetched first, then
 those fetched longest ago, 50,000 URLs kept a project and a URL no sitemap
 has listed for 30 days forgotten. A URL on another host is counted, never
@@ -18823,8 +18830,8 @@ served (§5.46).
 same `AD_READS` Workflow (`source: "site_audit"`) once a UTC day from 04:00,
 so a deployment needs no new binding or class. A run silent six hours is
 failed as lost and the next day's starts. The run's steps are
-`start`, `sitemaps`, `pages N` and `finish`: a step for Search Console's URL
-Inspection can come between the pages and the finish.
+`start`, `sitemaps`, `pages N`, `inspection` and `inspect N` (below), and
+`finish`.
 
 **The tables**, in the `warehouse` namespace and read by `/v0/sql` under
 these names: `site_audit_pages`, a row a URL fetched a day (`date`, `host`,
@@ -18839,7 +18846,46 @@ a day keeps one row while a host's pages are written over several steps;
 and `site_audit_sitemaps`, a row a sitemap read a day (`date`, `host`,
 `url`, `parent`, `fetched_at`, `status`, `kind`, `url_count`, `bytes`,
 `truncated`, `parse_error`, `in_robots`, `run`), replaced by `day_key`
-(host and date).
+(host and date); and `search_url_inspection` (below).
+
+**Google's index status (URL Inspection).** Since 2026-12-13, where one of
+the project's active Search Console connections covers a URL (a domain
+property any URL on its domain and subdomains, a URL-prefix property a URL
+under its scheme, host and path), the same run asks Search Console's URL
+Inspection API about it (`POST
+https://searchconsole.googleapis.com/v1/urlInspection/index:inspect`,
+`inspectionUrl` and `siteUrl`, read against Google's reference on
+2026-12-13: `webmasters.readonly` suffices, the connection's own service
+account and key), up to `inspect_per_day` URLs a run (§5.16, 100 unless
+set, 0 for none, at most 2,000, Google's day for a property). The URLs, in
+order: the pages with the most impressions over the last 28 days read of
+`web` (each `by_page` read keeps a property's day's 2,000 pages with the
+most impressions in the ads object, so the run reads no Iceberg table; it
+fills from the reads after 2026-12-13); then the sitemap URLs whose own
+latest fetch found an error or warning, the latest found first; then the
+sitemaps' other URLs, those never inspected first, as only an inspection
+says a sitemap URL is unknown to Google. A URL inspected in the last seven
+days is not asked again unless the audit has found something of it since
+that it had not then. The object chooses (`inspection`, a step of its own);
+then 50 a step (`inspect N`), one at a time, paced 120 ms apart a property
+(500 a minute, under Google's 600). A refusal is told as the Search Console
+read tells one (`searchCall`): a quota waited out in place five times;
+then the day's quota, a quota still refused, the key refused, the API not
+enabled or the service account no user of the property each stop that
+property's inspections for the run, kept on the run as what to do
+(`last_run.inspection.problems`); a 400 for one URL is that URL's row with
+its `error`. The rows go to `search_url_inspection`, a row a URL inspected
+a UTC day replaced by `inspect_key` (date and URL): `date`, `url`,
+`property`, `inspected_at`, `reason` (`impressions`, `findings` or
+`sitemap`), `audit_sitemap` (the audit's sitemap listing it, if any), and
+Google's `verdict` (`PASS`, `NEUTRAL`, `FAIL`), `coverage_state` (Google's
+words, such as "Crawled - currently not indexed"), `indexing_state`,
+`robots_txt_state`, `page_fetch_state`, `google_canonical`,
+`user_canonical`, `last_crawl_time`, `crawled_as`, `google_sitemaps` (the
+sitemaps Google knows listing it, JSON), `rich_results_verdict`,
+`rich_results` (each detected type with its items and their issues, JSON),
+`inspection_link`, `error`, `run`. Deprecated mobile usability is not
+kept. Google is asked, never the site.
 
 **The findings**, worked out as asked and never kept, of each URL's latest
 fetch in the last seven days and the sitemaps read last: `not_ok` (no 200,
@@ -18850,6 +18896,13 @@ or not fetched), `redirected` and `redirect_chain` (two hops or more),
 the pages that answered 200 themselves and are indexable),
 `jsonld_invalid`, `rich_result_missing`, `rich_result_retired`,
 `hreflang_no_return` (a link to a fetched page that links no way back),
+of each URL's latest inspection of the last 14 days `not_indexed` (verdict
+`FAIL` or `NEUTRAL`, Google's coverage state as the detail),
+`unknown_to_google` (a URL the audit's sitemaps list whose coverage says
+"URL is unknown to Google"; one no sitemap lists is `not_indexed`),
+`google_canonical_elsewhere` (Google's canonical neither the page's
+`rel=canonical` nor, naming none, the URL itself) and `rich_result_invalid`
+(an item with an `ERROR` issue, or the rich results' verdict `FAIL`),
 `sitemap_unreadable`, `sitemap_too_many_urls` (over 50,000) and
 `sitemap_too_large` (over 50 MB), each with a severity, what to change, a
 count and its first 100 URLs with a detail. Google's rich results' required
@@ -18868,19 +18921,28 @@ so FAQ markup is a note that it earns none, never a gap.
 (`ok`, `not_run`, `no_site_hosts`, `not_configured`), the hosts and what
 names them, the pages a day, the last run (when, each host's `robots.txt`
 answer, sitemaps and URLs listed, URLs on other hosts, pages planned and
-fetched, requests), the days read, and the findings; `site_audit_page`
-(`url`) one URL's latest row but its JSON-LD shapes, each fetch of the
-last 30 days, and what `site_audit` finds of it. Their SQL is plain
+fetched, requests; `inspect_per_day` and `inspection`, the URLs chosen and
+answered, the calls, and each property stopped and why, null where no
+connection covers the site), `inspect_per_day`, the days read, `inspected`
+(URLs with an inspection read), and the findings; `site_audit_page`
+(`url`) one URL's latest row but its JSON-LD shapes, its latest inspection
+of 30 days (`inspection`, its times as ISO text, its lists read), each
+fetch of the last 30 days, and what `site_audit` finds of it, a URL Google
+was asked about but the audit never fetched answered with its inspection
+alone. Their SQL is plain
 selects in R2 SQL's subset; the latest row of each URL is kept as read.
 
 **In the app.** The Search page's Site audit tab (`tab: "audit"`): the last
 run, the errors, warnings and notes counted, and each finding with its
 count, opening what to change and its URLs; a project naming no host is
 told to set `site_hosts`. It shows with no Search Console property
-connected too, where `features.site_audit` says the deployment runs it.
+connected too, where `features.site_audit` says the deployment runs it. A
+line says how many URLs the last run asked of URL Inspection and any
+property it stopped at, or, with none covering the site, links to
+Connections.
 
-**Not yet.** Search Console's URL Inspection of the pages fetched; gzipped
-sitemaps; a page's links followed beyond its sitemaps.
+**Not yet.** A page's links followed beyond its sitemaps; asking Google to
+index a page.
 
 **Tests.** `packages/warehouse/src/audit/parse.test.ts` for `robots.txt`
 as Google reads it, sitemaps and indexes, `X-Robots-Tag`, a page's signals
@@ -18889,8 +18951,18 @@ and JSON-LD shapes, and each rich result's required properties;
 into an in-memory catalog read back by DuckDB (robots.txt's sitemaps and
 an index walked, only the project's hosts fetched, one page at a time, as
 `PloventAudit`, robots.txt kept to, the pages never fetched first, a row a
-URL a day, and the findings); `packages/api/src/siteaudit.node.test.ts`
-for the questions through the API over the tables in DuckDB;
+URL a day, and the findings; gzipped sitemaps, a `.gz`, one sent with
+`Content-Encoding`, one that does not decompress and one past 10 MiB
+decompressed; URL Inspection asked about the pages with the most
+impressions then those with findings, a URL outside the property never,
+each row and finding, none asked again within seven days unless found
+something new of, a property refused asked no more, none without a
+covering connection or with `inspect_per_day` 0);
+`packages/warehouse/src/search/read.test.ts` for the pages by impressions
+a read keeps and `property.test.ts` for the URLs a property covers;
+`packages/api/src/siteaudit.node.test.ts` for the questions through the
+API over the tables in DuckDB (inspections' findings, a page's latest
+inspection, one inspected but never fetched, a host kept to);
 `packages/edge/test/bots.test.ts` and `served.test.ts` for the audit's
 requests told as a bot and never served; `packages/mcp/src/mcp.test.ts`
 for the tools; `apps/app/src/features/search/search.test.tsx` for the tab.

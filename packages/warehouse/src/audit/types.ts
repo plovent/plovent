@@ -31,12 +31,28 @@ export const AUDIT_FINDING_DAYS = 7;
 /** The UTC hour from which the hourly cron starts the day's run. */
 export const AUDIT_HOUR_UTC = 4;
 
+/** URLs asked of Search Console's URL Inspection a day unless the project's `inspect_per_day` says. */
+export const INSPECT_DEFAULT = 100;
+/** The most `inspect_per_day` may say: Google's 2,000 a day a property (read 2026-12-13). */
+export const INSPECT_MAX = 2_000;
+/** URLs inspected in one Workflow step. */
+export const INSPECT_PER_STEP = 50;
+/** The days before a URL is inspected again, unless it has a finding it did not have then. */
+export const INSPECT_AGAIN_DAYS = 7;
+/** The days of inspections findings are read from: a URL's latest within them. */
+export const INSPECT_FINDING_DAYS = 14;
+
+/** Why a URL was inspected: its impressions, the audit's findings of it, or its sitemap alone. */
+export type InspectReason = "impressions" | "findings" | "sitemap";
+
 /** What a project's audit reads: its own hosts, where they are named, and how many pages a day. */
 export interface AuditConfig {
 	hosts: string[];
 	/** What names the hosts: the `site_hosts` setting, the deployment's configuration, or the site's own server. */
 	source: "site_hosts" | "cloudflare_hosts" | "learned";
 	pages_per_day: number;
+	/** URLs asked of URL Inspection a day, where a Search Console property covers them; 100 unless said. */
+	inspect_per_day?: number;
 }
 
 export type AuditRunStatus = "running" | "completed" | "failed";
@@ -50,6 +66,20 @@ export interface AuditHostRead {
 	sitemaps: number;
 	/** Page URLs its sitemaps listed. */
 	listed: number;
+}
+
+/** A run's URL Inspection: how many URLs it chose and asked, and what stopped a property. */
+export interface AuditInspection {
+	/** URLs chosen to be inspected. */
+	planned: number;
+	/** URLs Google answered for. */
+	inspected: number;
+	/** Calls made to Search Console. */
+	requests: number;
+	/** The properties whose inspections stopped, and why. */
+	problems: Array<{ property: string; problem: SetupProblem }>;
+	/** The inspect steps counted, so a step tried again counts once. */
+	steps: number[];
 }
 
 /** One run of a project's audit. */
@@ -75,6 +105,10 @@ export interface AuditRun {
 	requests: number;
 	/** The page steps counted, so a step tried again counts once. */
 	steps: number[];
+	/** URLs it may ask URL Inspection about; absent on runs before it could. */
+	inspect_per_day?: number;
+	/** Its URL Inspection, once planned; null where no Search Console property covers the site. */
+	inspection?: AuditInspection | null;
 	error: SetupProblem | null;
 }
 
@@ -110,6 +144,28 @@ export function pagesPerDayOf(value: unknown): number {
 	return typeof value === "number" && Number.isInteger(value) && value >= 1
 		? Math.min(value, AUDIT_PAGES_MAX)
 		: AUDIT_PAGES_DEFAULT;
+}
+
+/** `inspect_per_day` as a run takes it: a whole number from 0 (none) to 2,000, 100 unless set. */
+export function inspectPerDayOf(value: unknown): number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 0
+		? Math.min(value, INSPECT_MAX)
+		: INSPECT_DEFAULT;
+}
+
+/** A URL to inspect, the Search Console connection whose property covers it, and why it was chosen. */
+export interface InspectTarget {
+	url: string;
+	connection: string;
+	reason: InspectReason;
+	/** The audit's sitemap listing it, where one does. */
+	sitemap: string | null;
+}
+
+/** A run's URL Inspection, as its object plans it: the URLs, and each connection's property and sealed key. */
+export interface InspectPlan {
+	targets: InspectTarget[];
+	connections: Array<{ id: string; property: string; sealed: string }>;
 }
 
 /** A name hashed to eight hex characters: a run's id holds no project's name. */
