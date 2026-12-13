@@ -501,3 +501,35 @@ export async function askSiteAuditPage(
 		findings,
 	});
 }
+
+/** The audit's page URLs of its seven days, as `auditedUrls` reads them. */
+export function auditUrlsSql(location: string, days: { from: string; to: string }): string {
+	return `SELECT url
+FROM ${location}
+WHERE date >= ${literal(days.from)} AND date <= ${literal(days.to)}
+LIMIT ${PAGE_ROWS_READ}`;
+}
+
+/**
+ * The URLs the site's sitemaps list, as the audit fetched them these seven
+ * days, each as its host and path (`host path`), for what else is read of
+ * the site's pages to say which are in its sitemaps (the `crawls`
+ * question's findings, §5.49); null where the audit has not run or none is
+ * kept.
+ */
+export async function auditedUrls(answering: Answering): Promise<ReadonlySet<string> | null> {
+	if (!answering.audit) return null;
+	const found = await resolve(answering);
+	if (!found.ok) return null;
+	const rows = await runOf(answering)(auditUrlsSql(found.pages, found.days));
+	const urls = new Set<string>();
+	for (const row of rows) {
+		try {
+			const url = new URL(String(row.url ?? ""));
+			urls.add(`${url.hostname.toLowerCase()} ${url.pathname}`);
+		} catch {
+			// no URL, so no page of the sitemap's
+		}
+	}
+	return urls;
+}

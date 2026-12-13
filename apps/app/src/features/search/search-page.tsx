@@ -13,7 +13,10 @@
  * impressions and CTR against the days before, each day's clicks, and its
  * rows by page or by day: Google gives them no position and no query.
  * The Site audit tab is the deployment's own daily fetch of the site's
- * pages (`site-audit.tsx`), shown whether or not a property is connected.
+ * pages (`site-audit.tsx`), and the Crawlers tab what search crawlers got
+ * from the site's own Worker and the pages people found missing
+ * (`crawlers.tsx`, §5.49), both shown whether or not a property is
+ * connected.
  */
 
 import { Input } from "@cloudflare/kumo/components/input";
@@ -37,10 +40,12 @@ import { answer, discovery, eventNames, searchConnections } from "../../lib/quer
 import { useProject, useRange } from "../../lib/search.ts";
 import { MODELS } from "../attribution/question.ts";
 import { PerformanceTable, Withheld } from "./performance-table.tsx";
+import { Crawlers } from "./crawlers.tsx";
 import { SiteAudit } from "./site-audit.tsx";
 import {
 	AI_NOTE,
 	AUDIT_TAB,
+	CRAWLERS_TAB,
 	DOCS,
 	dailyClicks,
 	dayRows,
@@ -61,7 +66,8 @@ const route = getRouteApi("/search");
 
 export function SearchPage() {
 	const { data } = useSuspenseQuery(discovery());
-	const auditing = route.useSearch().tab === AUDIT_TAB.value;
+	const tab = route.useSearch().tab;
+	const auditing = tab === AUDIT_TAB.value;
 	return (
 		<>
 			<PageHeader
@@ -117,16 +123,24 @@ function Searched() {
 						</Asked>
 					</Card>
 				)}
+				{/* What crawlers got is the site's own Worker's count: no property needed either. */}
+				{deployment.features.crawls && (
+					<Card title="Crawlers" wide>
+						<Asked fallback={<Placeholder height="list" />}>
+							<Crawlers />
+						</Asked>
+					</Card>
+				)}
 			</>
 		);
 	}
 	const property =
 		connections.find((one) => one.property === search.property)?.property ??
 		[...connections].sort((a, b) => a.created_at - b.created_at)[0]?.property;
-	const auditing = search.tab === AUDIT_TAB.value;
+	const ownTab = search.tab === AUDIT_TAB.value || search.tab === CRAWLERS_TAB.value;
 	return (
 		<>
-			{connections.length > 1 && (
+			{connections.length > 1 && !ownTab && (
 				<Wide>
 					<Select
 						label="Property"
@@ -146,7 +160,7 @@ function Searched() {
 					</Select>
 				</Wide>
 			)}
-			{!auditing && (
+			{!ownTab && (
 				<Asked fallback={<Placeholder height="kpi" />}>
 					<Totals property={property} />
 				</Asked>
@@ -156,6 +170,7 @@ function Searched() {
 				search={search}
 				set={set}
 				audit={deployment.features.site_audit === true}
+				crawls={deployment.features.crawls === true}
 			/>
 			<Opened property={property} search={search} set={set} />
 		</>
@@ -217,12 +232,15 @@ function Breakdown({
 	search,
 	set,
 	audit,
+	crawls,
 }: {
 	property: string | undefined;
 	search: SearchPageSearch;
 	set: (change: Partial<SearchPageSearch>) => void;
 	/** Whether the deployment runs the daily site audit: its tab shown. */
 	audit: boolean;
+	/** Whether the deployment reads what crawlers got: its tab shown. */
+	crawls: boolean;
 }) {
 	const { stale } = useRange();
 	const chosen: SearchPageTab = search.tab ?? "query";
@@ -232,6 +250,7 @@ function Breakdown({
 			tabs={[
 				...SEARCH_TABS.map(({ value, label }) => ({ value, label })),
 				...(audit ? [AUDIT_TAB] : []),
+				...(crawls ? [CRAWLERS_TAB] : []),
 			]}
 			value={chosen}
 			onChange={(next) => {
@@ -252,6 +271,22 @@ function Breakdown({
 					<Nothing
 						title="The site audit isn't set up here"
 						description="This deployment runs no site audit: it needs the ADS object, the AD_READS Workflow and R2 SQL."
+					/>
+				)}
+			</Card>
+		);
+	}
+	if (chosen === CRAWLERS_TAB.value) {
+		return (
+			<Card title="Crawlers" wide stale={stale} aside={tabs}>
+				{crawls ? (
+					<Asked fallback={<Placeholder height="list" />}>
+						<Crawlers />
+					</Asked>
+				) : (
+					<Nothing
+						title="Crawls aren't read here"
+						description="This deployment reads no question of what search crawlers got."
 					/>
 				)}
 			</Card>

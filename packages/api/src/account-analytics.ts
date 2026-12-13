@@ -786,7 +786,8 @@ export function turnstileReaderOf(
  *   deployment's `PAGE_TALLIES` dataset (Workers Analytics Engine): index
  *   the project, blobs its host, path and the visitor's country, `blob4`
  *   empty (an agent's request names its kind there:
- *   `agentRequestsReaderOf`). Read with
+ *   `agentRequestsReaderOf`; a search crawl and a page not found theirs:
+ *   `crawlsReaderOf`). Read with
  *   Analytics Engine's SQL API (`POST /accounts/<id>/analytics_engine/sql`,
  *   plain SQL, JSON), counted as `SUM(_sample_interval)`, as sampling asks;
  *   the dataset keeps three months. A host it counted any page of in the
@@ -1407,7 +1408,8 @@ export function agentRequestsReaderOf(
 		const kept = (await deps.cache?.get(key)) as AgentRequestsRead | null | undefined;
 		if (kept) return kept;
 		const fetcher = deps.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
-		const where = `WHERE index1 = '${project}' AND blob4 != '' AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')`;
+		// Agents' kinds alone: a crawl and a page not found share the dataset (`crawlsReaderOf`).
+		const where = `WHERE index1 = '${project}' AND blob4 IN ('markdown', 'md', 'llms_txt') AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')`;
 		const sql = async (text: string): Promise<Array<Record<string, unknown>>> => {
 			const response = await fetcher(
 				`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`,
@@ -1481,6 +1483,306 @@ export function agentRequestsReaderOf(
 			return answer;
 		} catch (error) {
 			return agentsNone(
+				"unavailable",
+				`Analytics Engine was not read (${error instanceof Error ? error.message : "error"})`,
+			);
+		}
+	};
+}
+
+// ---------------------------------------------------------------------------
+// What crawlers got, and pages not found
+
+/** One crawler's crawls of a window: how it was known, and what it was answered. */
+export interface CrawlerGroup {
+	/** The bot its user agent named; null where none. */
+	agent: string | null;
+	/** Cloudflare's verified bot category; null where none. */
+	category: string | null;
+	identity: AgentIdentityKind;
+	requests: number;
+	/** Answered anything but 2xx: a redirect, a 304, an error. */
+	non_2xx: number;
+	/** Answered 4xx or 5xx. */
+	errors: number;
+	redirects: number;
+	/** Pages that said noindex, by `X-Robots-Tag` or a robots meta tag. */
+	noindex: number;
+	/** Pages whose canonical pointed elsewhere: another path or host. */
+	canonical_elsewhere: number;
+}
+
+/** One path as one crawler was answered it in a window. */
+export interface CrawlPath extends Omit<CrawlerGroup, "identity"> {
+	host: string;
+	path: string;
+	/** The status of its latest crawl. */
+	last_status: number | null;
+	/** When it was last crawled, ISO 8601. */
+	last_at: string | null;
+	/** Its latest crawl's redirect: a path on the host, or another host; null for none. */
+	redirect: string | null;
+	/** Its latest crawl's canonical: `self`, `none`, a path or a host; null where none was read. */
+	canonical: string | null;
+}
+
+/** A page not found that people asked for, and where the links to it were. */
+export interface MissingPath {
+	host: string;
+	path: string;
+	requests: number;
+	last_status: number | null;
+	/** The referring page's path where it was the site's own, else its host; null for none. */
+	referrers: Array<{ referrer: string | null; internal: boolean; requests: number }>;
+}
+
+/** What search crawlers were answered in a window, and the pages not found people asked for (§5.49). */
+export interface CrawlsRead {
+	status: ReadStatus;
+	detail: string | null;
+	requests: number;
+	days: Array<{ day: string; requests: number; errors: number }>;
+	crawlers: CrawlerGroup[];
+	/** The busiest paths, and those answered an error, noindex or a canonical elsewhere. */
+	paths: CrawlPath[];
+	missing: { requests: number; paths: MissingPath[] };
+	/** Whether a read came back with as many rows as it may. */
+	truncated: boolean;
+}
+
+/** Reads a window's crawls, its days in `zone`, kept to a host or a crawler where named. */
+export type CrawlsReader = (
+	window: TimeWindow,
+	zone: string,
+	filter?: { host?: string; crawler?: string },
+) => Promise<CrawlsRead>;
+
+/** The most paths a crawls' read names of each list. */
+const CRAWL_PATHS = 100;
+/** The most crawlers a crawls' read names. */
+const CRAWLERS = 100;
+/** The most referrers read of the pages not found. */
+const MISSING_REFERRERS = 500;
+
+/** A crawler's name as a filter may name one: nothing that could close a string. */
+const CRAWLER_NAME = /^[^'\\\n]{1,60}$/u;
+
+/** What a crawl was answered, as `@plovent/edge` writes it beside the agents' (`served.ts`). */
+const CRAWL_IS = {
+	non2xx: "double2 < 200 OR double2 >= 300",
+	error: "double2 >= 400",
+	redirect: "blob9 != ''",
+	noindex: "blob10 = '1'",
+	elsewhere: "blob11 NOT IN ('', 'self', 'none')",
+} as const;
+
+const crawlsNone = (status: ReadStatus, detail: string | null): CrawlsRead => ({
+	status,
+	detail,
+	requests: 0,
+	days: [],
+	crawlers: [],
+	paths: [],
+	missing: { requests: 0, paths: [] },
+	truncated: false,
+});
+
+/** An Analytics Engine time (`YYYY-MM-DD hh:mm:ss`, UTC) as ISO 8601; null for none. */
+const isoOfAe = (value: unknown): string | null =>
+	typeof value === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(value)
+		? `${value.slice(0, 19).replace(" ", "T")}Z`
+		: null;
+
+/** The SQL of a window's crawls and pages not found, as `crawlsReaderOf` asks Analytics Engine. */
+export function crawlsQueries(
+	dataset: string,
+	project: string,
+	window: TimeWindow,
+	zone: string,
+	filter: { host?: string; crawler?: string } = {},
+): {
+	days: string;
+	crawlers: string;
+	paths: string;
+	problems: string;
+	missing: string;
+	referrers: string;
+} {
+	const base = `index1 = '${project}' AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')${filter.host ? ` AND blob1 = '${filter.host}'` : ""}`;
+	const crawl = `WHERE ${base} AND blob4 = 'crawl'${filter.crawler ? ` AND blob5 = '${filter.crawler}'` : ""}`;
+	const missing = `WHERE ${base} AND blob4 = 'missing'`;
+	const counts = `SUM(_sample_interval) AS requests, sumIf(_sample_interval, ${CRAWL_IS.non2xx}) AS non_2xx, sumIf(_sample_interval, ${CRAWL_IS.error}) AS errors, sumIf(_sample_interval, ${CRAWL_IS.redirect}) AS redirects, sumIf(_sample_interval, ${CRAWL_IS.noindex}) AS noindex, sumIf(_sample_interval, ${CRAWL_IS.elsewhere}) AS canonical_elsewhere`;
+	const pathColumns = `blob1 AS host, blob2 AS path, blob5 AS agent, blob6 AS category, ${counts}, argMax(double2, timestamp) AS last_status, max(timestamp) AS last_at, argMax(blob9, timestamp) AS redirect, argMax(blob11, timestamp) AS canonical`;
+	return {
+		days: `SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY, '${zone}') AS day, SUM(_sample_interval) AS requests, sumIf(_sample_interval, ${CRAWL_IS.error}) AS errors FROM ${dataset} ${crawl} GROUP BY day ORDER BY day ASC`,
+		crawlers: `SELECT blob5 AS agent, blob6 AS category, blob7 AS identity, ${counts} FROM ${dataset} ${crawl} GROUP BY agent, category, identity ORDER BY requests DESC LIMIT ${CRAWLERS}`,
+		paths: `SELECT ${pathColumns} FROM ${dataset} ${crawl} GROUP BY host, path, agent, category ORDER BY requests DESC LIMIT ${CRAWL_PATHS}`,
+		problems: `SELECT ${pathColumns} FROM ${dataset} ${crawl} AND (${CRAWL_IS.error} OR ${CRAWL_IS.noindex} OR ${CRAWL_IS.elsewhere}) GROUP BY host, path, agent, category ORDER BY requests DESC LIMIT ${CRAWL_PATHS}`,
+		missing: `SELECT blob1 AS host, blob2 AS path, SUM(_sample_interval) AS requests, argMax(double2, timestamp) AS last_status FROM ${dataset} ${missing} GROUP BY host, path ORDER BY requests DESC LIMIT ${CRAWL_PATHS}`,
+		referrers: `SELECT blob1 AS host, blob2 AS path, blob12 AS referrer, SUM(_sample_interval) AS requests FROM ${dataset} ${missing} GROUP BY host, path, referrer ORDER BY requests DESC LIMIT ${MISSING_REFERRERS}`,
+	};
+}
+
+/**
+ * The project's search crawls and pages not found (API.md §5.49, `crawls`):
+ * what its site's own Worker counted into `PAGE_TALLIES` beside its pages
+ * served, `blob4` `crawl` (the crawler in `blob5` to `blob7` as an agent's
+ * request is, then the redirect, noindex and canonical in `blob9` to
+ * `blob11`, the status the second double) or `missing` (the referrer in
+ * `blob12`, the status the second double). Read with Analytics Engine's
+ * SQL API, as the pages served are, kept in the location's cache as they
+ * are. A point written before a Worker counted crawls has none of these,
+ * and is not read here.
+ */
+export function crawlsReaderOf(
+	env: ServedEnv,
+	deps: CrawlerDeps,
+	now: () => number,
+	project: string,
+): CrawlsReader {
+	return async (window, zone, filter = {}) => {
+		const token = env.ACCOUNT_ANALYTICS_TOKEN;
+		const account = (env.R2_SQL_ACCOUNT_ID ?? "").trim().toLowerCase();
+		const dataset = env.PAGE_TALLIES_DATASET;
+		if (!token || !ACCOUNT_ID.test(account)) {
+			return crawlsNone(
+				"not_configured",
+				"crawls are read with ACCOUNT_ANALYTICS_TOKEN (Account Analytics Read) at R2_SQL_ACCOUNT_ID's account, from PAGE_TALLIES_DATASET",
+			);
+		}
+		if (dataset === undefined || !DATASET.test(dataset) || !PROJECT.test(project)) {
+			return crawlsNone(
+				"not_configured",
+				"crawls are counted by the site's own Worker (`@plovent/worker`) into the PAGE_TALLIES binding's dataset: set PAGE_TALLIES_DATASET to its name",
+			);
+		}
+		const host = filter.host?.toLowerCase();
+		const crawler = filter.crawler;
+		if (
+			(host !== undefined && !HOST.test(host)) ||
+			(crawler !== undefined && !CRAWLER_NAME.test(crawler))
+		) {
+			return crawlsNone("ok", null);
+		}
+		const tz = ZONE_NAME.test(zone) ? zone : "UTC";
+		const at = now();
+		const key = `crawls:${account}:${dataset}:${project}:${tz}:${host ?? ""}:${crawler ?? ""}:${window.from.getTime()}:${window.to.getTime()}`;
+		const kept = (await deps.cache?.get(key)) as CrawlsRead | null | undefined;
+		if (kept) return kept;
+		const fetcher = deps.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
+		const sql = async (text: string): Promise<Array<Record<string, unknown>>> => {
+			const response = await fetcher(
+				`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`,
+				{ method: "POST", headers: { authorization: `Bearer ${token}` }, body: text },
+			);
+			if (!response.ok) throw new Error(`Analytics Engine answered ${response.status}`);
+			const body = (await response.json()) as { data?: unknown };
+			return Array.isArray(body.data) ? (body.data as Array<Record<string, unknown>>) : [];
+		};
+		const queries = crawlsQueries(dataset, project, window, tz, {
+			...(host ? { host } : {}),
+			...(crawler ? { crawler } : {}),
+		});
+		try {
+			const [days, crawlers, paths, problems, missing, referrers] = await Promise.all([
+				sql(queries.days),
+				sql(queries.crawlers),
+				sql(queries.paths),
+				sql(queries.problems),
+				sql(queries.missing),
+				sql(queries.referrers),
+			]);
+			const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
+			const status = (value: unknown) => {
+				const number = numeric(value);
+				return number === null || number === 0 ? null : Math.round(number);
+			};
+			const countsOf = (row: Record<string, unknown>) => ({
+				requests: countOf(row.requests),
+				non_2xx: countOf(row.non_2xx),
+				errors: countOf(row.errors),
+				redirects: countOf(row.redirects),
+				noindex: countOf(row.noindex),
+				canonical_elsewhere: countOf(row.canonical_elsewhere),
+			});
+			const byPath = new Map<string, CrawlPath>();
+			for (const row of [...paths, ...problems]) {
+				const one: CrawlPath = {
+					host: String(row.host ?? ""),
+					path: String(row.path ?? ""),
+					agent: text(row.agent),
+					category: text(row.category),
+					...countsOf(row),
+					last_status: status(row.last_status),
+					last_at: isoOfAe(row.last_at),
+					redirect: text(row.redirect),
+					canonical: text(row.canonical),
+				};
+				byPath.set(JSON.stringify([one.host, one.path, one.agent, one.category]), one);
+			}
+			const referred = new Map<string, MissingPath["referrers"]>();
+			for (const row of referrers) {
+				const pathKey = JSON.stringify([String(row.host ?? ""), String(row.path ?? "")]);
+				const referrer = text(row.referrer);
+				const list = referred.get(pathKey) ?? [];
+				list.push({
+					referrer,
+					internal: referrer?.startsWith("/") ?? false,
+					requests: countOf(row.requests),
+				});
+				referred.set(pathKey, list);
+			}
+			const byDay = days.map((row) => ({
+				day: String(row.day ?? "").slice(0, 10),
+				requests: countOf(row.requests),
+				errors: countOf(row.errors),
+			}));
+			const missingPaths = missing.map((row) => {
+				const one = { host: String(row.host ?? ""), path: String(row.path ?? "") };
+				return {
+					...one,
+					requests: countOf(row.requests),
+					last_status: status(row.last_status),
+					referrers: (referred.get(JSON.stringify([one.host, one.path])) ?? []).slice(0, 10),
+				};
+			});
+			const answer: CrawlsRead = {
+				status: "ok",
+				detail: null,
+				requests: byDay.reduce((all, row) => all + row.requests, 0),
+				days: byDay,
+				crawlers: crawlers.map((row) => ({
+					agent: text(row.agent),
+					category: text(row.category),
+					identity:
+						typeof row.identity === "string" && IDENTITIES.has(row.identity)
+							? (row.identity as AgentIdentityKind)
+							: "none",
+					...countsOf(row),
+				})),
+				paths: [...byPath.values()].sort(
+					(a, b) => b.errors + b.noindex - (a.errors + a.noindex) || b.requests - a.requests,
+				),
+				missing: {
+					requests: missingPaths.reduce((all, row) => all + row.requests, 0),
+					paths: missingPaths,
+				},
+				truncated:
+					crawlers.length >= CRAWLERS ||
+					paths.length >= CRAWL_PATHS ||
+					problems.length >= CRAWL_PATHS ||
+					missing.length >= CRAWL_PATHS,
+			};
+			if (deps.cache) {
+				await deps.cache.put(
+					key,
+					answer,
+					window.to.getTime() > at ? FRESH_SECONDS : SETTLED_SECONDS,
+				);
+			}
+			return answer;
+		} catch (error) {
+			return crawlsNone(
 				"unavailable",
 				`Analytics Engine was not read (${error instanceof Error ? error.message : "error"})`,
 			);

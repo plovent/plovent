@@ -2450,7 +2450,7 @@ One question per request, as `{"kind": …}`.
 - **Kinds:** `trend`, `funnel`, `funnel_correlation` (§5.33), `retention`,
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
   `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
-  (§5.50), `web_served` (§5.46), `search_performance`,
+  (§5.50), `web_served` (§5.46), `crawls` (§5.49), `search_performance`,
   `search_opportunities`, `site_audit` and `site_audit_page` (§5.72),
   `attribution` (§5.70), the
   heatmaps', the experiments', `events`, `persons`, `recordings`,
@@ -13666,7 +13666,9 @@ Worker, or else Cloudflare, which serves it:
   could not be read.
 - **Said in the privacy notice** where `PAGE_TALLIES` is bound, or the
   project names its hosts and the analytics token is set: `consent`'s
-  paragraphs, and `facts.consent.pages_served`.
+  paragraphs, and `facts.consent.pages_served`; with a line, since
+  2026-12-13, that a page not found is counted the same way with where the
+  link to it was (§5.49, `crawls`).
 
 **A page's beacon: `POST /posthog/v` [built 2026-11-11].** A page's views,
 and the site's own events, from `@plovent/browser/beacon` (under a
@@ -14733,6 +14735,83 @@ Only what reaches the Worker: a page or `llms.txt` its static assets serve
 first is neither served nor counted unless `assets.run_worker_first` names
 it, and Cloudflare's own Markdown for Agents keeps its count in the zone's
 `markdownForAgentsAdaptiveGroups`, not read here.
+
+**What search crawlers got, and pages not found** (`crawls`, built
+2026-12-13). `@plovent/worker` also counts, into the same `PAGE_TALLIES`
+point beside agents' requests, what search engines' crawlers were answered
+and the pages not found people navigated to, neither of which a site's
+capture ever sees. Its option `crawls` (`false` counts neither; on wherever
+`servedPages` is) does it where the fetch handler is wrapped
+(`serveForAgents`), once, as that sees every request the Worker answers,
+else in `handle`.
+
+- **A crawl** (`blob4` `crawl`): any `GET` or `HEAD` by a search crawler,
+  whatever its answer: Cloudflare's verified bot of the categories `Search
+  Engine Crawler` or `Search Engine Optimization` (`cf.verifiedBotCategory`,
+  Cloudflare's verified bot categories, read 2026-12-13), or, where
+  Cloudflare verified none, a user agent naming a search engine's crawler
+  (bots.ts' `SEARCH_CRAWLERS`: Googlebot, GoogleOther,
+  Google-InspectionTool, Storebot-Google, bingbot, Applebot, YandexBot,
+  DuckDuckBot, Baiduspider and the rest; not its previews, ads checks or
+  image proxies), counted `identity: "none"`, as anyone may claim one. The
+  deployment checks again (`isSearchCrawl`) and counts nothing else. The
+  crawler is named as an agent's request is (`blob5` to `blob8`), then its
+  answer: the status (the point's second double); a 3xx's `Location`
+  (`blob9`), its path where it stays on the host, else its host; noindex
+  (`blob10`: `1`, `0`, or empty where no HTML was read), from
+  `X-Robots-Tag` unscoped or scoped to the crawler (`googlebot: noindex`),
+  or a `robots` or the crawler's own meta tag; and the canonical
+  (`blob11`): `self` where it names the page's own host and path (a query
+  set aside, as paths are counted without one), `none` for an HTML page
+  with none, else its path on the host or another host, from the head's
+  `<link rel="canonical">`, else a `Link` header. A page's head is read by
+  `HTMLRewriter` as it streams past, the body neither held nor slowed, the
+  count sent after the head ends, or after five seconds with what was read.
+- **A page not found** (`blob4` `missing`): a person's navigation (a `GET`
+  for a document, no prefetch, no bot as `/flags` reads one) answered 404
+  or 410, its status the second double and where the link to it was in
+  `blob12`: the referring page's path where it is the site's own (`www.`
+  or not), else that site's host, empty for none. Nothing of the person:
+  no id, no country, and a bot's left out at the deployment as a page
+  served is. The stand-in for a crawl's broken-link check: an internal
+  referrer is a broken link on the site.
+- **Older Workers and older deployments**: a deployment from before refuses
+  a `crawl` or `missing` count (400), which the Worker drops, as it drops
+  any; a Worker from before sends none. Agents' requests are read by their
+  own kinds (`blob4 IN ('markdown', 'md', 'llms_txt')`), pages served by an
+  empty `blob4`, so neither counts the new kinds.
+- **Asked as `crawls`** (`POST /v0/query`, `query:read`, never saved):
+  `{"kind": "crawls", "window": {…}, "timezone": …, "host": …,
+  "crawler": …}`, the window `-7d` unless said, kept to one host or one
+  crawler (as its user agent names it) where said. Read with Analytics
+  Engine's SQL API as pages served are, six queries, each count weighted by
+  its `_sample_interval`, kept the same five minutes or an hour. Answers
+  `results`: `status` and `detail` as `web_served`'s; `requests`; `days`
+  (`day`, `requests`, `errors`); `crawlers` (`agent`, `category`,
+  `identity`, then `requests`, `non_2xx`, `errors` (4xx and 5xx),
+  `redirects`, `noindex`, `canonical_elsewhere`); `paths` by path and
+  crawler, the 100 busiest and the 100 busiest answered an error, noindex
+  or a canonical elsewhere, those first, each with the same counts, its
+  latest crawl's `last_status`, `last_at`, `redirect` and `canonical`, and
+  `in_sitemap`, whether the daily site audit (§5.72) fetched it from the
+  site's sitemaps these seven days, null where no audit has run;
+  `missing` (`requests`, and `paths`, the 100 most asked, each with
+  `last_status` and up to 10 `referrers`, `internal` for a page of the
+  site's own); `findings`, at most 20, errors first: `crawl_error`, a
+  search engine's crawler answered 4xx or 5xx ("Googlebot got 404 on /x 37
+  times"; an error where a 5xx or a page in the sitemaps, else a warning),
+  `noindex_in_sitemap`, a page the sitemaps list served noindex, found only
+  where the audit has run, and `broken_link`, a page not found linked from
+  one of the site's own; SEO tools' crawls (`Search Engine Optimization`)
+  are counted and never found of; `sitemap`, the audit's URLs joined with
+  (null where none); `truncated`; and `meta` (`window`, `timezone`). The
+  Search page's Crawlers tab (`tab: "crawlers"`) and the MCP tool
+  `crawler_view` ask it. Tests: bots.test.ts (who is a search crawler),
+  served.test.ts (a crawl and a page not found counted, refused and left
+  out), the Worker's crawls.test.ts (the headers read, what is sent, once
+  where wrapped, nothing where off) and handle.test.ts in workerd (the
+  head read as it streams), the API's crawls.test.ts (the six queries,
+  the findings, the sitemap join), search.test.tsx (the tab).
 
 **The visits sent back, tied to conversions** (`conversions`): each
 session begun in the window, by its channel type (the project's own rules
@@ -18755,7 +18834,13 @@ search types); and, for a person with `project:write`, its search types
 changed, read now, tested, paused and disconnected once confirmed. Ad
 accounts are listed there, read only: they are connected with the API
 (§5.64). Each shows only where `features.search_console` (or
-`features.ad_accounts`) says the deployment has it.
+`features.ad_accounts`) says the deployment has it. The Crawlers tab
+(`tab: "crawlers"`), shown with no property connected too where
+`features.crawls`, is what search crawlers got from the site's own Worker
+and the pages people found missing (`crawls`, §5.49): its findings first,
+then by crawler, by path (with each path's latest status, canonical and
+noindex, and whether the site audit found it in the sitemaps), and the
+pages not found with where the links to them were.
 
 **Not yet.** Bing's figures; AI Overviews in `webMultimodal` and
 `discover`; and a live read of a real property.
@@ -20623,6 +20708,7 @@ the extension.
 | `search_performance` | `POST /v0/query`, `search_performance` (§5.72) | `query:read` |
 | `search_opportunities` | `POST /v0/query`, `search_opportunities` (§5.72) | `query:read` |
 | `site_audit`, `site_audit_page` | `POST /v0/query`, `site_audit` and `site_audit_page` (§5.72) | `query:read` |
+| `crawler_view` | `POST /v0/query`, `crawls` (§5.49) | `query:read` |
 | `search_console_connections` | `GET /v0/search_console`; with `id`, `/{id}` (§5.72): read only, connecting is a person's | `project:read` |
 | `batch_exports`, `batch_export_runs`, `batch_export_logs` | `GET /v0/batch_exports`, `/{id}/runs`, `/{id}/logs` | `batch_export:read` |
 | `warehouse_sources`, `warehouse_tables`, `warehouse_syncs`, `warehouse_table_logs` | `GET /v0/external_data_sources`, `/v0/external_data_schemas`, `/v0/external_data_sources/{id}/jobs`, `/v0/external_data_schemas/{id}/logs` | `external_data_source:read` |

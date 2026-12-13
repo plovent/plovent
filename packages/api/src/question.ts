@@ -168,7 +168,7 @@ import { askExperimentHeatmap, askExperimentReplays } from "./variantviews.ts";
 import { askJourneys } from "./journeys.ts";
 import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts";
 import type { CrawlerReader } from "./crawlers.ts";
-import type { ServedReader, VitalsReader } from "./account-analytics.ts";
+import type { CrawlsReader, ServedReader, VitalsReader } from "./account-analytics.ts";
 import type { SearchReader } from "./searchperformance.ts";
 import type { AuditReader } from "./siteaudit.ts";
 import type { Scope } from "./scopes.ts";
@@ -293,6 +293,12 @@ export interface Answering {
 	 */
 	served?: ServedReader;
 	/**
+	 * What search crawlers were answered and the pages not found people
+	 * asked for, as the site's Worker counted them, for `crawls` (§5.49):
+	 * absent where the deployment counts none.
+	 */
+	crawls?: CrawlsReader;
+	/**
 	 * The project's Search Console connections and the tables their reads
 	 * made, for `search_performance` (§5.72): absent where the deployment
 	 * keeps none.
@@ -343,6 +349,7 @@ const KINDS = new Set([
 	"web_ai_bots",
 	"web_vitals",
 	"web_served",
+	"crawls",
 	"search_performance",
 	"search_opportunities",
 	"site_audit",
@@ -457,6 +464,7 @@ export type WholeQuestion = Exclude<
 			| "web_ai_bots"
 			| "web_vitals"
 			| "web_served"
+			| "crawls"
 			| "search_performance"
 			| "search_opportunities"
 			| "site_audit"

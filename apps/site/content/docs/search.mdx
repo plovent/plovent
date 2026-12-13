@@ -3,7 +3,7 @@ title: Search Console
 description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
 ---
 
-Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it.
+Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, and your site's Worker records [what crawlers got](#crawlers).
 
 Search Console's data is about pages and searches, never about people. Nothing joins a search to a visitor, a session or an event, so it needs no line in your privacy notice.
 
@@ -201,6 +201,24 @@ What Google says adds four findings:
 - **Warnings**: pages your sitemap lists that Google has never seen ("URL is unknown to Google"), and pages where Google chose a different canonical from the one you named.
 
 If Google refuses (the service account isn't a user of the property, or the day's quota is spent), the tab says so and the next day's run tries again. Each answer is kept in a table SQL reads, `search_url_inspection`, a row per page asked about a day.
+
+## What crawlers got [#crawlers]
+
+The site audit fetches your pages as Plovent; your site's own Worker sees what Google and the other search engines actually got. With [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker) in front of your site (the Vite plugin and the Astro integration put it there), each request by a search engine's crawler is counted at your deployment, whatever the answer:
+
+- **Which crawler**: one Cloudflare verified as a search engine's or an SEO tool's (its "Search Engine Crawler" and "Search Engine Optimization" categories), or one whose user agent names a search engine's crawler: Googlebot, bingbot, Applebot, YandexBot, DuckDuckBot and others. Cloudflare verifies bots only on plans with Bot Management; elsewhere a crawler is known by its user agent alone, which anyone can claim, and the tab says so.
+- **The status**, for any response: pages, redirects, errors, files and sitemaps alike.
+- **A redirect's target**: its path when it stays on your host, else the host it sends the crawler to.
+- **Noindex**, from `X-Robots-Tag` or a `robots` or `googlebot` meta tag.
+- **The canonical**: the page itself, none, or where it points.
+
+The page's head is read as it streams to the crawler, so the page is never held back or slowed.
+
+The Worker also counts **pages not found** that people navigated to (404 or 410), with where the link was: the page of your site it was on, or the other site's name. A link on your own site to a page that isn't there is a broken link to fix. Nothing about the person is kept: no id, no country, no address, and your generated privacy notice says this is counted.
+
+The Search page's **Crawlers** tab shows, over the range: findings first ("Googlebot got 404 on /old-pricing 37 times", noindex served to a crawler on a page your sitemap lists, broken links on your own pages), then each crawler with its requests, errors, redirects and noindex, then each path with its latest status, canonical and noindex, marked when the site audit found it in your sitemaps, then the pages not found and where they were linked from. Agents ask with the `crawler_view` MCP tool, or `{ "kind": "crawls" }` on `POST /v0/query`.
+
+To count neither, set `crawls: false` in the Worker's options; `servedPages: false` turns it off too. Only requests that reach the Worker are counted: a file served from your static assets first never does, unless `run_worker_first` names it.
 
 ## What Google leaves out
 

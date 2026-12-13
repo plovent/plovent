@@ -458,7 +458,9 @@ describe("each page served, counted as a number", () => {
 		await handle(pageRequest(), () => html(404), options(fetch));
 		await handle(pageRequest(), () => html(), { ...options(fetch), servedPages: false });
 		await settle();
-		expect(counted(sent())).toHaveLength(0);
+		// The 404 is a page not found, counted as one (`crawls`), never as a page served.
+		const bodies = await Promise.all(counted(sent()).map((request) => request.json()));
+		expect(bodies).toEqual([expect.objectContaining({ kind: "missing", status: 404 })]);
 	});
 });
 

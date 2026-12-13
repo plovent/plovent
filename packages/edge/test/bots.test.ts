@@ -12,6 +12,7 @@ import {
 	botRequestOf,
 	cloudflareVerdictOf,
 	isDatacenterNetwork,
+	isSearchCrawl,
 	markedEvent,
 	previewFetch,
 	screenEvent,
@@ -475,6 +476,41 @@ describe("an app's link preview, named at the user agent's start (API.md §5.71)
 		]) {
 			expect(previewFetch(userAgent), userAgent).toBe(false);
 		}
+	});
+});
+
+describe("a search crawl (API.md §5.49)", () => {
+	it("is a user agent naming a search engine's crawler, or Cloudflare's verified search bot", () => {
+		for (const userAgent of [
+			"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+			"Googlebot-Image/1.0",
+			"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36",
+			"Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)",
+			"DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)",
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)",
+		]) {
+			expect(isSearchCrawl(userAgent, null), userAgent).toBe(true);
+		}
+		const verified = (category: string) => ({ score: 1, verifiedBot: true, category });
+		expect(isSearchCrawl("SomeEngine/1.0", verified("Search Engine Crawler"))).toBe(true);
+		expect(isSearchCrawl(null, verified("Search Engine Optimization"))).toBe(true);
+	});
+
+	it("is never a person's, an AI crawler's, a link preview's, an ads check's or a verified bot of another category", () => {
+		for (const userAgent of [
+			PEOPLE["Chrome, macOS"],
+			"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+			"facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+			"AdsBot-Google (+http://www.google.com/adsbot.html)",
+			"Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5",
+			"curl/8.7.1",
+		]) {
+			expect(isSearchCrawl(userAgent, null), userAgent).toBe(false);
+		}
+		expect(
+			isSearchCrawl("SomeBot/1.0", { score: 1, verifiedBot: true, category: "AI Crawler" }),
+		).toBe(false);
+		expect(isSearchCrawl(null, null)).toBe(false);
 	});
 });
 

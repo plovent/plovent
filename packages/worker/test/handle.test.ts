@@ -1845,3 +1845,78 @@ describe("a page's view recorded on the site's server", () => {
 		expect(event?.properties).not.toHaveProperty("title");
 	});
 });
+
+describe("what a search crawler was answered (API.md §5.49)", () => {
+	const GOOGLEBOT = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+	const crawled = () => {
+		const sent: Array<Record<string, unknown>> = [];
+		const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init);
+			if (new URL(request.url).pathname === "/posthog/served") {
+				const body = (await request.json()) as Record<string, unknown>;
+				if (body.kind === "crawl") sent.push(body);
+			}
+			return new Response(null, { status: 204 });
+		}) as typeof globalThis.fetch;
+		return { sent, fetch };
+	};
+	const options = (fetch: typeof globalThis.fetch) => ({
+		projectToken: "phc_worker_crawls",
+		host: "https://plovent.example.com",
+		fetch,
+		bootstrap: false as const,
+		consent: { ask: "none" as const },
+	});
+	const HTML = (head: string) =>
+		`<!doctype html><html><head><meta charset=utf-8>${head}<title>Site</title></head><body><meta name=robots content=noindex>Hi</body></html>`;
+	const crawl = (path: string) =>
+		new Request(`https://site.example.com${path}`, {
+			headers: { accept: "text/html,application/xhtml+xml", "user-agent": GOOGLEBOT },
+		});
+
+	it("reads noindex and the canonical from the page's head as it streams, and serves the page unchanged", async () => {
+		const { sent, fetch } = crawled();
+		const body = HTML(
+			'<meta name="googlebot" content="noindex, nofollow"><link rel="canonical" href="https://site.example.com/pricing/">',
+		);
+		const response = await handle(
+			crawl("/pricing"),
+			() => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } }),
+			options(fetch),
+		);
+		expect(await response.text()).toBe(body);
+		await settle();
+		expect(sent).toEqual([
+			{
+				api_key: "phc_worker_crawls",
+				host: "site.example.com",
+				path: "/pricing",
+				kind: "crawl",
+				status: 200,
+				redirect: null,
+				noindex: true,
+				canonical: "/pricing/",
+			},
+		]);
+	});
+
+	it("says a page with its own canonical is `self`, one with none `none`, and reads nothing past the head", async () => {
+		const { sent, fetch } = crawled();
+		for (const [path, head] of [
+			["/a", '<link rel="canonical" href="/a">'],
+			["/b", ""],
+		] as const) {
+			const response = await handle(
+				crawl(path),
+				() => new Response(HTML(head), { headers: { "content-type": "text/html" } }),
+				options(fetch),
+			);
+			await response.text();
+		}
+		await settle();
+		expect(sent.map((one) => [one.path, one.canonical, one.noindex])).toEqual([
+			["/a", "self", false],
+			["/b", "none", false],
+		]);
+	});
+});

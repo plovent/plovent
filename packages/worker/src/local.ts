@@ -29,7 +29,13 @@ import {
 	readEdgeCookieless,
 	STRICT_COUNTRIES,
 } from "@plovent/cookieless/portable";
-import { askingBot, botRequestOf, cloudflareVerdictOf } from "@plovent/edge/bots";
+import {
+	askingBot,
+	botRequestOf,
+	cloudflareVerdictOf,
+	isSearchCrawl,
+	userAgentBot,
+} from "@plovent/edge/bots";
 import { v3Records } from "@plovent/edge/records";
 import { LINK_INTAKE_PATH, SITE_SIGNATURE_HEADER, siteSignature } from "@plovent/edge/sitesigned";
 import {
@@ -89,6 +95,22 @@ export function requiredFor(
 export function isBotRequest(request: Request): boolean {
 	const cf = (request as { cf?: unknown }).cf;
 	return askingBot(botRequestOf(request, true, null, cloudflareVerdictOf(cf))) !== null;
+}
+
+/**
+ * A search crawl's crawler, as `@plovent/edge`'s `isSearchCrawl` tells one
+ * (API.md §5.49): Cloudflare's verified bot of a search category, or a user
+ * agent naming a search engine's crawler. Its name as its user agent gives
+ * it, lower-cased (`googlebot`), which its own meta tag and `X-Robots-Tag`
+ * lines are scoped to; null where it gives none; undefined for a request
+ * that is no search crawl.
+ */
+export function searchCrawlerOf(request: Request): string | null | undefined {
+	const cf = (request as { cf?: unknown }).cf;
+	const userAgent = request.headers.get("user-agent");
+	if (!isSearchCrawl(userAgent, cloudflareVerdictOf(cf))) return undefined;
+	const name = userAgent ? userAgentBot(userAgent)?.name : null;
+	return name ? name.toLowerCase() : null;
 }
 
 /**

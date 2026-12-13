@@ -2910,6 +2910,34 @@ export const WebServed = v.strictObject({
 });
 
 /**
+ * What search engines' crawlers were answered (§5.49), and the pages not
+ * found people asked for, as the site's own Worker counted them into the
+ * deployment's `PAGE_TALLIES`: by crawler, by path, and by day. Of pages
+ * and crawlers, never visitors.
+ */
+export const Crawls = v.strictObject({
+	kind: v.literal("crawls"),
+	window: v.optional(Window),
+	timezone: v.optional(name(64)),
+	host: v.optional(
+		v.pipe(
+			name(253),
+			v.description("One of the site's hosts: its paths alone. Every host unless said."),
+		),
+	),
+	crawler: v.optional(
+		v.pipe(
+			v.string(),
+			v.regex(/^[^'\\\n]{1,60}$/u),
+			v.description(
+				"One crawler, as its user agent names it (`Googlebot`, `bingbot`): its crawls alone. Every crawler unless said. Pages not found are every visitor's whatever it says.",
+			),
+		),
+	),
+	dry_run: v.optional(v.boolean()),
+});
+
+/**
  * Search Console's clicks, impressions, CTR and position (§5.72), from the
  * `search_analytics_*` tables its daily read writes: one property's search
  * type, by day or by query, page, country or device, against the period
@@ -3087,6 +3115,7 @@ export const Question = v.variant("kind", [
 	WebAiBots,
 	WebVitals,
 	WebServed,
+	Crawls,
 	SearchPerformance,
 	SearchOpportunities,
 	SiteAudit,
@@ -3192,6 +3221,7 @@ export type WebStatsQuestion = v.InferOutput<typeof WebStats>;
 export type WebAiBotsQuestion = v.InferOutput<typeof WebAiBots>;
 export type WebVitalsQuestion = v.InferOutput<typeof WebVitals>;
 export type WebServedQuestion = v.InferOutput<typeof WebServed>;
+export type CrawlsQuestion = v.InferOutput<typeof Crawls>;
 export type SearchPerformanceQuestion = v.InferOutput<typeof SearchPerformance>;
 export type SearchOpportunitiesQuestion = v.InferOutput<typeof SearchOpportunities>;
 export type SiteAuditQuestion = v.InferOutput<typeof SiteAudit>;
@@ -8890,6 +8920,142 @@ const SiteAuditKnown = {
 		v.description("The latest run, whatever its end"),
 	),
 };
+
+const CrawlCounts = {
+	requests: v.number(),
+	non_2xx: v.pipe(
+		v.number(),
+		v.description("Answered anything but 2xx: a redirect, a 304, an error"),
+	),
+	errors: v.pipe(v.number(), v.description("Answered 4xx or 5xx")),
+	redirects: v.number(),
+	noindex: v.pipe(
+		v.number(),
+		v.description("Answered a page that said noindex, by `X-Robots-Tag` or a robots meta tag"),
+	),
+	canonical_elsewhere: v.pipe(
+		v.number(),
+		v.description("Answered a page whose canonical pointed to another path or host"),
+	),
+};
+
+export const CrawlsAnswer = v.object({
+	kind: v.literal("crawls"),
+	results: v.nullable(
+		v.object({
+			status: v.picklist(["ok", "partial", "not_configured", "unavailable"]),
+			detail: v.nullable(v.string()),
+			requests: v.pipe(v.number(), v.description("Search crawls in the window")),
+			days: v.array(v.object({ day: v.string(), requests: v.number(), errors: v.number() })),
+			crawlers: v.array(
+				v.object({
+					agent: v.pipe(v.nullable(v.string()), v.description("The bot its user agent names")),
+					category: v.pipe(
+						v.nullable(v.string()),
+						v.description("Cloudflare's verified bot category, where it verified the bot"),
+					),
+					identity: v.pipe(
+						v.picklist(["signed", "verified", "claimed", "none"]),
+						v.description(
+							"How it is known: `verified` by Cloudflare, else `none`, its user agent's word alone, which anyone may give",
+						),
+					),
+					...CrawlCounts,
+				}),
+			),
+			paths: v.pipe(
+				v.array(
+					v.object({
+						host: v.string(),
+						path: v.string(),
+						agent: v.nullable(v.string()),
+						category: v.nullable(v.string()),
+						...CrawlCounts,
+						last_status: v.nullable(v.number()),
+						last_at: v.nullable(v.string()),
+						redirect: v.pipe(
+							v.nullable(v.string()),
+							v.description("Its latest crawl's redirect: a path on the host, or another host"),
+						),
+						canonical: v.pipe(
+							v.nullable(v.string()),
+							v.description(
+								"Its latest crawl's canonical: `self`, `none`, a path on the host or another host; null where no HTML was read",
+							),
+						),
+						in_sitemap: v.pipe(
+							v.nullable(v.boolean()),
+							v.description(
+								"Whether the site's sitemaps list it, as the daily site audit read them these seven days; null where no audit has run",
+							),
+						),
+					}),
+				),
+				v.description(
+					"By path and crawler: the 100 busiest, and the 100 busiest answered an error, noindex or a canonical elsewhere; those first",
+				),
+			),
+			missing: v.object({
+				requests: v.pipe(
+					v.number(),
+					v.description("Pages not found people asked for, of the paths named"),
+				),
+				paths: v.array(
+					v.object({
+						host: v.string(),
+						path: v.string(),
+						requests: v.number(),
+						last_status: v.nullable(v.number()),
+						referrers: v.pipe(
+							v.array(
+								v.object({
+									referrer: v.nullable(v.string()),
+									internal: v.boolean(),
+									requests: v.number(),
+								}),
+							),
+							v.description(
+								"Where the links to it were: a page of the site's own by its path (`internal`), else another site's host; null where no referrer was sent",
+							),
+						),
+					}),
+				),
+			}),
+			findings: v.pipe(
+				v.array(
+					v.object({
+						kind: v.pipe(
+							v.picklist(["crawl_error", "noindex_in_sitemap", "broken_link"]),
+							v.description(
+								"`crawl_error`, a search engine's crawler answered 4xx or 5xx; `noindex_in_sitemap`, a page the sitemaps list served it noindex; `broken_link`, a page not found linked from one of the site's own",
+							),
+						),
+						severity: v.picklist(["error", "warning", "info"]),
+						title: v.string(),
+						fix: v.pipe(v.string(), v.description("What to change")),
+						agent: v.nullable(v.string()),
+						host: v.string(),
+						path: v.string(),
+						count: v.number(),
+						detail: v.nullable(v.string()),
+					}),
+				),
+				v.description("At most 20, errors first, then by count"),
+			),
+			sitemap: v.pipe(
+				v.nullable(v.object({ urls: v.number() })),
+				v.description(
+					"The sitemap URLs the daily site audit fetched these seven days, which findings are joined with; null where it has not run",
+				),
+			),
+			truncated: v.boolean(),
+		}),
+	),
+	meta: v.object({
+		window: v.object({ from: v.string(), to: v.string() }),
+		timezone: v.string(),
+	}),
+});
 
 const SiteAuditFinding = v.object({
 	kind: v.pipe(

@@ -138,6 +138,7 @@ import {
 	type IngestLimits,
 	clientAddress,
 	MAX_BATCH_EVENTS,
+	type MissingPage,
 	rateLimits,
 	type RateLimitBinding,
 	type ServedPage,
@@ -2399,8 +2400,10 @@ interface Env {
 	/**
 	 * Where each page a site's own server served is counted (API.md §5.46):
 	 * index the project, blobs its host, path and the visitor's country,
-	 * double 1. Read back by `PAGE_TALLIES_DATASET`'s name, with
-	 * `ACCOUNT_ANALYTICS_TOKEN`. Unbound, pages served are counted nowhere.
+	 * double 1; agents' requests, search crawls and pages not found beside
+	 * them, told apart by `blob4` (§5.49). Read back by
+	 * `PAGE_TALLIES_DATASET`'s name, with `ACCOUNT_ANALYTICS_TOKEN`. Unbound,
+	 * pages served are counted nowhere.
 	 */
 	PAGE_TALLIES?: AnalyticsEngineDataset;
 	/** `PAGE_TALLIES`' dataset, by name, for the SQL API that reads it. */
@@ -3859,7 +3862,9 @@ const worker = {
 								}),
 							// An agent's request beside them, told apart by its kind, `blob4`, which a
 							// page served leaves empty: then the agent, its category, how it is known, and
-							// its Signature-Agent's host.
+							// its Signature-Agent's host. A crawl's answer after them (§5.49): its
+							// redirect, noindex (`1`, `0`, or empty where no HTML was read) and canonical,
+							// its status the second double.
 							agent: (asked: AgentRequest) =>
 								(env.PAGE_TALLIES as AnalyticsEngineDataset).writeDataPoint({
 									indexes: [asked.project],
@@ -3872,8 +3877,36 @@ const worker = {
 										asked.category ?? "",
 										asked.identity,
 										asked.signatureAgent ?? "",
+										...(asked.crawl
+											? [
+													asked.crawl.redirect ?? "",
+													asked.crawl.noindex === null ? "" : asked.crawl.noindex ? "1" : "0",
+													asked.crawl.canonical ?? "",
+												]
+											: []),
 									],
-									doubles: [1],
+									doubles: asked.crawl ? [1, asked.crawl.status] : [1],
+								}),
+							// A page not found a person asked for (§5.49): `missing` in `blob4`, nothing
+							// of the person, its referrer in `blob12` and its status the second double.
+							missing: (page: MissingPage) =>
+								(env.PAGE_TALLIES as AnalyticsEngineDataset).writeDataPoint({
+									indexes: [page.project],
+									blobs: [
+										page.host,
+										page.path,
+										"",
+										"missing",
+										"",
+										"",
+										"",
+										"",
+										"",
+										"",
+										"",
+										page.referrer ?? "",
+									],
+									doubles: [1, page.status],
 								}),
 						},
 					}

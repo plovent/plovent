@@ -277,6 +277,9 @@ describe("the privacy notice", () => {
 		expect(consent).toContain(
 			"Whatever you answer, the pages the site sends you are counted, by its own server or by Cloudflare, which serves it",
 		);
+		expect(consent).toContain(
+			"A page you ask for that is not found is counted the same way, by its own server, with where the link to it was",
+		);
 		expect(answer.facts.consent).toMatchObject({ pages_served: true });
 		expect(consent).toContain("If your browser sends Global Privacy Control, you are not asked");
 		expect(consent).toContain("your visits are counted without cookies, as before you agree");

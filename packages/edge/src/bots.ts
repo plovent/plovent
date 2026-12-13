@@ -224,30 +224,20 @@ const AI_AGENTS: readonly Named[] = [
 	"amazon-bedrock-agentcore-browser",
 ];
 
-/** Search engines', social networks' previews, SEO tools, monitors and archivers. */
-const BOTS: readonly Named[] = [
-	// Search
+/**
+ * Search engines' own crawlers, which fetch a site's pages to index them:
+ * what `@plovent/worker` records what it served to (`crawls`, API.md
+ * §5.49), by their user agent where Cloudflare verifies none. Their
+ * previews, ads checks and image proxies are left out, as none of them
+ * indexes a page.
+ */
+const SEARCH_CRAWLERS: readonly Named[] = [
 	"Googlebot",
 	"GoogleOther",
 	"Google-InspectionTool",
 	"Storebot-Google",
-	"AdsBot-Google",
-	"Mediapartners-Google",
-	"APIs-Google",
-	"FeedFetcher-Google",
-	"DuplexWeb-Google",
-	"Google-Read-Aloud",
-	"Google Favicon",
-	"Google Web Preview",
-	"Google-PageRenderer",
-	"Google-Safety",
-	"Google-Structured-Data-Testing",
-	"Google-Site-Verification",
-	"GoogleImageProxy",
 	"bingbot",
-	"BingPreview",
 	"msnbot",
-	"adidxbot",
 	"Yahoo! Slurp",
 	"Slurp",
 	"DuckDuckBot",
@@ -265,6 +255,27 @@ const BOTS: readonly Named[] = [
 	"coccocbot",
 	"NaverBot",
 	["yeti/", "Yeti"],
+];
+
+/** Search engines', social networks' previews, SEO tools, monitors and archivers. */
+const BOTS: readonly Named[] = [
+	// Search
+	...SEARCH_CRAWLERS,
+	"AdsBot-Google",
+	"Mediapartners-Google",
+	"APIs-Google",
+	"FeedFetcher-Google",
+	"DuplexWeb-Google",
+	"Google-Read-Aloud",
+	"Google Favicon",
+	"Google Web Preview",
+	"Google-PageRenderer",
+	"Google-Safety",
+	"Google-Structured-Data-Testing",
+	"Google-Site-Verification",
+	"GoogleImageProxy",
+	"BingPreview",
+	"adidxbot",
 	// Previews of a link
 	"facebookexternalhit",
 	"facebookcatalog",
@@ -615,6 +626,49 @@ export function cloudflareVerdictOf(cf: unknown): CloudflareBotVerdict | null {
 			? { category: category.trim().slice(0, 60) }
 			: {}),
 	};
+}
+
+/**
+ * Cloudflare's verified bot categories whose requests are a search crawl
+ * (`cf.verifiedBotCategory`, its docs' "Verified bot categories", read
+ * 2026-12-13): search engines' crawlers (Googlebot, Bingbot) and the tools
+ * that crawl a site for its search rankings (`Search Engine Optimization`).
+ */
+export const SEARCH_CRAWL_CATEGORIES: readonly string[] = [
+	"Search Engine Crawler",
+	"Search Engine Optimization",
+];
+
+const SEARCH_CRAWLER_NAMES: ReadonlySet<string> = new Set(
+	SEARCH_CRAWLERS.map((entry) => (typeof entry === "string" ? entry : entry[1])),
+);
+
+/** Whether a name the catalog gives (`userAgentBot`'s) is a search engine's crawler's. */
+export function isSearchCrawlerName(name: string | null | undefined): boolean {
+	return typeof name === "string" && SEARCH_CRAWLER_NAMES.has(name);
+}
+
+/**
+ * Whether a request is a search crawl (`@plovent/worker`'s `crawls`, API.md
+ * §5.49): one Cloudflare verified as a bot of a search category
+ * (`SEARCH_CRAWL_CATEGORIES`), or, where it verified none, one whose user
+ * agent names a search engine's crawler (`SEARCH_CRAWLERS`), which anyone
+ * may claim, so it is counted as known by nothing (`identity: "none"`).
+ */
+export function isSearchCrawl(
+	userAgent: string | null,
+	verdict: CloudflareBotVerdict | null,
+): boolean {
+	if (
+		verdict?.verifiedBot &&
+		verdict.category &&
+		SEARCH_CRAWL_CATEGORIES.includes(verdict.category)
+	) {
+		return true;
+	}
+	if (userAgent === null) return false;
+	const said = userAgentBot(userAgent);
+	return said?.reason === "ua_bot" && isSearchCrawlerName(said.name);
 }
 
 /** What is read of a capture request, once, for every event it carries. */

@@ -10,7 +10,12 @@ import type { IngestDeps } from "@plovent/ingest";
 import { describe, expect, it } from "vitest";
 import type { IngestLimits } from "../src/limits.ts";
 import { handleRequest } from "../src/router.ts";
-import { type AgentRequest, type ServedPage, signatureAgentOf } from "../src/served.ts";
+import {
+	type AgentRequest,
+	type MissingPage,
+	type ServedPage,
+	signatureAgentOf,
+} from "../src/served.ts";
 import type { CloudflareBotVerdict } from "../src/bots.ts";
 
 const TOKEN = "phc_served_test";
@@ -28,6 +33,7 @@ function deployment(
 ) {
 	const counted: ServedPage[] = [];
 	const agents: AgentRequest[] = [];
+	const missing: MissingPage[] = [];
 	const learned: Array<[project: string, host: string]> = [];
 	const deps: IngestDeps = {
 		tenants: new StaticTenantResolver(TOKEN, "shop"),
@@ -53,11 +59,15 @@ function deployment(
 		handleRequest(request, {
 			deps,
 			...rest,
-			served: { count: (page) => counted.push(page), agent: (asked) => agents.push(asked) },
+			served: {
+				count: (page) => counted.push(page),
+				agent: (asked) => agents.push(asked),
+				missing: (page) => missing.push(page),
+			},
 			siteHosts: { see: (project, host) => void learned.push([project, host]) },
 			bots: { visitor: true, ...(cloudflare !== undefined ? { cloudflare } : {}) },
 		});
-	return { call, counted, agents, learned };
+	return { call, counted, agents, missing, learned };
 }
 
 const served = (body: unknown, userAgent = CHROME, more: Record<string, string> = {}) =>
@@ -301,5 +311,117 @@ describe("an agent's request a site's own server served", () => {
 		expect(of({ ...signature, "signature-agent": 'sig2="https://chatgpt.com"' })).toBeNull();
 		expect(of({ ...signature, "signature-input": 'sig2=("@authority");tag="other"' })).toBeNull();
 		expect(of({ "signature-agent": '"https://chatgpt.com"' })).toBeNull();
+	});
+});
+
+describe("what a search crawler was answered (API.md §5.49)", () => {
+	const GOOGLEBOT =
+		"Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+	const crawl = { ...page, kind: "crawl", status: 200, noindex: false, canonical: "self" };
+
+	it("is counted as an agent's request with its status, redirect, noindex and canonical", async () => {
+		const { call, counted, agents } = deployment();
+		expect((await call(served(crawl, GOOGLEBOT))).status).toBe(204);
+		expect(counted).toHaveLength(0);
+		expect(agents).toEqual([
+			{
+				project: "shop",
+				host: "shop.example.com",
+				path: "/pricing",
+				country: "DE",
+				kind: "crawl",
+				agent: "Googlebot",
+				category: null,
+				identity: "none",
+				signatureAgent: null,
+				crawl: { status: 200, redirect: null, noindex: false, canonical: "self" },
+			},
+		]);
+		await call(
+			served({ ...page, kind: "crawl", status: 301, redirect: "WWW.Example.com" }, GOOGLEBOT),
+		);
+		expect(agents[1]?.crawl).toEqual({
+			status: 301,
+			redirect: "www.example.com",
+			noindex: null,
+			canonical: null,
+		});
+		await call(served({ ...crawl, status: 404, canonical: "/pricing/" }, GOOGLEBOT));
+		expect(agents[2]?.crawl).toMatchObject({ status: 404, canonical: "/pricing/" });
+	});
+
+	it("is a search crawler's alone: Cloudflare's verified search bot, or a user agent naming a search engine's crawler", async () => {
+		const verified = deployment({
+			passedOn: true,
+			cloudflare: { score: 1, verifiedBot: true, category: "Search Engine Crawler" },
+		});
+		await verified.call(served(crawl, "Mozilla/5.0 (compatible; SomeEngine/1.0)"));
+		expect(verified.agents[0]).toMatchObject({
+			kind: "crawl",
+			identity: "verified",
+			category: "Search Engine Crawler",
+		});
+		// A person, an AI crawler or a link preview asked: no crawl, answered all the same.
+		const { call, agents } = deployment();
+		expect((await call(served(crawl))).status).toBe(204);
+		await call(served(crawl, "GPTBot/1.2"));
+		await call(served(crawl, "facebookexternalhit/1.1"));
+		expect(agents).toHaveLength(0);
+	});
+
+	it("refuses a crawl without a status, or with a place that is no path or host", async () => {
+		const { call, agents } = deployment();
+		const bad = [
+			{ ...page, kind: "crawl" },
+			{ ...crawl, status: 999 },
+			{ ...crawl, redirect: "https://x.example/a b" },
+			{ ...crawl, canonical: "/a?b" },
+			{ ...crawl, noindex: "yes" },
+		];
+		for (const body of bad) expect((await call(served(body, GOOGLEBOT))).status).toBe(400);
+		expect(agents).toHaveLength(0);
+	});
+});
+
+describe("a page not found a person asked for (API.md §5.49)", () => {
+	const missed = { ...page, path: "/old-pricing", kind: "missing", status: 404, referrer: "/blog" };
+
+	it("is counted by host, path, status and where the link was, nothing of the person", async () => {
+		const { call, counted, agents, missing } = deployment();
+		expect((await call(served(missed))).status).toBe(204);
+		await call(served({ ...missed, status: 410, referrer: "News.Example.org" }));
+		await call(served({ ...missed, referrer: undefined }));
+		expect(missing).toEqual([
+			{
+				project: "shop",
+				host: "shop.example.com",
+				path: "/old-pricing",
+				status: 404,
+				referrer: "/blog",
+			},
+			{
+				project: "shop",
+				host: "shop.example.com",
+				path: "/old-pricing",
+				status: 410,
+				referrer: "news.example.org",
+			},
+			{
+				project: "shop",
+				host: "shop.example.com",
+				path: "/old-pricing",
+				status: 404,
+				referrer: null,
+			},
+		]);
+		expect([...counted, ...agents]).toHaveLength(0);
+	});
+
+	it("leaves out a bot's, and refuses a status that is no page not found", async () => {
+		const { call, missing } = deployment();
+		expect((await call(served(missed, "curl/8.7.1"))).status).toBe(204);
+		expect((await call(served({ ...missed, status: 200 }))).status).toBe(400);
+		expect((await call(served({ ...missed, referrer: "https://a.example/x" }))).status).toBe(400);
+		expect(missing).toHaveLength(0);
 	});
 });

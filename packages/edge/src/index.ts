@@ -30,6 +30,8 @@ export {
 	type AgentIdentity,
 	type AgentRequest,
 	type AgentRequestKind,
+	type CrawlServed,
+	type MissingPage,
 	SERVED_PATH,
 	type ServedCounter,
 	type ServedPage,

@@ -1,5 +1,20 @@
 # @plovent/worker
 
+## Unreleased
+
+- **What search crawlers got:** each `GET` or `HEAD` by a search engine's crawler (Cloudflare's
+  verified `Search Engine Crawler` or `Search Engine Optimization` bot, else a user agent naming
+  one, such as Googlebot or bingbot) is counted at the deployment beside the pages served, with
+  its status, a redirect's target (its path on the host, else its host), and of an HTML page
+  whether it said noindex and where its canonical points, read by `HTMLRewriter` as the head
+  streams past, the page neither held nor slowed. Counted once, by `serveForAgents` where the
+  fetch handler is wrapped, else by `handle`.
+- **Pages not found:** a person's navigation answered 404 or 410 is counted with where the link
+  to it was: the referring page's path on the site, else the other site's host. Nothing of the
+  person is sent.
+- **`crawls: false`** counts neither; on wherever `servedPages` is. Needs a deployment that takes
+  the `crawl` and `missing` counts: an older one refuses them, and the Worker drops the refusal.
+
 ## 0.2.1
 
 - **Events past blockers:** bundles `@plovent/browser` 0.2.1, whose client sends its events to

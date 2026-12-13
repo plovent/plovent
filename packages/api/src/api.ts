@@ -616,12 +616,14 @@ import * as searchConsoleApi from "./searchconsole.ts";
 import * as siteAuditApi from "./siteaudit.ts";
 import {
 	agentRequestsReaderOf,
+	crawlsReaderOf,
 	servedReaderOf,
 	type TurnstileRead,
 	turnstileReaderOf,
 	vitalsReaderOf,
 } from "./account-analytics.ts";
 import { askWebServed } from "./webserved.ts";
+import { askCrawls } from "./crawls.ts";
 import { askSearchOpportunities, askSearchPerformance } from "./searchperformance.ts";
 import { askWebVitals } from "./webvitals.ts";
 import * as evaluationsApi from "./evaluations.ts";
@@ -1748,6 +1750,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			if (question.kind === "web_vitals") return json(await askWebVitals(question, asking));
 			// Pages served, for everyone (§5.46): answered by `webserved.ts` from Analytics Engine.
 			if (question.kind === "web_served") return json(await askWebServed(question, asking));
+			// What search crawlers were answered, and pages not found (§5.49): `crawls.ts`, the same.
+			if (question.kind === "crawls") return json(await askCrawls(question, asking));
 			// Search Console's clicks and positions (§5.72): read from the tables its daily read writes.
 			if (question.kind === "search_performance") {
 				return json(await askSearchPerformance(question, asking));
@@ -5161,6 +5165,9 @@ export async function askSaved(
 	if (question.kind === "web_served") {
 		throw invalid("invalid_value", "`web_served` is asked, never saved", "kind");
 	}
+	if (question.kind === "crawls") {
+		throw invalid("invalid_value", "`crawls` is asked, never saved", "kind");
+	}
 	// Its rows are Search Console's tables', read as they are now (§5.72).
 	if (question.kind === "search_performance") {
 		throw invalid("invalid_value", "`search_performance` is asked, never saved", "kind");
@@ -5428,6 +5435,7 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		crawlers: crawlerReaderOf(env, options.crawlers ?? {}, now),
 		vitals: vitalsReaderOf(env, options.crawlers ?? {}, now),
 		served: servedReaderOf(env, options.crawlers ?? {}, now, projectOf(env)),
+		crawls: crawlsReaderOf(env, options.crawlers ?? {}, now, projectOf(env)),
 		...(options.searchConsole
 			? { search: searchConsoleApi.searchReaderOf(options.searchConsole, projectOf(env)) }
 			: {}),
@@ -5765,6 +5773,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			attribution: query,
 			// Pages served, for everyone (§5.46), `web_served`: the same.
 			web_served: query,
+			// What search crawlers were answered (§5.49), `crawls`: the same.
+			crawls: query,
 			// The bot filter's audit (§4.9), `GET /v0/bots`, by bot and network: the usage objects bound.
 			bots: options.bots !== undefined,
 			// Ad accounts (§5.64): the ADS object and AD_READS Workflow bound. The loop's.

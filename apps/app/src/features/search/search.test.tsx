@@ -12,7 +12,9 @@
  * AI Overviews and AI Mode's tab, by page and by day with no position, and
  * its line on the Overview's card. And the Site audit tab: its last run, its
  * findings by severity each opening its URLs, what a project naming no host
- * is told, and the tab shown with no property connected.
+ * is told, and the tab shown with no property connected. And the Crawlers
+ * tab: what search crawlers got and the pages people found missing, its
+ * findings first.
  */
 
 import { act } from "react";
@@ -29,6 +31,7 @@ import {
 	rowLabel,
 	type SearchAnswer,
 } from "./search.ts";
+import { canonicalSaid, knownBy } from "./crawlers.tsx";
 import { inspectionSaid, type SiteAuditResults } from "./site-audit.tsx";
 
 const HAS = {
@@ -270,13 +273,109 @@ function auditAnswer(status: "ok" | "no_site_hosts") {
 	};
 }
 
-function api(options: { connected?: boolean; hosts?: boolean } = {}) {
+/** What `crawls` answers: Googlebot's crawls, a 404 it got, noindex on a sitemap page, and a broken link. */
+function crawlsAnswer(status: "ok" | "not_configured" = "ok") {
+	const ok = status === "ok";
+	const counts = { non_2xx: 0, errors: 0, redirects: 0, noindex: 0, canonical_elsewhere: 0 };
+	return {
+		kind: "crawls",
+		results: {
+			status,
+			detail: ok ? null : "crawls are read with ACCOUNT_ANALYTICS_TOKEN",
+			requests: ok ? 120 : 0,
+			days: ok ? [{ day: "2026-12-12", requests: 120, errors: 37 }] : [],
+			crawlers: ok
+				? [
+						{
+							agent: "Googlebot",
+							category: "Search Engine Crawler",
+							identity: "verified",
+							requests: 120,
+							...counts,
+							non_2xx: 37,
+							errors: 37,
+							noindex: 4,
+						},
+					]
+				: [],
+			paths: ok
+				? [
+						{
+							host: "example.com",
+							path: "/gone",
+							agent: "Googlebot",
+							category: "Search Engine Crawler",
+							requests: 37,
+							...counts,
+							non_2xx: 37,
+							errors: 37,
+							last_status: 404,
+							last_at: "2026-12-12T10:00:00Z",
+							redirect: null,
+							canonical: null,
+							in_sitemap: true,
+						},
+						{
+							host: "example.com",
+							path: "/pricing",
+							agent: "Googlebot",
+							category: "Search Engine Crawler",
+							requests: 80,
+							...counts,
+							last_status: 200,
+							last_at: "2026-12-12T11:00:00Z",
+							redirect: null,
+							canonical: "/plans",
+							in_sitemap: false,
+						},
+					]
+				: [],
+			missing: {
+				requests: ok ? 6 : 0,
+				paths: ok
+					? [
+							{
+								host: "example.com",
+								path: "/old",
+								requests: 6,
+								last_status: 404,
+								referrers: [{ referrer: "/blog", internal: true, requests: 6 }],
+							},
+						]
+					: [],
+			},
+			findings: ok
+				? [
+						{
+							kind: "crawl_error",
+							severity: "error",
+							title: "Googlebot got 404 on /gone 37 times",
+							fix: "The sitemaps list this page: serve it again.",
+							agent: "Googlebot",
+							host: "example.com",
+							path: "/gone",
+							count: 37,
+							detail: "in the sitemap",
+						},
+					]
+				: [],
+			sitemap: ok ? { urls: 40 } : null,
+			truncated: false,
+		},
+		meta: { window: { from: "2026-12-06T00:00:00Z", to: "2026-12-13T00:00:00Z" }, timezone: "UTC" },
+	};
+}
+
+function api(options: { connected?: boolean; hosts?: boolean; crawls?: boolean } = {}) {
 	const connected = options.connected ?? true;
 	return (sent: Sent) => {
 		if (sent.method === "POST" && sent.path === "/query") {
 			const asked = sent.body as { kind?: string };
 			if (asked.kind === "site_audit") {
 				return Response.json(auditAnswer(options.hosts === false ? "no_site_hosts" : "ok"));
+			}
+			if (asked.kind === "crawls") {
+				return Response.json(crawlsAnswer(options.crawls === false ? "not_configured" : "ok"));
 			}
 		}
 		if (sent.path === "/search_console") {
@@ -717,4 +816,44 @@ test("the Site audit tab offers Search Console where no property covers the site
 		"Google's index status of 2 URLs, as Search Console's URL Inspection said in the last 14 days.",
 	);
 	expect(inspectionSaid({ ...unconnected, inspect_per_day: 0 })).toBeNull();
+});
+
+const CRAWLING = { ...HAS, features: { search_console: true, crawls: true } };
+
+test("the Crawlers tab says what search crawlers got over the range, its findings first, and the pages people found missing", async () => {
+	const app = await renderApp("/search?tab=crawlers", api(), CRAWLING);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Googlebot got 404 on /gone 37 times") ?? false);
+	expect(app.sent.filter((one) => one.path === "/query").map((one) => one.body)).toContainEqual({
+		kind: "crawls",
+		window: { from: "-7d" },
+	});
+	// Search Console's totals are not the crawlers': not asked on its tab.
+	expect(searchQuestions(app.sent)).toEqual([]);
+	const text = app.host.textContent ?? "";
+	expect(text).toContain(
+		"120 requests by search crawlers in the range, 37 answered an error (4xx or 5xx).",
+	);
+	expect(text).toContain("matched to the 40 sitemap URLs the site audit fetched");
+	expect(text).toContain("The sitemaps list this page: serve it again.");
+	expect(text).toContain("Verified by Cloudflare");
+	expect(text).toContain("In the sitemap");
+	expect(text).toContain("→ /plans");
+	expect(text).toContain("Pages not found people navigated to");
+	expect(text).toContain("/old");
+	expect(text).toContain("/blog");
+});
+
+test("the Crawlers tab says why where none are counted, and is not offered where the deployment reads none", async () => {
+	const app = await renderApp("/search?tab=crawlers", api({ crawls: false }), CRAWLING);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Crawls aren't counted here") ?? false);
+	unmount();
+	const without = await renderApp("/search", api(), HAS);
+	unmount = without.unmount;
+	await until(() => without.host.textContent?.includes("Performance") ?? false);
+	expect(without.host.textContent).not.toContain("Crawlers");
+	expect(knownBy("none")).toBe("User agent only");
+	expect(canonicalSaid("self")).toBe("Itself");
+	expect(canonicalSaid(null)).toBe("–");
 });

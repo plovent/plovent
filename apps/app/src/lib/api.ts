@@ -101,6 +101,8 @@ import type {
 	Attribution,
 	AttributionAnswer,
 	WebServed,
+	Crawls,
+	CrawlsAnswer,
 	WebServedAnswer,
 	WebVitals,
 	WebVitalsAnswer,
@@ -183,6 +185,7 @@ interface Questions {
 	web_ai_bots: [v.InferInput<typeof WebAiBots>, v.InferOutput<typeof WebAiBotsAnswer>];
 	web_vitals: [v.InferInput<typeof WebVitals>, v.InferOutput<typeof WebVitalsAnswer>];
 	web_served: [v.InferInput<typeof WebServed>, v.InferOutput<typeof WebServedAnswer>];
+	crawls: [v.InferInput<typeof Crawls>, v.InferOutput<typeof CrawlsAnswer>];
 	search_performance: [
 		v.InferInput<typeof SearchPerformance>,
 		v.InferOutput<typeof SearchPerformanceAnswer>,

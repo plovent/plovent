@@ -2944,6 +2944,21 @@ const TOOLS_ALL: readonly Tool[] = [
 			body: { ...args, kind: "web_ai_bots" },
 		}),
 	},
+	{
+		name: "crawler_view",
+		title: "What search crawlers got",
+		description:
+			"What search engines' crawlers were answered by the site's own Worker (`@plovent/worker`), and the pages not found people asked for, in a window (the last 7 days unless said): by crawler (`agent` its user agent's name, `identity` `verified` where Cloudflare verified it, else `none`, its user agent's word alone), by path and crawler (requests, `last_status`, `non_2xx`, `errors` (4xx/5xx), redirects with the latest `redirect` target, `noindex`, `canonical_elsewhere` with the latest `canonical`, and `in_sitemap` where the daily site audit has run), by day, and `missing`: each page not found (404 or 410) people navigated to, with `referrers`, the site's own page by its path (`internal`, a broken link to fix) or another site's host. `findings`, at most 20: `crawl_error` (\"Googlebot got 404 on /x 37 times\"), `noindex_in_sitemap`, `broken_link`, each with `fix`. Only a site whose Worker counts them, from the release that does; `status` says `not_configured` where the deployment reads none. Pages and crawlers only, never visitors.",
+		scopes: ["query:read"],
+		feature: "query",
+		inputSchema: question("Crawls"),
+		outputSchema: answer("CrawlsAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "crawls" },
+		}),
+	},
 	folded({
 		name: "ad_performance",
 		title: "Ads against their visits and pages",

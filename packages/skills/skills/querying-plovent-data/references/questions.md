@@ -370,6 +370,26 @@ refused (`problems`, each with what a person must do); `inspected: 0` with
 no `inspection` means no property covers the site, so say Google's view is
 unknown, not fine. SQL reads the answers as `search_url_inspection`.
 
+### What crawlers got
+
+`crawls` answers what search engines' crawlers were answered by the site's
+own `@plovent/worker`, over a window (`-7d` unless said), kept to a `host`
+or a `crawler` (as its user agent names it, `Googlebot`) where said. Check
+`status` first: `not_configured` means the deployment reads none, and zero
+`requests` with `ok` usually means the site's Worker is older than the
+release that counts crawls, not that no crawler came. `crawlers[].identity`
+is `verified` where Cloudflare verified the bot, else `none`: a user agent
+anyone may claim, so say a `none` Googlebot is unverified. `paths` has each
+path's `last_status`, `errors` (4xx and 5xx), `redirects` with the latest
+`redirect`, `noindex`, `canonical` (`self`, `none`, a path or another host)
+and `in_sitemap` (null where the site audit has not run). `non_2xx` counts
+redirects and 304s too: speak of `errors` when the question is what broke.
+`missing` is pages people navigated to and found missing (404 or 410),
+with `referrers`: an `internal` one is a broken link on the site's own
+page, to fix there. `findings` (`crawl_error`, `noindex_in_sitemap`,
+`broken_link`) are the place to start; quote their titles. Counts are of
+requests, never visitors.
+
 ## Limits
 
 | | Limit |

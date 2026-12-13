@@ -187,6 +187,7 @@ import {
 	requestPropertiesOf,
 	requiredFor,
 	ROUTE_LINKS_PARAM,
+	searchCrawlerOf,
 	shownExperiments,
 	SITE_SIGNATURE_HEADER,
 	siteSignature,
@@ -194,6 +195,7 @@ import {
 	visitOf,
 } from "./local.ts";
 import { boundedText } from "./bounded.ts";
+import { crawlRead, referrerOf } from "./crawls.ts";
 import { type FormIo, type FormsOptions, formAsked, submitForm, variantKeysOf } from "./forms.ts";
 import {
 	isPrefetch,
@@ -779,6 +781,21 @@ export interface WorkerOptions {
 	 * count none. On unless set, wherever there is a way to the deployment.
 	 */
 	servedPages?: boolean | undefined;
+	/**
+	 * What search engines' crawlers were answered, counted at the deployment
+	 * beside the pages served (API.md §5.49, `crawls`): each request of a
+	 * crawler Cloudflare verified as a search engine's or an SEO tool's, or
+	 * whose user agent names a search engine's (`Googlebot`, `bingbot`), with
+	 * its status, a redirect's target, and of an HTML page whether it said
+	 * noindex and where its canonical points, read as the page streams past,
+	 * never held or slowed. And each page not found (404 or 410) a person
+	 * navigated to, with where the link to it was: the referring page's path
+	 * on the site, else the other site's host; nothing of the person. Where
+	 * the fetch handler is wrapped (`serveForAgents`), counted there, as it
+	 * sees every request the Worker answers; else by `handle`. `false` to
+	 * count neither. On wherever `servedPages` is.
+	 */
+	crawls?: boolean | undefined;
 	/**
 	 * What the site's build says of its Generative Slots (`@plovent/vite`'s
 	 * `plovent/slots.js`, `SlotManifest`): which routes render each slot,
@@ -1473,7 +1490,8 @@ export const SERVED_PATH = "/posthog/served";
 async function countServed(
 	request: Request,
 	options: WorkerOptions,
-	kind?: AgentRequestKind,
+	kind?: AgentRequestKind | "missing",
+	said: Readonly<Record<string, unknown>> = {},
 ): Promise<void> {
 	const secret = options.proxySecret ?? (await envString("PLOVENT_PROXY_SECRET", options.env));
 	const route = await captureRoute(options, secret);
@@ -1497,6 +1515,7 @@ async function countServed(
 		host: url.host,
 		path: url.pathname,
 		...(kind ? { kind } : {}),
+		...said,
 	});
 	// Over the internet, signed: the secret alone is what any proxy of the site's sends too.
 	if (route.secret)
@@ -1514,9 +1533,10 @@ async function countServed(
  * What an agent asked of the site, counted at the deployment beside pages
  * served (`web_ai_bots`' `agents`): a page's Markdown by negotiation
  * (`markdown`), at its `.md` path (`md`), and `/llms.txt` or
- * `/llms-full.txt` (`llms_txt`).
+ * `/llms-full.txt` (`llms_txt`); and anything a search engine's crawler
+ * asked, with what it was answered (`crawl`, `crawls`).
  */
-export type AgentRequestKind = "markdown" | "md" | "llms_txt";
+export type AgentRequestKind = "markdown" | "md" | "llms_txt" | "crawl";
 
 /** The files llmstxt.org names, counted where the Worker serves them. */
 export const LLMS_TXT_PATHS: readonly string[] = ["/llms.txt", "/llms-full.txt"];
@@ -1540,6 +1560,71 @@ export function countAgentRequest(
 		countServed(request, options, kind).catch(() => undefined),
 		options,
 	);
+}
+
+/**
+ * The projects whose fetch handler this isolate has seen wrapped
+ * (`serveForAgents`), by token: there crawls and pages not found are
+ * counted, as it sees every request the Worker answers, and `handle`,
+ * which it runs inside, leaves them to it, so none is counted twice.
+ */
+const wrappedFetch = new Set<string>();
+
+/**
+ * Whether a response is a page not found a person navigated to: a `GET`
+ * for a page (`Sec-Fetch-Dest: document`, or an `Accept` of `text/html`
+ * from a browser sending no fetch metadata), no prefetch, answered 404 or
+ * 410.
+ */
+function notFoundNavigation(request: Request, response: Response): boolean {
+	if (request.method !== "GET" || (response.status !== 404 && response.status !== 410)) {
+		return false;
+	}
+	const destination = request.headers.get("sec-fetch-dest");
+	const navigation =
+		destination !== null
+			? destination === "document"
+			: (request.headers.get("accept") ?? "").includes("text/html");
+	return navigation && !isSpeculative(request);
+}
+
+/**
+ * A search crawl's answer and a person's page not found, counted in the
+ * background (`crawls`, API.md §5.49): the response served in place of
+ * `response`, an HTML page read as it streams past for a crawl, else
+ * `response` itself. Nothing where `crawls` or `servedPages` is `false`,
+ * and nothing that fails the response.
+ */
+function countCrawl(request: Request, response: Response, options: WorkerOptions): Response {
+	if (options.servedPages === false || options.crawls === false) return response;
+	if (request.method !== "GET" && request.method !== "HEAD") return response;
+	try {
+		const crawler = searchCrawlerOf(request);
+		const url = new URL(request.url);
+		if (crawler !== undefined) {
+			const read = crawlRead(response, url, crawler, request.method === "GET");
+			inBackground(
+				read.facts
+					.then((facts) => countServed(request, options, "crawl", { ...facts }))
+					.catch(() => undefined),
+				options,
+			);
+			return read.response;
+		}
+		if (notFoundNavigation(request, response) && !isBotRequest(request)) {
+			const referrer = referrerOf(request.headers.get("referer"), url, oneSite);
+			inBackground(
+				countServed(request, options, "missing", {
+					status: response.status,
+					...(referrer ? { referrer } : {}),
+				}).catch(() => undefined),
+				options,
+			);
+		}
+	} catch {
+		// the response is served whatever happens here
+	}
+	return response;
 }
 
 /** The library a page view recorded here names, as its `$lib`: one this Worker served. */
@@ -3968,6 +4053,17 @@ export async function handle(
 	next: (page: PageContext) => Promise<Response> | Response,
 	given: WorkerOptions,
 ): Promise<Response> {
+	const response = await handlePage(request, next, given);
+	// A crawl's answer and a page not found, where no wrapped fetch handler counts them.
+	return wrappedFetch.has(given.projectToken) ? response : countCrawl(request, response, given);
+}
+
+/** `handle`'s own work: the page, as the handler served it and Plovent wrote it. */
+async function handlePage(
+	request: Request,
+	next: (page: PageContext) => Promise<Response> | Response,
+	given: WorkerOptions,
+): Promise<Response> {
 	const started = Date.now();
 	// A slot's uploaded image: the site's own, from the deployment once a location.
 	const image = await slotAsset(request, given).catch(() => undefined);
@@ -4503,6 +4599,16 @@ function pageUrlOf(request: Request): string {
  * a request: where anything goes wrong, the handler's answer is served.
  */
 export async function serveForAgents(
+	request: Request,
+	handler: (request: Request) => Response | Promise<Response>,
+	options: WorkerOptions,
+): Promise<Response> {
+	wrappedFetch.add(options.projectToken);
+	return countCrawl(request, await servedForAgents(request, handler, options), options);
+}
+
+/** `serveForAgents`' own work: what agents ask, else the handler's answer. */
+async function servedForAgents(
 	request: Request,
 	handler: (request: Request) => Response | Promise<Response>,
 	options: WorkerOptions,

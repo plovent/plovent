@@ -562,10 +562,10 @@ describe.skipIf(!hasDuckDb())(
 			expect(agents?.paths).toEqual([
 				{ kind: "md", host: "www.example.com", path: "/pricing.md", requests: 12 },
 			]);
-			// The project's own rows, the agents' alone: never a page served.
+			// The project's own rows, the agents' alone: never a page served, a crawl or a page not found.
 			for (const sql of engine.asked) {
 				expect(sql).toContain(
-					"FROM plovent_test_page_tallies WHERE index1 = 'test' AND blob4 != ''",
+					"FROM plovent_test_page_tallies WHERE index1 = 'test' AND blob4 IN ('markdown', 'md', 'llms_txt')",
 				);
 			}
 		});
