@@ -37,6 +37,7 @@ import {
 	patternOf,
 } from "@plovent/query";
 import { type CurrencyCode, DEFAULT_BASE_CURRENCY, isCurrencyCode } from "@plovent/schema";
+import { pagesPerDayOf } from "@plovent/warehouse/audit";
 import type * as v from "valibot";
 import { invalid } from "./errors.ts";
 import { checkFilters } from "./filters.ts";
@@ -79,6 +80,8 @@ export interface ProjectSettings {
 	 * own server served a page on; never the events'.
 	 */
 	site_hosts: string[];
+	/** The page URLs the daily site audit fetches a day (§5.72): 200 unless set, at most 1,000. */
+	audit_pages_per_day: number;
 	/** Whether remote config turns click autocapture off, so no SDK loads or runs it (§5.16). */
 	autocapture_opt_out: boolean;
 	/** The currency revenue is converted to (§5.35). */
@@ -335,6 +338,7 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		site_hosts: listed<unknown>(stored.site_hosts).filter(
 			(host): host is string => typeof host === "string",
 		),
+		audit_pages_per_day: pagesPerDayOf(stored.audit_pages_per_day),
 		autocapture_opt_out: stored.autocapture_opt_out === true,
 		base_currency:
 			typeof stored.base_currency === "string" && isCurrencyCode(stored.base_currency)
@@ -527,6 +531,7 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 			? [...new Set(change.source_map_hosts)]
 			: kept.source_map_hosts,
 		site_hosts: change.site_hosts ? [...new Set(change.site_hosts)] : kept.site_hosts,
+		audit_pages_per_day: change.audit_pages_per_day ?? kept.audit_pages_per_day,
 		autocapture_opt_out: change.autocapture_opt_out ?? kept.autocapture_opt_out,
 		base_currency: change.base_currency ?? kept.base_currency,
 		revenue_analytics: change.revenue_analytics

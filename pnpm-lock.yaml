@@ -1614,6 +1614,9 @@ importers:
 
   packages/warehouse:
     dependencies:
+      '@plovent/flags':
+        specifier: workspace:*
+        version: link:../flags
       '@plovent/iceberg':
         specifier: workspace:*
         version: link:../iceberg
@@ -1626,6 +1629,9 @@ importers:
       '@plovent/secrets':
         specifier: workspace:*
         version: link:../secrets
+      parse5:
+        specifier: 'catalog:'
+        version: 8.1.1
 
   packages/wire-posthog:
     dependencies:

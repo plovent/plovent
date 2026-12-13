@@ -6,16 +6,19 @@
   "exports": {
     ".": "./src/index.ts",
     "./ads": "./src/ads/index.ts",
-    "./search": "./src/search/index.ts"
+    "./search": "./src/search/index.ts",
+    "./audit": "./src/audit/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "@plovent/flags": "workspace:*",
     "@plovent/iceberg": "workspace:*",
     "@plovent/modeling": "workspace:*",
     "@plovent/schema": "workspace:*",
-    "@plovent/secrets": "workspace:*"
+    "@plovent/secrets": "workspace:*",
+    "parse5": "catalog:"
   }
 }

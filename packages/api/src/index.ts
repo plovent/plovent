@@ -28,6 +28,7 @@ export {
 	runFindingsDigest,
 } from "./findingsworkflow.ts";
 export { FINDINGS_SETTING, findingsSettingsOf } from "./findings.ts";
+export { siteAuditConfigOf } from "./siteaudit.ts";
 export {
 	type ConversionsDeps,
 	type ConversionWire,

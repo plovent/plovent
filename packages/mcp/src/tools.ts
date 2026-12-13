@@ -40,7 +40,8 @@ export type Feature =
 	| "agent_writes"
 	| "forms"
 	| "ad_accounts"
-	| "search_console";
+	| "search_console"
+	| "site_audit";
 
 /** One call of a tool made of several, asked of the API as the tool's own are: what it answered. */
 export type AskApi = (
@@ -3076,6 +3077,36 @@ const TOOLS_ALL: readonly Tool[] = [
 			method: "POST",
 			path: "/v0/query",
 			body: { ...args, kind: "search_opportunities" },
+		}),
+	},
+	{
+		name: "site_audit",
+		title: "Site audit: what Google would trip on",
+		description:
+			"The daily site audit's findings: Plovent fetches the project's own pages once a day (robots.txt, its sitemaps, up to `audit_pages_per_day` page URLs, those never fetched first) as `PloventAudit`, and finds, of each page's latest fetch in the last 7 days: pages not answering 200, redirects and chains, noindex (meta or `X-Robots-Tag`), a canonical elsewhere, robots.txt blocking Googlebot, missing or shared titles and descriptions, JSON-LD that isn't JSON or lacks what Google requires for its rich result, FAQ markup Google no longer shows, hreflang links with no way back, and sitemaps unreadable or over Google's 50,000 URLs or 50 MB. Each finding has `severity`, `fix` and up to 100 `urls` with a `detail`. `status` says `no_site_hosts` (tell the owner to set `site_hosts`), `not_run` or `ok`; `last_run` says when it ran and what it read. Pages only, never visitors.",
+		scopes: ["query:read"],
+		feature: "site_audit",
+		inputSchema: question("SiteAudit"),
+		outputSchema: answer("SiteAuditAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "site_audit" },
+		}),
+	},
+	{
+		name: "site_audit_page",
+		title: "Site audit: one page",
+		description:
+			"One page's record in the daily site audit: its latest fetch (status, redirects, robots.txt and noindex, canonical, title, description, H1s, JSON-LD types and errors, hreflang links, size), each fetch of the last 30 days, and what `site_audit` finds of it. `record` is null where the audit has not fetched the URL lately: it fetches what the site's sitemaps list.",
+		scopes: ["query:read"],
+		feature: "site_audit",
+		inputSchema: question("SiteAuditPage"),
+		outputSchema: answer("SiteAuditPageAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "site_audit_page" },
 		}),
 	},
 	{

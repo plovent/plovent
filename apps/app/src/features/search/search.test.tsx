@@ -10,7 +10,9 @@
  * goal's conversions credited to each page's Google organic landings, the
  * goal kept in the address, and the search findings on the Overview. And
  * AI Overviews and AI Mode's tab, by page and by day with no position, and
- * its line on the Overview's card.
+ * its line on the Overview's card. And the Site audit tab: its last run, its
+ * findings by severity each opening its URLs, what a project naming no host
+ * is told, and the tab shown with no property connected.
  */
 
 import { act } from "react";
@@ -187,9 +189,77 @@ function searchAnswer(asked: Asked, status = "ok") {
 	};
 }
 
-function api(options: { connected?: boolean } = {}) {
+/** What `site_audit` answers: two findings over four pages, or why there are none. */
+function auditAnswer(status: "ok" | "no_site_hosts") {
+	const ok = status === "ok";
+	return {
+		kind: "site_audit",
+		results: {
+			status,
+			detail: ok
+				? null
+				: "The project names no host of its own, so its site is not audited: set `site_hosts` in its settings",
+			hosts: ok ? ["example.com"] : [],
+			hosts_source: ok ? "site_hosts" : null,
+			pages_per_day: 200,
+			last_run: ok
+				? {
+						id: "aud_x_20261213_d1",
+						day: "2026-12-13",
+						status: "completed",
+						started_at: "2026-12-13T04:15:00.000Z",
+						finished_at: "2026-12-13T04:20:00.000Z",
+						hosts: ["example.com"],
+						pages_per_day: 200,
+						read: [{ host: "example.com", robots_status: 200, sitemaps: 2, listed: 40 }],
+						off_host: 0,
+						planned: 4,
+						fetched: 4,
+						requests: 9,
+						error: null,
+					}
+				: null,
+			days: ok ? { from: "2026-12-07", to: "2026-12-13" } : null,
+			pages: ok ? 4 : 0,
+			sitemaps: ok ? 2 : 0,
+			rich_results_read: "2026-12-13",
+			findings: ok
+				? [
+						{
+							kind: "not_ok",
+							severity: "error",
+							title: "Pages that don't answer 200",
+							fix: "Fix the page, or take it out of the sitemap.",
+							count: 1,
+							urls: [{ url: "https://example.com/gone", detail: "404" }],
+						},
+						{
+							kind: "duplicate_title",
+							severity: "warning",
+							title: "Titles more than one page shares",
+							fix: "Give each page a title of its own.",
+							count: 2,
+							urls: [
+								{ url: "https://example.com/a", detail: "“Same”, on 1 other page" },
+								{ url: "https://example.com/b", detail: "“Same”, on 1 other page" },
+							],
+						},
+					]
+				: [],
+		},
+		meta: {},
+	};
+}
+
+function api(options: { connected?: boolean; hosts?: boolean } = {}) {
 	const connected = options.connected ?? true;
 	return (sent: Sent) => {
+		if (sent.method === "POST" && sent.path === "/query") {
+			const asked = sent.body as { kind?: string };
+			if (asked.kind === "site_audit") {
+				return Response.json(auditAnswer(options.hosts === false ? "no_site_hosts" : "ok"));
+			}
+		}
 		if (sent.path === "/search_console") {
 			return Response.json({ results: connected ? [CONNECTION] : [], tables: [] });
 		}
@@ -556,4 +626,55 @@ test("the Overview's Search card says AI Overviews' clicks and impressions in a 
 		limit: 1,
 		compare: false,
 	});
+});
+
+const AUDITING = { ...HAS, features: { search_console: true, site_audit: true } };
+
+test("the Site audit tab says its last run and its findings, each opening its URLs and what to change", async () => {
+	const app = await renderApp("/search?tab=audit", api(), AUDITING);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Pages that don't answer 200") ?? false);
+	expect(app.sent.filter((one) => one.path === "/query").map((one) => one.body)).toContainEqual({
+		kind: "site_audit",
+	});
+	// Search Console's totals are not the audit's: not asked on its tab.
+	expect(searchQuestions(app.sent)).toEqual([]);
+	expect(app.host.textContent).toContain(
+		"4 pages fetched of 40 listed in 2 sitemaps, up to 200 a day.",
+	);
+	expect(app.host.textContent).toContain("1 error");
+	expect(app.host.textContent).toContain("2 warnings");
+	expect(app.host.textContent).toContain("Titles more than one page shares (2)");
+	const opener = [...app.host.querySelectorAll("button")].find((one) =>
+		one.textContent?.includes("Titles more than one page shares (2)"),
+	);
+	if (!opener) throw new Error("no finding to open");
+	await click(opener);
+	await until(() => app.host.textContent?.includes("https://example.com/b") ?? false);
+	expect(app.host.textContent).toContain("Give each page a title of its own.");
+	expect(app.host.textContent).toContain("https://example.com/a — “Same”, on 1 other page");
+});
+
+test("the Site audit tab tells a project naming no host what to set", async () => {
+	const app = await renderApp("/search?tab=audit", api({ hosts: false }), AUDITING);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("No site hosts set") ?? false);
+	expect(app.host.textContent).toContain("set `site_hosts` in its settings");
+});
+
+test("the site audit is shown with no Search Console property connected, and not where the deployment runs none", async () => {
+	const app = await renderApp("/search", api({ connected: false }), AUDITING);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Pages that don't answer 200") ?? false);
+	expect(app.host.textContent).toContain("No Search Console property connected");
+	unmount();
+	const without = await renderApp("/search", api({ connected: false }), HAS);
+	unmount = without.unmount;
+	await until(
+		() => without.host.textContent?.includes("No Search Console property connected") ?? false,
+	);
+	expect(without.host.textContent).not.toContain("Site audit");
+	expect(
+		without.sent.some((one) => (one.body as { kind?: string } | null)?.kind === "site_audit"),
+	).toBe(false);
 });

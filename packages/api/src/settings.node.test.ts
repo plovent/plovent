@@ -154,6 +154,7 @@ describe("the project's settings", () => {
 				autocapture_exceptions_opt_in: true,
 				source_map_hosts: [],
 				site_hosts: [],
+				audit_pages_per_day: 200,
 				// What its site's own server vouched for, and what the deployment acts on: none yet.
 				site_hosts_learned: [],
 				site_hosts_trusted: { source: null, hosts: [] },
@@ -193,6 +194,7 @@ describe("the project's settings", () => {
 			autocapture_exceptions_opt_in: true,
 			source_map_hosts: [],
 			site_hosts: [],
+			audit_pages_per_day: 200,
 			site_hosts_learned: [],
 			site_hosts_trusted: { source: null, hosts: [] },
 			autocapture_opt_out: false,
@@ -220,6 +222,11 @@ describe("the project's settings", () => {
 			site_hosts: ["WWW.example.com", "shop.example.com", "www.example.com"],
 		});
 		await call("PATCH", "/v0/project/settings", { autocapture_opt_out: true });
+		// The daily site audit's pages a day (§5.72): 1 to 1,000.
+		expect(
+			(await call("PATCH", "/v0/project/settings", { audit_pages_per_day: 1001 })).status,
+		).toBe(400);
+		await call("PATCH", "/v0/project/settings", { audit_pages_per_day: 500 });
 		await call("PATCH", "/v0/project/settings", { test_account_filters_default_checked: false });
 		expect((await call("GET", "/v0/project/settings")).body).toEqual({
 			...TESTS,
@@ -231,6 +238,7 @@ describe("the project's settings", () => {
 			source_map_hosts: ["cdn.example.com", "*.assets.example.org"],
 			// The site's own hosts, the main one first, each once (`seocheck.ts`' `ownHosts`).
 			site_hosts: ["www.example.com", "shop.example.com"],
+			audit_pages_per_day: 500,
 			// Read only beside it: nothing its site's server vouched for, and the setting's own acted on.
 			site_hosts_learned: [],
 			site_hosts_trusted: {

@@ -37,6 +37,7 @@
  */
 
 import { AI_BOTS } from "@plovent/query";
+import { parseRobots, type Robots } from "@plovent/warehouse/audit";
 import * as v from "valibot";
 import type { Fetcher } from "./crawlers.ts";
 import { invalid } from "./errors.ts";
@@ -51,6 +52,9 @@ import {
 	noSiteHosts,
 	refusalOf,
 } from "./seocheck.ts";
+
+/** `robots.txt` read as RFC 9309 groups it: `@plovent/warehouse/audit`'s, shared with the daily site audit. */
+export { parseRobots, type Robots } from "@plovent/warehouse/audit";
 
 type Json = Record<string, unknown>;
 
@@ -86,50 +90,6 @@ export interface ReadinessCheck {
 
 // ---------------------------------------------------------------------------
 // robots.txt
-
-export interface Robots {
-	groups: Array<{ agents: string[]; allow: string[]; disallow: string[] }>;
-	sitemaps: string[];
-	/** Each `Content-Signal` line's value. */
-	signals: string[];
-}
-
-/** A `robots.txt` read as RFC 9309 groups it, with the `Sitemap` and `Content-Signal` lines beside. */
-export function parseRobots(text: string): Robots {
-	const robots: Robots = { groups: [], sitemaps: [], signals: [] };
-	let current: Robots["groups"][number] | null = null;
-	let agentsOpen = false;
-	for (const raw of text.split(/\r?\n/u).slice(0, 5000)) {
-		const line = raw.replace(/#.*$/u, "").trim();
-		const at = line.indexOf(":");
-		if (at <= 0) continue;
-		const key = line.slice(0, at).trim().toLowerCase();
-		const value = line.slice(at + 1).trim();
-		if (key === "user-agent") {
-			if (!current || !agentsOpen) {
-				current = { agents: [], allow: [], disallow: [] };
-				robots.groups.push(current);
-			}
-			current.agents.push(value.toLowerCase());
-			agentsOpen = true;
-			continue;
-		}
-		if (key === "sitemap") {
-			if (value) robots.sitemaps.push(value);
-			continue;
-		}
-		if (key === "content-signal") {
-			if (value) robots.signals.push(value);
-			agentsOpen = false;
-			continue;
-		}
-		agentsOpen = false;
-		if (!current) continue;
-		if (key === "allow") current.allow.push(value);
-		else if (key === "disallow") current.disallow.push(value);
-	}
-	return robots;
-}
 
 /** The AI bots the catalog knows that a `robots.txt` names, and those it keeps out of the whole site. */
 export function aiBotRules(robots: Robots): { named: string[]; blocked: string[] } {

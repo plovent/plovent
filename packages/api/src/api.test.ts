@@ -496,6 +496,8 @@ describe("the OpenAPI document", () => {
 			"scroll_depth",
 			"search_opportunities",
 			"search_performance",
+			"site_audit",
+			"site_audit_page",
 			"stickiness",
 			"trend",
 			"web_ai_bots",

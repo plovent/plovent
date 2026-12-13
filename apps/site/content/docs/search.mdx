@@ -3,7 +3,7 @@ title: Search Console
 description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
 ---
 
-Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events.
+Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it.
 
 Search Console's data is about pages and searches, never about people. Nothing joins a search to a visitor, a session or an event, so it needs no line in your privacy notice.
 
@@ -159,6 +159,35 @@ GROUP BY query
 ORDER BY clicks DESC
 LIMIT 20
 ```
+
+## Site audit [#audit]
+
+Once a day Plovent fetches your site itself, the way Google would, and tells you what Google would trip on. It needs no Search Console property: it reads only your own hosts, the ones in your project's `site_hosts` setting (or those your deployment or your site's Worker names). A project that names no host isn't audited, and the Site audit tab says what to set.
+
+Each day, for each host, it reads `robots.txt`, then your sitemaps: those `robots.txt` lists, else `/sitemap.xml`, else `/sitemap-index.xml`, following sitemap indexes. Then it fetches up to `audit_pages_per_day` of the pages they list (200 unless you set it, at most 1,000), pages it has never fetched first, then those fetched longest ago. It fetches one page at a time, follows at most five redirects on your own hosts, and keeps to what `robots.txt` tells `PloventAudit` (or every crawler, where it names none).
+
+Its requests say who they are:
+
+```
+PloventAudit/1.0 (+https://plovent.com/docs/search#audit)
+```
+
+Plovent's bot filter knows that name, so `@plovent/worker` never counts the audit's requests as pages served. To keep the audit off part of your site, add a group for it to `robots.txt`:
+
+```
+User-agent: PloventAudit
+Disallow: /admin
+```
+
+What it finds, from each page's latest fetch in the last 7 days:
+
+- **Errors**: pages that don't answer 200, `noindex` pages your sitemap lists, pages `robots.txt` keeps Googlebot from, JSON-LD that isn't valid JSON, and sitemaps that can't be read or are over Google's 50,000 URLs or 50 MB.
+- **Warnings**: redirects and redirect chains, a canonical pointing elsewhere, missing or shared titles, missing meta descriptions, structured data missing what Google requires for its rich result, and `hreflang` links with no link back.
+- **Notes**: shared meta descriptions, pages `robots.txt` keeps the audit from, and FAQ markup, which Google stopped showing as a rich result in May 2026.
+
+For rich results it checks what Google's documentation required on 2026-12-13: a product's `name` and one of `review`, `aggregateRating` or `offers` (with a price), a breadcrumb's two or more items each with its `position` and `name`, and an event's `name`, `startDate` and `location` with an `address`. Articles and organizations need none.
+
+The Search page's **Site audit** tab shows the last run and each finding with its pages and what to change. Agents ask with the `site_audit` and `site_audit_page` MCP tools, or `{ "kind": "site_audit" }` and `{ "kind": "site_audit_page", "url": "https://example.com/pricing" }` on `POST /v0/query`. Each day's fetches are kept in two tables SQL reads: `site_audit_pages`, a row per page fetched a day, and `site_audit_sitemaps`, a row per sitemap read.
 
 ## What Google leaves out
 

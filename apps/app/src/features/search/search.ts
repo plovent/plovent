@@ -4,8 +4,9 @@
  * a change against the days before is said, and how a query, a page, a
  * country, a device and a day are shown. AI Overviews and AI Mode's figures
  * (`scope: "generative_ai"`) come without a position or a query, as Google
- * gives neither. Search Console's figures are of pages and queries, never of
- * visitors.
+ * gives neither. The Site audit tab (`site-audit.tsx`) is the deployment's
+ * own fetch of the site. Search Console's figures are of pages and queries,
+ * never of visitors.
  */
 
 import * as v from "valibot";
@@ -28,12 +29,19 @@ export const SEARCH_TABS = [
 ] as const;
 export type SearchTab = (typeof SEARCH_TABS)[number]["value"];
 
+/** The Site audit tab beside them: the deployment's own daily fetch of the site, no Search Console needed. */
+export const AUDIT_TAB = { value: "audit", label: "Site audit" } as const;
+export type SearchPageTab = SearchTab | typeof AUDIT_TAB.value;
+
 const text = (max: number) =>
 	v.fallback(v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(max))), undefined);
 
 /** What the Search page keeps in its address: the tab, the term searched, the property, and the row opened. */
 export const SearchPageSearch = v.object({
-	tab: v.fallback(v.optional(v.picklist(["query", "page", "country", "device", "ai"])), undefined),
+	tab: v.fallback(
+		v.optional(v.picklist(["query", "page", "country", "device", "ai", "audit"])),
+		undefined,
+	),
 	/** On the AI Overviews tab, its rows by day rather than by page. */
 	by: v.fallback(v.optional(v.picklist(["day"])), undefined),
 	/** The term the rows are kept to. */

@@ -12,6 +12,8 @@
  * The AI Overviews tab has AI Overviews and AI Mode's own clicks,
  * impressions and CTR against the days before, each day's clicks, and its
  * rows by page or by day: Google gives them no position and no query.
+ * The Site audit tab is the deployment's own daily fetch of the site's
+ * pages (`site-audit.tsx`), shown whether or not a property is connected.
  */
 
 import { Input } from "@cloudflare/kumo/components/input";
@@ -35,8 +37,10 @@ import { answer, discovery, eventNames, searchConnections } from "../../lib/quer
 import { useProject, useRange } from "../../lib/search.ts";
 import { MODELS } from "../attribution/question.ts";
 import { PerformanceTable, Withheld } from "./performance-table.tsx";
+import { SiteAudit } from "./site-audit.tsx";
 import {
 	AI_NOTE,
+	AUDIT_TAB,
 	DOCS,
 	dailyClicks,
 	dayRows,
@@ -46,6 +50,7 @@ import {
 	rowLabel,
 	SEARCH_TABS,
 	type SearchPageSearch,
+	type SearchPageTab,
 	type SearchTab,
 	searchQuestion,
 	shortPage,
@@ -56,13 +61,14 @@ const route = getRouteApi("/search");
 
 export function SearchPage() {
 	const { data } = useSuspenseQuery(discovery());
+	const auditing = route.useSearch().tab === AUDIT_TAB.value;
 	return (
 		<>
 			<PageHeader
 				title="Search"
-				description="How your site does on Google Search: the queries it showed up for, the pages people landed on, and where it ranked. From Search Console, about three days behind."
+				description="How your site does on Google Search: the queries it showed up for, the pages people landed on, and where it ranked. From Search Console, about three days behind; and what the daily site audit found on your pages."
 			>
-				{data.features.search_console && <RangeChoice />}
+				{data.features.search_console && !auditing && <RangeChoice />}
 			</PageHeader>
 			<PageBody>
 				{data.features.search_console ? (
@@ -88,24 +94,36 @@ function Searched() {
 	const search = route.useSearch();
 	const navigate = route.useNavigate();
 	const { data } = useSuspenseQuery(searchConnections(project.id));
+	const { data: deployment } = useSuspenseQuery(discovery());
 	const connections = data?.results ?? [];
+	const set = (change: Partial<SearchPageSearch>) => {
+		void navigate({ search: (previous) => ({ ...previous, ...change }) });
+	};
 	if (connections.length === 0) {
 		return (
-			<Card title="Search" wide>
-				<Nothing
-					title="No Search Console property connected"
-					description="Connect your site's Search Console property with a service account, and its clicks, impressions and positions are read here each day."
-					action={<Link href="/connections">Connect Search Console</Link>}
-				/>
-			</Card>
+			<>
+				<Card title="Search" wide>
+					<Nothing
+						title="No Search Console property connected"
+						description="Connect your site's Search Console property with a service account, and its clicks, impressions and positions are read here each day."
+						action={<Link href="/connections">Connect Search Console</Link>}
+					/>
+				</Card>
+				{/* The site audit fetches the site itself: no property needed. */}
+				{deployment.features.site_audit && (
+					<Card title="Site audit" wide>
+						<Asked fallback={<Placeholder height="list" />}>
+							<SiteAudit />
+						</Asked>
+					</Card>
+				)}
+			</>
 		);
 	}
 	const property =
 		connections.find((one) => one.property === search.property)?.property ??
 		[...connections].sort((a, b) => a.created_at - b.created_at)[0]?.property;
-	const set = (change: Partial<SearchPageSearch>) => {
-		void navigate({ search: (previous) => ({ ...previous, ...change }) });
-	};
+	const auditing = search.tab === AUDIT_TAB.value;
 	return (
 		<>
 			{connections.length > 1 && (
@@ -128,10 +146,17 @@ function Searched() {
 					</Select>
 				</Wide>
 			)}
-			<Asked fallback={<Placeholder height="kpi" />}>
-				<Totals property={property} />
-			</Asked>
-			<Breakdown property={property} search={search} set={set} />
+			{!auditing && (
+				<Asked fallback={<Placeholder height="kpi" />}>
+					<Totals property={property} />
+				</Asked>
+			)}
+			<Breakdown
+				property={property}
+				search={search}
+				set={set}
+				audit={deployment.features.site_audit === true}
+			/>
 			<Opened property={property} search={search} set={set} />
 		</>
 	);
@@ -191,32 +216,51 @@ function Breakdown({
 	property,
 	search,
 	set,
+	audit,
 }: {
 	property: string | undefined;
 	search: SearchPageSearch;
 	set: (change: Partial<SearchPageSearch>) => void;
+	/** Whether the deployment runs the daily site audit: its tab shown. */
+	audit: boolean;
 }) {
 	const { stale } = useRange();
-	const tab: SearchTab = search.tab ?? "query";
-	const byDay = tab === "ai" && search.by === "day";
+	const chosen: SearchPageTab = search.tab ?? "query";
 	const [draft, setDraft] = useState<string | null>(null);
+	const tabs = (
+		<CardTabs
+			tabs={[
+				...SEARCH_TABS.map(({ value, label }) => ({ value, label })),
+				...(audit ? [AUDIT_TAB] : []),
+			]}
+			value={chosen}
+			onChange={(next) => {
+				// A term for one tab's rows means nothing to another's.
+				setDraft(null);
+				set({ tab: next === "query" ? undefined : next, q: undefined, by: undefined });
+			}}
+		/>
+	);
+	if (chosen === AUDIT_TAB.value) {
+		return (
+			<Card title="Site audit" wide aside={tabs}>
+				{audit ? (
+					<Asked fallback={<Placeholder height="list" />}>
+						<SiteAudit />
+					</Asked>
+				) : (
+					<Nothing
+						title="The site audit isn't set up here"
+						description="This deployment runs no site audit: it needs the ADS object, the AD_READS Workflow and R2 SQL."
+					/>
+				)}
+			</Card>
+		);
+	}
+	const tab: SearchTab = chosen;
+	const byDay = tab === "ai" && search.by === "day";
 	return (
-		<Card
-			title="Performance"
-			wide
-			stale={stale}
-			aside={
-				<CardTabs
-					tabs={SEARCH_TABS.map(({ value, label }) => ({ value, label }))}
-					value={tab}
-					onChange={(next) => {
-						// A term for one tab's rows means nothing to another's.
-						setDraft(null);
-						set({ tab: next === "query" ? undefined : next, q: undefined, by: undefined });
-					}}
-				/>
-			}
-		>
+		<Card title="Performance" wide stale={stale} aside={tabs}>
 			<Stack gap="s">
 				<Row gap="m" alignItems="center" flexWrap>
 					{!byDay && (

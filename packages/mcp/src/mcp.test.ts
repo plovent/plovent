@@ -646,6 +646,8 @@ describe("what the server may answer from", () => {
 			"ad_accounts",
 			"search_performance",
 			"search_opportunities",
+			"site_audit",
+			"site_audit_page",
 			"search_console_connections",
 			"web_vitals",
 			"attribution",
@@ -717,6 +719,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		warehouse: {} as never,
 		ads: {} as never,
 		searchConsole: {} as never,
+		siteAudit: {} as never,
 		forms: {} as never,
 		batchExports: {} as never,
 		destinations: {} as never,
@@ -767,7 +770,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 98;
+	const NONPARKED = 100;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -1930,5 +1933,21 @@ describe("Google Search's tools (API.md §5.72)", () => {
 			body: { dimension: "page", conversion_goal: goal, kind: "search_performance" },
 		});
 		expect(tool("search_opportunities")?.feature).toEqual(["search_console", "query"]);
+	});
+
+	it("asks the deployment for the daily site audit's findings and one page's record", () => {
+		const tool = (name: string) => TOOLS.find((one) => one.name === name);
+		expect(tool("site_audit")?.request({ severity: "error" })).toEqual({
+			method: "POST",
+			path: "/v0/query",
+			body: { severity: "error", kind: "site_audit" },
+		});
+		expect(tool("site_audit_page")?.request({ url: "https://example.com/a" })).toEqual({
+			method: "POST",
+			path: "/v0/query",
+			body: { url: "https://example.com/a", kind: "site_audit_page" },
+		});
+		expect(tool("site_audit")?.feature).toBe("site_audit");
+		expect(tool("site_audit_page")?.scopes).toEqual(["query:read"]);
 	});
 });

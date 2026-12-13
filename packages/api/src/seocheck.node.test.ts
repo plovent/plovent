@@ -310,10 +310,14 @@ describe("reading a page", () => {
 		expect(read).toEqual({
 			title: "Pricing for teams",
 			h1: "Choose a plan",
+			h1_count: 2,
 			description: "Plans for teams",
 			canonical: PRICING,
 			noindex: true,
 			structured: ['{"@type":"Product","name":"Team"}'],
+			jsonld: [{ "@type": "Product", name: true }],
+			jsonld_errors: [],
+			hreflang: [],
 			bootstrap: { response: { flags: { x: { variant: "test", note: '}{"' } } } },
 		});
 		expect((globalThis as { ran?: boolean }).ran).toBeUndefined();

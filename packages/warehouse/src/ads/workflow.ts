@@ -6,7 +6,8 @@
  * throws (`read.ts`). Its sleeps are the Workflow's own, costing nothing
  * while they wait. A Search Console property's read (API.md §5.72,
  * `../search/read.ts`) runs in the same Workflow, its params' `source`
- * saying so.
+ * saying so, as does a project's daily site audit (§5.72,
+ * `../audit/read.ts`).
  */
 
 import { secretBox } from "@plovent/secrets";
@@ -25,6 +26,8 @@ import {
 	adSealedFor,
 	type GoogleServiceAccount,
 } from "./types.ts";
+import { objectSiteAudit } from "../audit/client.ts";
+import { runSiteAudit } from "../audit/read.ts";
 import { objectSearchConsole } from "../search/client.ts";
 import { runSearchRead } from "../search/read.ts";
 import { searchSealedFor } from "../search/types.ts";
@@ -73,6 +76,19 @@ export function adReadWorkflow<Env extends AdReadEnv>(
 					);
 				return (await secretBox(ENCRYPTION_KEY)).open<T>(sealed, owner);
 			};
+			if (params.source === "site_audit") {
+				await runSiteAudit(
+					workflowAdSteps(step),
+					{
+						object: objectSiteAudit(ADS, params.project),
+						fetch: fetcher(this.env),
+						now: Date.now,
+						target,
+					},
+					{ ...params, source: "site_audit" },
+				);
+				return;
+			}
 			if (params.source === "search_console") {
 				await runSearchRead(
 					workflowAdSteps(step),

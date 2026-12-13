@@ -350,6 +350,8 @@ const BOTS: readonly Named[] = [
 	"masscan",
 	"InternetMeasurement",
 	["expanse, a palo alto networks company", "Expanse"],
+	// Plovent's own daily site audit (API.md §5.72), never a visitor of the sites it audits.
+	"PloventAudit",
 	// Archives
 	"ia_archiver",
 	"archive.org_bot",

@@ -178,6 +178,7 @@ const BOTS = {
 		"Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)",
 		"DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)",
 		"Mozilla/5.0 (compatible; Yahoo! Slurp; http://help.yahoo.com/help/us/ysearch/slurp)",
+		"PloventAudit/1.0 (+https://plovent.com/docs/search#audit)",
 		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)",
 		"Mozilla/5.0 (compatible; SeznamBot/4.0; +https://o-seznam.cz/napoveda/vyhledavani/en/seznambot-crawler/)",
 		"Mozilla/5.0 (compatible; Yeti/1.1; +https://naver.me/spd)",
@@ -342,6 +343,7 @@ describe("a bot's user agent", () => {
 		);
 		expect(named(BOTS.ua_automation[0])).toBe("HeadlessChrome");
 		expect(named("python-requests/2.32.3")).toBe("python-requests");
+		expect(named("PloventAudit/1.0 (+https://plovent.com/docs/search#audit)")).toBe("PloventAudit");
 		expect(named("Mozilla/5.0 (compatible; yandex.com/bots)")).toBe("Yandex");
 		// A bot listed nowhere, by the name it gives itself; none where it gives none.
 		expect(named("Mozilla/5.0 (compatible; FooBot/1.0)")).toBe("FooBot");

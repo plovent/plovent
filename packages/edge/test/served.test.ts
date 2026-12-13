@@ -99,6 +99,9 @@ describe("a page a site's own server served", () => {
 		const { call, counted } = deployment();
 		const crawler = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
 		expect((await call(served(page, crawler))).status).toBe(204);
+		// Nor Plovent's own daily site audit's.
+		const audit = "PloventAudit/1.0 (+https://plovent.com/docs/search#audit)";
+		expect((await call(served(page, audit))).status).toBe(204);
 		expect(counted).toHaveLength(0);
 	});
 

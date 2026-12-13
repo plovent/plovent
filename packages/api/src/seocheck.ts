@@ -32,7 +32,8 @@
  * may be. Five redirects at most, 5
  * seconds and 1 MiB a page, 60 requests a check. What a page holds is read
  * by parse5 as data, its scripts never run: the Worker's bootstrap is read
- * as JSON.
+ * as JSON. Fetching and reading a page are `@plovent/warehouse/audit`'s,
+ * shared with the daily site audit (§5.72), and said again here.
  */
 
 import {
@@ -41,18 +42,38 @@ import {
 	type FlagStore,
 	mintPreview,
 	previewKeyFor,
-	privateNameRefusal,
 	ruleOf,
 	type StoredExperiment,
 	variantsOf,
 } from "@plovent/flags";
-import { type DefaultTreeAdapterMap, parse } from "parse5";
+import {
+	type FetchBudget,
+	type Fetched,
+	fetchPage,
+	MAX_REDIRECTS,
+	PAGE_MAX_BYTES,
+	PAGE_TIMEOUT_MS,
+	type PageSignals,
+	readPage,
+	refusalOf,
+} from "@plovent/warehouse/audit";
 import * as v from "valibot";
 import type { Fetcher } from "./crawlers.ts";
 import { ApiError, invalid, json, notFound } from "./errors.ts";
 import { problemOf } from "./issues.ts";
 import { readQuestion, type WholeQuestion } from "./question.ts";
 import { SeoCheckRequest } from "./seoschema.ts";
+
+export {
+	bootstrapOf,
+	type FetchBudget,
+	type Fetched,
+	fetchPage,
+	type Hop,
+	type PageSignals,
+	readPage,
+	refusalOf,
+} from "@plovent/warehouse/audit";
 
 type Json = Record<string, unknown>;
 
@@ -67,11 +88,11 @@ export const SEO_MAX_EXPERIMENTS = 10;
 /** Requests to the site in one check, redirects each one. */
 export const SEO_MAX_FETCHES = 60;
 /** How long one page may take, its redirects and body included. */
-export const SEO_PAGE_TIMEOUT_MS = 5_000;
+export const SEO_PAGE_TIMEOUT_MS = PAGE_TIMEOUT_MS;
 /** What of a page is read: the rest is not. */
-export const SEO_PAGE_MAX_BYTES = 1_048_576;
+export const SEO_PAGE_MAX_BYTES = PAGE_MAX_BYTES;
 /** Redirects followed for one page. */
-export const SEO_MAX_REDIRECTS = 5;
+export const SEO_MAX_REDIRECTS = MAX_REDIRECTS;
 /** Requests in flight at once: a Worker opens six connections at most. */
 const AT_ONCE = 4;
 
@@ -105,22 +126,6 @@ const GOOGLEBOT = "googlebot";
 // ---------------------------------------------------------------------------
 // Where the check may fetch
 // ---------------------------------------------------------------------------
-
-/** Why a URL is not fetched; null where it may be. */
-export function refusalOf(url: URL, hosts: ReadonlySet<string>): string | null {
-	if (url.protocol !== "https:") return "only `https://` pages are fetched";
-	if (url.username !== "" || url.password !== "") return "a page's URL carries no credentials";
-	if (url.port !== "") return "only the default port is fetched";
-	const name = url.hostname.toLowerCase().replace(/\.$/u, "");
-	// An address, a name with no domain or a private network's: never, whoever names it
-	// (`@plovent/flags`' `sitehosts.ts`, which holds a host learned to the same).
-	const unreachable = privateNameRefusal(name);
-	if (unreachable) return unreachable;
-	if (!hosts.has(name)) {
-		return `${name} is not one of the project's hosts (${[...hosts].join(", ") || "it names none, and its site's server has served no page through its Worker or proxy: set `site_hosts` in the project's settings"})`;
-	}
-	return null;
-}
 
 /** A host as a list of them names it: lower case, no trailing dot. */
 const hostNamed = (host: string) => host.trim().toLowerCase().replace(/\.$/u, "");
@@ -190,370 +195,6 @@ export function noSiteHosts(suggested: ReadonlySet<string>, what: string): ApiEr
 		attr: "site_hosts",
 		extra: { setting: "site_hosts", suggested_hosts: seen },
 	});
-}
-
-// ---------------------------------------------------------------------------
-// Fetching a page
-// ---------------------------------------------------------------------------
-
-/** A redirect followed, or refused. */
-export interface Hop {
-	url: string;
-	status: number;
-	location: string;
-}
-
-/** A page as fetched: where it ended, how it got there, and what it held. */
-export interface Fetched {
-	asked: string;
-	/** Where it ended: the last URL asked. */
-	final: string;
-	hops: Hop[];
-	status: number | null;
-	headers: Headers | null;
-	html: string | null;
-	truncated: boolean;
-	/** What stopped it, where something did. */
-	failed: {
-		code: "refused" | "budget" | "timeout" | "network" | "redirects" | "not_html";
-		detail: string;
-	} | null;
-}
-
-export interface FetchBudget {
-	used: number;
-	readonly max: number;
-}
-
-class TimedOut extends Error {}
-
-/** `promise`, or `TimedOut` once `signal` aborts. */
-function bounded<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		if (signal.aborted) {
-			reject(new TimedOut());
-			return;
-		}
-		const stop = () => reject(new TimedOut());
-		signal.addEventListener("abort", stop, { once: true });
-		promise.then(
-			(value) => {
-				signal.removeEventListener("abort", stop);
-				resolve(value);
-			},
-			(error: unknown) => {
-				signal.removeEventListener("abort", stop);
-				reject(error instanceof Error ? error : new Error(String(error)));
-			},
-		);
-	});
-}
-
-/** A body's first `max` bytes as text, and whether there was more. */
-async function readCapped(
-	response: Response,
-	max: number,
-	signal: AbortSignal,
-): Promise<{ text: string; truncated: boolean }> {
-	if (!response.body) return { text: "", truncated: false };
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let size = 0;
-	let truncated = false;
-	try {
-		for (;;) {
-			const { done, value } = await bounded(reader.read(), signal);
-			if (done) break;
-			const room = max - size;
-			if (value.byteLength > room) {
-				chunks.push(value.subarray(0, room));
-				size = max;
-				truncated = true;
-				break;
-			}
-			chunks.push(value);
-			size += value.byteLength;
-		}
-	} finally {
-		if (truncated || signal.aborted) reader.cancel().catch(() => undefined);
-	}
-	const all = new Uint8Array(size);
-	let at = 0;
-	for (const chunk of chunks) {
-		all.set(chunk, at);
-		at += chunk.byteLength;
-	}
-	return { text: new TextDecoder().decode(all), truncated };
-}
-
-const REDIRECTS = new Set([301, 302, 303, 307, 308]);
-
-/**
- * A page fetched as `agent`, `cookie` sent only to its own origin, each
- * redirect followed by hand once its target passes `refusalOf`, within the
- * page's time and size and the check's budget of requests.
- */
-export async function fetchPage(
-	fetcher: Fetcher,
-	page: string,
-	given: {
-		agent: string;
-		cookie?: string | undefined;
-		hosts: ReadonlySet<string>;
-		budget: FetchBudget;
-		timeoutMs?: number;
-		maxBytes?: number;
-		/** What it is asked for: a page's HTML unless said, as `Accept: text/markdown` asks its Markdown. */
-		accept?: string;
-		/** Any type read, a `robots.txt` or a page's Markdown, where a page's HTML alone is unless said. */
-		anyType?: boolean;
-	},
-): Promise<Fetched> {
-	const fetched: Fetched = {
-		asked: page,
-		final: page,
-		hops: [],
-		status: null,
-		headers: null,
-		html: null,
-		truncated: false,
-		failed: null,
-	};
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), given.timeoutMs ?? SEO_PAGE_TIMEOUT_MS);
-	const origin = new URL(page).origin;
-	try {
-		let current = new URL(page);
-		for (;;) {
-			const refused = refusalOf(current, given.hosts);
-			if (refused) {
-				fetched.failed = { code: "refused", detail: `${current.href}: ${refused}` };
-				return fetched;
-			}
-			if (given.budget.used >= given.budget.max) {
-				fetched.failed = {
-					code: "budget",
-					detail: `the check's ${given.budget.max} requests to the site are spent`,
-				};
-				return fetched;
-			}
-			given.budget.used += 1;
-			const headers: Record<string, string> = {
-				"user-agent": given.agent,
-				accept: given.accept ?? "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
-			};
-			if (given.cookie && current.origin === origin) headers.cookie = given.cookie;
-			const response = await bounded(
-				fetcher(current.href, {
-					method: "GET",
-					headers,
-					redirect: "manual",
-					signal: controller.signal,
-				}),
-				controller.signal,
-			);
-			fetched.final = current.href;
-			fetched.status = response.status;
-			fetched.headers = response.headers;
-			const location = response.headers.get("location");
-			if (REDIRECTS.has(response.status) && location) {
-				response.body?.cancel().catch(() => undefined);
-				let next: URL;
-				try {
-					next = new URL(location, current);
-				} catch {
-					fetched.failed = { code: "network", detail: `a redirect to ${location}, not a URL` };
-					return fetched;
-				}
-				fetched.hops.push({ url: current.href, status: response.status, location: next.href });
-				if (fetched.hops.length > SEO_MAX_REDIRECTS) {
-					fetched.failed = {
-						code: "redirects",
-						detail: `more than ${SEO_MAX_REDIRECTS} redirects`,
-					};
-					return fetched;
-				}
-				current = next;
-				continue;
-			}
-			const type = (response.headers.get("content-type") ?? "").toLowerCase();
-			if (
-				!given.anyType &&
-				!type.includes("text/html") &&
-				!type.includes("application/xhtml+xml")
-			) {
-				response.body?.cancel().catch(() => undefined);
-				fetched.failed = { code: "not_html", detail: `answered ${type || "no content type"}` };
-				return fetched;
-			}
-			const read = await readCapped(
-				response,
-				given.maxBytes ?? SEO_PAGE_MAX_BYTES,
-				controller.signal,
-			);
-			fetched.html = read.text;
-			fetched.truncated = read.truncated;
-			return fetched;
-		}
-	} catch (error) {
-		fetched.failed =
-			error instanceof TimedOut || controller.signal.aborted
-				? {
-						code: "timeout",
-						detail: `no answer within ${given.timeoutMs ?? SEO_PAGE_TIMEOUT_MS} ms`,
-					}
-				: { code: "network", detail: error instanceof Error ? error.message : String(error) };
-		return fetched;
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Reading a page
-// ---------------------------------------------------------------------------
-
-type Node = DefaultTreeAdapterMap["node"];
-type Element = DefaultTreeAdapterMap["element"];
-
-/** What a page says to search engines, read from its HTML. */
-export interface PageSignals {
-	title: string | null;
-	h1: string | null;
-	description: string | null;
-	/** Its `rel=canonical`, resolved against the page. */
-	canonical: string | null;
-	/** `noindex` in a `robots` or `googlebot` meta tag. */
-	noindex: boolean;
-	/** Each JSON-LD block, its keys sorted, or its text where it is not JSON. */
-	structured: string[];
-	/** `window.__PLOVENT_BOOTSTRAP__`, read as JSON, where the Worker wrote one. */
-	bootstrap: Json | null;
-}
-
-const attr = (element: Element, name: string): string | null =>
-	element.attrs.find((one) => one.name === name)?.value ?? null;
-
-function textOf(node: Node): string {
-	if (node.nodeName === "#text") return (node as DefaultTreeAdapterMap["textNode"]).value;
-	if ("childNodes" in node) return node.childNodes.map(textOf).join("");
-	return "";
-}
-
-const squeezed = (text: string) => text.replace(/\s+/gu, " ").trim();
-
-/** JSON with its objects' keys sorted: two blocks the same whatever order they were written in. */
-function sortedJson(value: unknown): string {
-	if (Array.isArray(value)) return `[${value.map(sortedJson).join(",")}]`;
-	if (value !== null && typeof value === "object") {
-		const entries = Object.entries(value as Json).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-		return `{${entries.map(([key, one]) => `${JSON.stringify(key)}:${sortedJson(one)}`).join(",")}}`;
-	}
-	return JSON.stringify(value);
-}
-
-const BOOTSTRAP = "window.__PLOVENT_BOOTSTRAP__=";
-
-/** The object after `window.__PLOVENT_BOOTSTRAP__=`, as JSON: its braces matched outside strings. */
-export function bootstrapOf(script: string): Json | null {
-	const start = script.indexOf(BOOTSTRAP);
-	if (start < 0) return null;
-	const from = start + BOOTSTRAP.length;
-	if (script[from] !== "{") return null;
-	let depth = 0;
-	let inString = false;
-	for (let at = from; at < script.length; at++) {
-		const char = script[at];
-		if (inString) {
-			if (char === "\\") at++;
-			else if (char === '"') inString = false;
-			continue;
-		}
-		if (char === '"') inString = true;
-		else if (char === "{") depth++;
-		else if (char === "}") {
-			depth--;
-			if (depth === 0) {
-				try {
-					const read = JSON.parse(script.slice(from, at + 1)) as unknown;
-					return read !== null && typeof read === "object" && !Array.isArray(read)
-						? (read as Json)
-						: null;
-				} catch {
-					return null;
-				}
-			}
-		}
-	}
-	return null;
-}
-
-/** What `html`, fetched from `base`, says to search engines. Its scripts are read, never run. */
-export function readPage(html: string, base: string): PageSignals {
-	const signals: PageSignals = {
-		title: null,
-		h1: null,
-		description: null,
-		canonical: null,
-		noindex: false,
-		structured: [],
-		bootstrap: null,
-	};
-	const walk = (node: Node) => {
-		if ("tagName" in node) {
-			const element = node;
-			switch (element.tagName) {
-				case "title":
-					signals.title ??= squeezed(textOf(element));
-					break;
-				case "h1":
-					signals.h1 ??= squeezed(textOf(element));
-					break;
-				case "meta": {
-					const name = (attr(element, "name") ?? "").toLowerCase();
-					const content = attr(element, "content") ?? "";
-					if (name === "description") signals.description ??= squeezed(content);
-					if ((name === "robots" || name === "googlebot") && /\b(noindex|none)\b/iu.test(content)) {
-						signals.noindex = true;
-					}
-					break;
-				}
-				case "link": {
-					const rel = (attr(element, "rel") ?? "").toLowerCase().split(/\s+/u);
-					const href = attr(element, "href");
-					if (rel.includes("canonical") && href !== null && signals.canonical === null) {
-						try {
-							const url = new URL(href.trim(), base);
-							url.hash = "";
-							signals.canonical = url.href;
-						} catch {
-							signals.canonical = href.trim();
-						}
-					}
-					break;
-				}
-				case "script": {
-					const type = (attr(element, "type") ?? "").toLowerCase().trim();
-					const text = textOf(element);
-					if (type === "application/ld+json") {
-						try {
-							signals.structured.push(sortedJson(JSON.parse(text)));
-						} catch {
-							signals.structured.push(squeezed(text));
-						}
-					} else if (signals.bootstrap === null && text.includes(BOOTSTRAP)) {
-						signals.bootstrap = bootstrapOf(text);
-					}
-					break;
-				}
-			}
-			// A template's content is not the page's.
-			if (element.tagName === "template") return;
-		}
-		if ("childNodes" in node) for (const child of node.childNodes) walk(child);
-	};
-	walk(parse(html));
-	return signals;
 }
 
 /** What the Worker's `Server-Timing` says of the page: its flags' way and its preview's. */

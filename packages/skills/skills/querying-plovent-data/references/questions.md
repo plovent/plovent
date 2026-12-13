@@ -342,6 +342,20 @@ AI Overview. Their clicks are already among the `overall` figures. A visit
 from an AI Overview looks like any other from Google, so no conversion is
 credited to it.
 
+### The site audit
+
+`site_audit` answers what Plovent's daily fetch of the project's own pages
+found, each page as last fetched in the last 7 days: each finding's
+`severity`, `fix` and up to 100 `urls` with a `detail`. Check `status`
+first: `no_site_hosts` means the project names no host of its own, which a
+person sets (`site_hosts`); `not_run` means no audit has fetched a page yet.
+`last_run` says when it ran and how many pages it fetched of those the
+sitemaps listed (`audit_pages_per_day` a day, 200 unless set), so a large
+site's pages are covered over several days: say so before calling a site
+clean. Ask `site_audit_page` with a `url` for one page's record. The audit
+reads pages, never visitors, and is no measure of traffic: pair a finding
+with `search_performance` for the page before saying it cost clicks.
+
 ## Limits
 
 | | Limit |

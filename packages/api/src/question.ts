@@ -170,6 +170,7 @@ import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts"
 import type { CrawlerReader } from "./crawlers.ts";
 import type { ServedReader, VitalsReader } from "./account-analytics.ts";
 import type { SearchReader } from "./searchperformance.ts";
+import type { AuditReader } from "./siteaudit.ts";
 import type { Scope } from "./scopes.ts";
 import { refuseRemovedRevenueKind, seriesCurrency, type TrendRates } from "./revenue.ts";
 import type { ProjectSettings } from "./settings.ts";
@@ -297,6 +298,12 @@ export interface Answering {
 	 * keeps none.
 	 */
 	search?: SearchReader;
+	/**
+	 * The project's daily site audit, its hosts, runs and tables, for
+	 * `site_audit` and `site_audit_page` (§5.72): absent where the
+	 * deployment runs none.
+	 */
+	audit?: AuditReader;
 }
 
 /**
@@ -338,6 +345,8 @@ const KINDS = new Set([
 	"web_served",
 	"search_performance",
 	"search_opportunities",
+	"site_audit",
+	"site_audit_page",
 	"attribution",
 	"heatmap",
 	"scroll_depth",
@@ -449,7 +458,9 @@ export type WholeQuestion = Exclude<
 			| "web_vitals"
 			| "web_served"
 			| "search_performance"
-			| "search_opportunities";
+			| "search_opportunities"
+			| "site_audit"
+			| "site_audit_page";
 	}
 >;
 

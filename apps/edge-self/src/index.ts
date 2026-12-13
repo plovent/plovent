@@ -75,6 +75,7 @@ import {
 	type Recordings,
 	recordingPageOf,
 	revenueEventNames,
+	siteAuditConfigOf,
 	surveyTasks,
 	sweepExports,
 	TokenDO,
@@ -178,6 +179,7 @@ import {
 	adReadWorkflow,
 	objectAds,
 } from "@plovent/warehouse/ads";
+import { objectSiteAudit } from "@plovent/warehouse/audit";
 import { objectSearchConsole } from "@plovent/warehouse/search";
 import {
 	type CapturedEvent,
@@ -3502,6 +3504,11 @@ const worker = {
 								fetch: (url: string, init?: RequestInit) => fetch(url, init),
 								namespace: WAREHOUSE_NAMESPACE,
 							},
+							// The daily site audit (§5.72): its runs in the same object, its rows in the catalog.
+							siteAudit: {
+								store: objectSiteAudit(env.ADS, project.id),
+								namespace: WAREHOUSE_NAMESPACE,
+							},
 						}
 					: {}),
 				...(env.LIBRARY ? { library: objectLibrary(env.LIBRARY, project.id) } : {}),
@@ -4228,6 +4235,34 @@ const worker = {
 						),
 				);
 			}
+		}
+
+		// The daily site audit (§5.72): each project's own hosts and pages a day given to its ad
+		// accounts object, which starts the day's run in the AD_READS Workflow from 04:00 UTC,
+		// once; a project naming no host is given none, and nothing runs.
+		const { ADS } = env;
+		if (ADS && FLAGS) {
+			ctx.waitUntil(
+				run
+					.part(
+						"site_audits",
+						Promise.all(
+							projects.map(async (project) => {
+								const config = await siteAuditConfigOf(
+									objectFlagStore(FLAGS, project.id),
+									(project.cloudflare_hosts ?? []).join(","),
+									controller.scheduledTime,
+								);
+								const ticked = await objectSiteAudit(ADS, project.id).tick(config);
+								if (ticked.started)
+									console.log("site audit started", project.id, ticked.started.id);
+							}),
+						),
+					)
+					.catch((error: unknown) => {
+						console.error("site audits not ticked", error instanceof Error ? error.name : "error");
+					}),
+			);
 		}
 
 		// Revenue analytics' exchange rates: yesterday's, once a day, the deployment's, kept by

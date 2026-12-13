@@ -3037,6 +3037,42 @@ export const SearchOpportunities = v.strictObject({
 	dry_run: v.optional(v.boolean()),
 });
 
+/**
+ * The daily site audit's findings (§5.72): what of the project's own pages
+ * Google would trip on, from those fetched these seven days and the
+ * sitemaps read last. Of pages, never visitors.
+ */
+export const SiteAudit = v.strictObject({
+	kind: v.literal("site_audit"),
+	host: v.optional(
+		v.pipe(
+			name(253),
+			v.description(
+				"One of the project's hosts: its pages and sitemaps alone. Every host unless said.",
+			),
+		),
+	),
+	severity: v.optional(
+		v.pipe(
+			v.picklist(["error", "warning", "info"]),
+			v.description("Only the findings of this severity. Every one unless said."),
+		),
+	),
+	dry_run: v.optional(v.boolean()),
+});
+
+/** One page's record in the daily site audit (§5.72): its latest fetch, its last 30 days, and what was found of it. */
+export const SiteAuditPage = v.strictObject({
+	kind: v.literal("site_audit_page"),
+	url: v.pipe(
+		v.string(),
+		v.url(),
+		v.maxLength(2000),
+		v.description("The page's address, as the site's sitemap lists it"),
+	),
+	dry_run: v.optional(v.boolean()),
+});
+
 export const Question = v.variant("kind", [
 	Trend,
 	Funnel,
@@ -3053,6 +3089,8 @@ export const Question = v.variant("kind", [
 	WebServed,
 	SearchPerformance,
 	SearchOpportunities,
+	SiteAudit,
+	SiteAuditPage,
 	Attribution,
 	Heatmap,
 	ScrollDepth,
@@ -3156,6 +3194,8 @@ export type WebVitalsQuestion = v.InferOutput<typeof WebVitals>;
 export type WebServedQuestion = v.InferOutput<typeof WebServed>;
 export type SearchPerformanceQuestion = v.InferOutput<typeof SearchPerformance>;
 export type SearchOpportunitiesQuestion = v.InferOutput<typeof SearchOpportunities>;
+export type SiteAuditQuestion = v.InferOutput<typeof SiteAudit>;
+export type SiteAuditPageQuestion = v.InferOutput<typeof SiteAuditPage>;
 export type AttributionQuestion = v.InferOutput<typeof Attribution>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
@@ -6533,6 +6573,12 @@ const SettingsFields = {
 			"The hosts the project's site is served on, the main one first, such as `www.example.com`: the only hosts the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on unasked, and offers the props editor. Empty unless set, and then the hosts the deployment's own configuration says the site is served on (`cloudflare_hosts` in `PROJECTS`, or `CLOUDFLARE_HOSTS`), where it names any; else the hosts the site's own server said it served a page on these 30 days (`site_hosts_learned`), so a site whose Worker or proxy counts its pages served needs nothing set; where none of them names one, nothing is fetched, and each of those answers 409 `no_site_host`. Set, it is the only list read: what was learned is then left out. Never read from the project's events: whoever holds its public token sends a page view naming any host. Set with full access (403 `agent_no_limits` for a limited credential)",
 		),
 	),
+	audit_pages_per_day: v.pipe(
+		int(1, 1000),
+		v.description(
+			"The page URLs the daily site audit fetches a day of the project's sitemaps (§5.72), those never fetched first, then the longest since: 200 unless set, at most 1,000. The audit runs only where the project has hosts of its own (`site_hosts_trusted`)",
+		),
+	),
 	autocapture_opt_out: v.pipe(
 		v.boolean(),
 		v.description(
@@ -7333,6 +7379,7 @@ export const ProjectSettingsRequest = v.pipe(
 		autocapture_exceptions_opt_in: v.optional(SettingsFields.autocapture_exceptions_opt_in),
 		source_map_hosts: v.optional(SettingsFields.source_map_hosts),
 		site_hosts: v.optional(SettingsFields.site_hosts),
+		audit_pages_per_day: v.optional(SettingsFields.audit_pages_per_day),
 		autocapture_opt_out: v.optional(SettingsFields.autocapture_opt_out),
 		base_currency: v.optional(SettingsFields.base_currency),
 		revenue_analytics: v.optional(SettingsFields.revenue_analytics),
@@ -8748,6 +8795,139 @@ export const SearchOpportunitiesAnswer = v.object({
 				}),
 			),
 			more: v.pipe(v.number(), v.description("Findings past `limit`, not answered")),
+		}),
+	),
+	meta: v.object({}),
+});
+
+const SiteAuditKnown = {
+	status: v.pipe(
+		v.picklist(["ok", "not_run", "no_site_hosts", "not_configured"]),
+		v.description(
+			"`not_run`: no audit has fetched a page yet; `no_site_hosts`: the project names no host of its own, so its site is not audited; `not_configured`: this deployment runs none",
+		),
+	),
+	detail: v.pipe(v.nullable(v.string()), v.description("Why there is nothing, and what to do")),
+	hosts: v.pipe(v.array(v.string()), v.description("The project's own hosts, the ones audited")),
+	hosts_source: v.pipe(
+		v.nullable(v.picklist(["site_hosts", "cloudflare_hosts", "learned"])),
+		v.description(
+			"What names them: the project's `site_hosts`, the deployment's, or those its site served",
+		),
+	),
+	pages_per_day: v.pipe(
+		v.nullable(v.number()),
+		v.description("The page URLs fetched a day: the project's `audit_pages_per_day`"),
+	),
+	last_run: v.pipe(
+		v.nullable(
+			v.object({
+				id: v.string(),
+				day: v.pipe(v.string(), v.description("The UTC day it ran for")),
+				status: v.picklist(["running", "completed", "failed"]),
+				started_at: v.string(),
+				finished_at: v.nullable(v.string()),
+				hosts: v.array(v.string()),
+				pages_per_day: v.number(),
+				read: v.pipe(
+					v.array(
+						v.object({
+							host: v.string(),
+							robots_status: v.nullable(v.number()),
+							sitemaps: v.number(),
+							listed: v.number(),
+						}),
+					),
+					v.description(
+						"Each host's robots.txt answer, the sitemaps read and the page URLs they listed",
+					),
+				),
+				off_host: v.pipe(
+					v.number(),
+					v.description("URLs the sitemaps listed on another host, never fetched"),
+				),
+				planned: v.number(),
+				fetched: v.number(),
+				requests: v.pipe(
+					v.number(),
+					v.description("Requests made to the site, redirects each one"),
+				),
+				error: v.nullable(v.object({ code: v.string(), message: v.string(), fix: v.string() })),
+			}),
+		),
+		v.description("The latest run, whatever its end"),
+	),
+};
+
+const SiteAuditFinding = v.object({
+	kind: v.pipe(
+		v.string(),
+		v.description(
+			"One of `not_ok`, `redirected`, `redirect_chain`, `noindex`, `canonical_elsewhere`, `robots_blocked`, `not_audited`, `title_missing`, `description_missing`, `duplicate_title`, `duplicate_description`, `jsonld_invalid`, `rich_result_missing`, `rich_result_retired`, `hreflang_no_return`, `sitemap_unreadable`, `sitemap_too_many_urls` or `sitemap_too_large`",
+		),
+	),
+	severity: v.picklist(["error", "warning", "info"]),
+	title: v.string(),
+	fix: v.pipe(v.string(), v.description("What to change")),
+});
+
+export const SiteAuditAnswer = v.object({
+	kind: v.literal("site_audit"),
+	results: v.nullable(
+		v.object({
+			...SiteAuditKnown,
+			days: v.pipe(
+				v.nullable(v.object({ from: v.string(), to: v.string() })),
+				v.description("The UTC days whose fetches were read, each page's latest kept"),
+			),
+			pages: v.pipe(v.number(), v.description("Pages fetched in those days")),
+			sitemaps: v.pipe(v.number(), v.description("Sitemaps read by the latest run")),
+			rich_results_read: v.pipe(
+				v.string(),
+				v.description("When Google's rich results' required properties were last read"),
+			),
+			findings: v.array(
+				v.object({
+					...SiteAuditFinding.entries,
+					count: v.pipe(v.number(), v.description("The URLs it was found of")),
+					urls: v.pipe(
+						v.array(v.object({ url: v.string(), detail: v.nullable(v.string()) })),
+						v.description("The first 100 of them"),
+					),
+				}),
+			),
+		}),
+	),
+	meta: v.object({}),
+});
+
+export const SiteAuditPageAnswer = v.object({
+	kind: v.literal("site_audit_page"),
+	results: v.nullable(
+		v.object({
+			...SiteAuditKnown,
+			url: v.string(),
+			record: v.pipe(
+				v.nullable(v.record(v.string(), v.unknown())),
+				v.description(
+					"Its latest row of `site_audit_pages` but `jsonld`: its status, redirects, robots and noindex, canonical, title, description, headings, JSON-LD types and errors, hreflang links and size",
+				),
+			),
+			history: v.pipe(
+				v.array(
+					v.object({
+						date: v.string(),
+						fetched_at: v.string(),
+						status: v.nullable(v.number()),
+						final_url: v.nullable(v.string()),
+						hops: v.number(),
+						noindex: v.boolean(),
+						error: v.nullable(v.string()),
+					}),
+				),
+				v.description("Each fetch of the last 30 days, the latest first"),
+			),
+			findings: v.array(v.object({ ...SiteAuditFinding.entries, detail: v.nullable(v.string()) })),
 		}),
 	),
 	meta: v.object({}),

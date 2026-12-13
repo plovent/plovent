@@ -613,6 +613,7 @@ import { type CrawlerDeps, crawlerReaderOf, type Fetcher } from "./crawlers.ts";
 import { type AiBotsExtras, askWebAiBots } from "./aibots.ts";
 import * as adsApi from "./ads.ts";
 import * as searchConsoleApi from "./searchconsole.ts";
+import * as siteAuditApi from "./siteaudit.ts";
 import {
 	agentRequestsReaderOf,
 	servedReaderOf,
@@ -1019,6 +1020,12 @@ export interface ApiOptions {
 	 * reaches Google. Without it, `/v0/search_console` says it is not set up.
 	 */
 	searchConsole?: searchConsoleApi.SearchDeps;
+	/**
+	 * The daily site audit (§5.72, `siteaudit.ts`): its runs and tables, kept in
+	 * the project's ad accounts object and run by the same Workflow. Without
+	 * it, `site_audit` says the deployment runs none.
+	 */
+	siteAudit?: siteAuditApi.SiteAuditDeps;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -1747,6 +1754,13 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			}
 			if (question.kind === "search_opportunities") {
 				return json(await askSearchOpportunities(question, asking));
+			}
+			// The daily site audit (§5.72): its findings worked out from the pages it fetched.
+			if (question.kind === "site_audit") {
+				return json(await siteAuditApi.askSiteAudit(question, asking));
+			}
+			if (question.kind === "site_audit_page") {
+				return json(await siteAuditApi.askSiteAuditPage(question, asking));
 			}
 			return json(await ask(question, asking));
 		},
@@ -5154,6 +5168,10 @@ export async function askSaved(
 	if (question.kind === "search_opportunities") {
 		throw invalid("invalid_value", "`search_opportunities` is asked, never saved", "kind");
 	}
+	// Its rows are the site audit's, read as they are now (§5.72).
+	if (question.kind === "site_audit" || question.kind === "site_audit_page") {
+		throw invalid("invalid_value", `\`${question.kind}\` is asked, never saved`, "kind");
+	}
 	const now = options.now ?? Date.now;
 	const meter = checkMeter(checking);
 	return heldToBudget(checking, async () =>
@@ -5412,6 +5430,13 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		served: servedReaderOf(env, options.crawlers ?? {}, now, projectOf(env)),
 		...(options.searchConsole
 			? { search: searchConsoleApi.searchReaderOf(options.searchConsole, projectOf(env)) }
+			: {}),
+		...(options.siteAudit
+			? {
+					audit: siteAuditApi.auditReaderOf(options.siteAudit, projectOf(env), () =>
+						siteAuditApi.siteAuditSetting(options.flags, env.CLOUDFLARE_HOSTS, now()),
+					),
+				}
 			: {}),
 		firstEvent: (events) =>
 			firstEventOf(engine, engineKey(env, options), now(), events, {
@@ -5746,6 +5771,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			ad_accounts: options.ads !== undefined,
 			// Search Console (§5.72): kept in the same object, read by the same Workflow.
 			search_console: options.searchConsole !== undefined,
+			// The daily site audit (§5.72): the same object and Workflow, wherever questions are.
+			site_audit: query && options.siteAudit !== undefined,
 			// Forms (§5.65): the FORMS object bound.
 			forms: options.forms !== undefined,
 			exports: query && hasParser() && options.exports !== undefined,
@@ -6594,17 +6621,18 @@ function viewsAsked(a: Asked): ViewsAsked {
 /**
  * The synced tables SQL may read: none of imports' where they are parked
  * (§3.12); the ad accounts' tables always, as the loop's (§5.64), and
- * Search Console's (§5.72).
+ * Search Console's and the site audit's (§5.72).
  */
 async function syncedTablesOf(a: Asked): Promise<WarehouseTableRef[]> {
-	const [synced, ads, search] = await Promise.all([
+	const [synced, ads, search, audit] = await Promise.all([
 		offers(a.options.products, "warehouse")
 			? warehouse.sqlTables(a.options.warehouse)
 			: Promise.resolve([]),
 		adsApi.adSqlTables(a.options.ads, projectOf(a.env)),
 		searchConsoleApi.searchSqlTables(a.options.searchConsole, projectOf(a.env)),
+		siteAuditApi.auditSqlTables(a.options.siteAudit, projectOf(a.env)),
 	]);
-	return [...synced, ...ads, ...search];
+	return [...synced, ...ads, ...search, ...audit];
 }
 
 /** `exchange_rate` and the revenue views SQL may read: none where revenue analytics is parked (§3.12). */

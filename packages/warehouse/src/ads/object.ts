@@ -5,11 +5,16 @@
  * (`AD_READS`, `workflow.ts`) the object starts, with the run's id as the
  * instance's, which reports back here. The project's Search Console
  * connections (API.md §5.72, `../search/`) are kept here too, a kind of
- * their own in the same SQLite, read by the same Workflow and alarm.
+ * their own in the same SQLite, read by the same Workflow and alarm; and
+ * its daily site audit (§5.72, `../audit/`), started by the hourly cron's
+ * call and run by the same Workflow.
  */
 
 import { objectSql, uuidT } from "@plovent/schema";
 import { DurableObject } from "cloudflare:workers";
+import { type AuditListed, SiteAudits } from "../audit/object.ts";
+import type { AuditTableKind } from "../audit/tables.ts";
+import type { AuditConfig, AuditRunOutcome } from "../audit/types.ts";
 import type { Sql } from "../store.ts";
 import {
 	type NewSearchConnection,
@@ -440,6 +445,7 @@ export interface AdsEnv {
 export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	private work: AdAccounts | null = null;
 	private searchWork: SearchConsoles | null = null;
+	private auditWork: SiteAudits | null = null;
 
 	private accounts(project?: string): AdAccounts {
 		if (this.work) return this.work;
@@ -467,7 +473,14 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 		};
 		this.work = new AdAccounts(sql as unknown as Sql, name, starter);
 		this.searchWork = new SearchConsoles(sql as unknown as Sql, name, starter);
+		this.auditWork = new SiteAudits(sql as unknown as Sql, name, starter);
 		return this.work;
+	}
+
+	/** The project's daily site audit, over the same SQLite (§5.72). */
+	private audits(project?: string): SiteAudits {
+		this.accounts(project);
+		return this.auditWork as SiteAudits;
 	}
 
 	/** The project's Search Console connections, over the same SQLite (§5.72). */
@@ -611,6 +624,42 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	}
 	async searchTablesMade(project: string, kinds: SearchTableKind[]) {
 		this.searches(project).tablesMade(kinds);
+	}
+
+	// ---- The site audit (§5.72) ---------------------------------------------------
+
+	async auditTick(project: string, config: AuditConfig | null) {
+		return this.audits(project).tick(config);
+	}
+	async auditRuns(project: string, limit?: number) {
+		return this.audits(project).state.runs(limit);
+	}
+	async auditTables(project: string) {
+		return [...this.audits(project).state.tablesMade()];
+	}
+	async auditStartRun(project: string, runId: string) {
+		return this.audits(project).startRun(runId);
+	}
+	async auditActive(project: string, runId: string) {
+		return this.audits(project).active(runId);
+	}
+	async auditListed(project: string, runId: string, listed: AuditListed) {
+		return this.audits(project).listed(runId, listed);
+	}
+	async auditFetched(
+		project: string,
+		runId: string,
+		step: number,
+		urls: string[],
+		requests: number,
+	) {
+		this.audits(project).fetched(runId, step, urls, requests);
+	}
+	async auditFinishRun(project: string, runId: string, outcome: AuditRunOutcome) {
+		return this.audits(project).finishRun(runId, outcome);
+	}
+	async auditTablesMade(project: string, kinds: AuditTableKind[]) {
+		this.audits(project).tablesMade(kinds);
 	}
 }
 

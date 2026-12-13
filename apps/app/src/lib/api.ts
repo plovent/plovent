@@ -112,6 +112,10 @@ import type {
 	SearchPerformanceAnswer,
 	SearchOpportunities,
 	SearchOpportunitiesAnswer,
+	SiteAudit,
+	SiteAuditAnswer,
+	SiteAuditPage,
+	SiteAuditPageAnswer,
 } from "@plovent/api/schema";
 import type { AdAccount } from "@plovent/api/ad-accounts";
 import type { COMPONENTS as SearchConsoleSchemas } from "@plovent/api/search-console";
@@ -187,6 +191,8 @@ interface Questions {
 		v.InferInput<typeof SearchOpportunities>,
 		v.InferOutput<typeof SearchOpportunitiesAnswer>,
 	];
+	site_audit: [v.InferInput<typeof SiteAudit>, v.InferOutput<typeof SiteAuditAnswer>];
+	site_audit_page: [v.InferInput<typeof SiteAuditPage>, v.InferOutput<typeof SiteAuditPageAnswer>];
 	attribution: [v.InferInput<typeof Attribution>, v.InferOutput<typeof AttributionAnswer>];
 	events: [v.InferInput<typeof Events>, v.InferOutput<typeof EventsAnswer>];
 	persons: [v.InferInput<typeof Persons>, v.InferOutput<typeof PersonsAnswer>];
