@@ -6,8 +6,9 @@
  * picked as a file and never shown again; their search types changed, a read
  * started now, tested again, paused, or disconnected with their tables kept.
  * Bing Webmaster Tools' keys the same (`bing.tsx`). IndexNow turned on or
- * off, its key files and the site audit's last post (`indexnow.tsx`). Ad accounts are listed:
- * they are connected with the API.
+ * off, its key files and the site audit's last post (`indexnow.tsx`). AI engines' keys, each
+ * the owner's own, the market, brand and day's cap, and a run now (`ai-engines.tsx`). Ad
+ * accounts are listed: they are connected with the API.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -45,6 +46,7 @@ import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { adAccounts, searchConnections } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { formatSearchDay } from "../search/search.ts";
+import { AiEngines } from "./ai-engines.tsx";
 import { BingWebmaster } from "./bing.tsx";
 import { IndexNow } from "./indexnow.tsx";
 
@@ -95,7 +97,7 @@ export function Connections() {
 		<>
 			<PageHeader
 				title="Connections"
-				description="Where Plovent reads your site's data from beyond its own visits: Google Search Console and Bing Webmaster Tools, and ad accounts through the API."
+				description="Where Plovent reads your site's data from beyond its own visits: Google Search Console and Bing Webmaster Tools, the AI engines asked whether they cite you, and ad accounts through the API."
 			/>
 			<PageBody>
 				<Card title="Google Search Console" wide>
@@ -111,6 +113,11 @@ export function Connections() {
 				<Card title="IndexNow" wide>
 					<Asked fallback={<Placeholder height="list" />}>
 						<IndexNow />
+					</Asked>
+				</Card>
+				<Card title="AI engines" wide>
+					<Asked fallback={<Placeholder height="list" />}>
+						<AiEngines />
 					</Asked>
 				</Card>
 				<Card title="Ad accounts" wide>

@@ -49,6 +49,8 @@ import {
 	listSearchConnections,
 	listBingConnections,
 	indexNowState,
+	aiVisibilityState,
+	listAiPrompts,
 	getSlotForm,
 	listSlotCatalogue,
 	listSlotDrafts,
@@ -524,6 +526,22 @@ export const bingConnections = (project: string) =>
 	queryOptions({
 		queryKey: ["bing-webmaster", project],
 		queryFn: ({ signal }) => listBingConnections(project, signal),
+		staleTime: 60_000,
+	});
+
+/** The project's AI visibility: its engines, settings and runs, or null where the deployment runs none. */
+export const aiVisibility = (project: string) =>
+	queryOptions({
+		queryKey: ["ai-visibility", project],
+		queryFn: ({ signal }) => aiVisibilityState(project, signal),
+		staleTime: 60_000,
+	});
+
+/** AI visibility's prompts, or null where the deployment keeps none. */
+export const aiPrompts = (project: string, archived = false) =>
+	queryOptions({
+		queryKey: ["ai-visibility", project, "prompts", archived],
+		queryFn: ({ signal }) => listAiPrompts(project, archived, signal),
 		staleTime: 60_000,
 	});
 

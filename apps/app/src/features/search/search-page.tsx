@@ -16,7 +16,9 @@
  * pages (`site-audit.tsx`), and the Crawlers tab what search crawlers got
  * from the site's own Worker and the pages people found missing
  * (`crawlers.tsx`, §5.49), and the Bing tab Bing Webmaster Tools' weekly
- * figures (`bing.tsx`), each shown whether or not a property is connected.
+ * figures (`bing.tsx`), and the AI visibility tab whether answer engines
+ * cite the site (`ai-visibility.tsx`), each shown whether or not a property
+ * is connected.
  */
 
 import { Input } from "@cloudflare/kumo/components/input";
@@ -40,11 +42,13 @@ import { answer, discovery, eventNames, searchConnections } from "../../lib/quer
 import { useProject, useRange } from "../../lib/search.ts";
 import { MODELS } from "../attribution/question.ts";
 import { PerformanceTable, Withheld } from "./performance-table.tsx";
+import { AiVisibility } from "./ai-visibility.tsx";
 import { Bing } from "./bing.tsx";
 import { Crawlers } from "./crawlers.tsx";
 import { SiteAudit } from "./site-audit.tsx";
 import {
 	AI_NOTE,
+	AI_VISIBILITY_TAB,
 	AUDIT_TAB,
 	BING_TAB,
 	CRAWLERS_TAB,
@@ -141,6 +145,14 @@ function Searched() {
 						</Asked>
 					</Card>
 				)}
+				{/* Answer engines are asked with the owner's own keys: no property needed. */}
+				{deployment.features.ai_visibility && (
+					<Card title="AI visibility" wide>
+						<Asked fallback={<Placeholder height="list" />}>
+							<AiVisibility />
+						</Asked>
+					</Card>
+				)}
 			</>
 		);
 	}
@@ -150,7 +162,8 @@ function Searched() {
 	const ownTab =
 		search.tab === AUDIT_TAB.value ||
 		search.tab === CRAWLERS_TAB.value ||
-		search.tab === BING_TAB.value;
+		search.tab === BING_TAB.value ||
+		search.tab === AI_VISIBILITY_TAB.value;
 	return (
 		<>
 			{connections.length > 1 && !ownTab && (
@@ -185,6 +198,7 @@ function Searched() {
 				audit={deployment.features.site_audit === true}
 				crawls={deployment.features.crawls === true}
 				bing={deployment.features.bing_webmaster === true}
+				aiVisibility={deployment.features.ai_visibility === true}
 			/>
 			<Opened property={property} search={search} set={set} />
 		</>
@@ -248,6 +262,7 @@ function Breakdown({
 	audit,
 	crawls,
 	bing,
+	aiVisibility,
 }: {
 	property: string | undefined;
 	search: SearchPageSearch;
@@ -258,6 +273,8 @@ function Breakdown({
 	crawls: boolean;
 	/** Whether the deployment keeps Bing Webmaster Tools connections: its tab shown. */
 	bing: boolean;
+	/** Whether the deployment runs AI visibility's checks: its tab shown. */
+	aiVisibility: boolean;
 }) {
 	const { stale } = useRange();
 	const chosen: SearchPageTab = search.tab ?? "query";
@@ -269,6 +286,7 @@ function Breakdown({
 				...(audit ? [AUDIT_TAB] : []),
 				...(crawls ? [CRAWLERS_TAB] : []),
 				...(bing ? [BING_TAB] : []),
+				...(aiVisibility ? [AI_VISIBILITY_TAB] : []),
 			]}
 			value={chosen}
 			onChange={(next) => {
@@ -321,6 +339,22 @@ function Breakdown({
 					<Nothing
 						title="Bing isn't read here"
 						description="This deployment keeps no Bing Webmaster Tools connection: it needs the ADS object and the AD_READS Workflow."
+					/>
+				)}
+			</Card>
+		);
+	}
+	if (chosen === AI_VISIBILITY_TAB.value) {
+		return (
+			<Card title="AI visibility" wide stale={stale} aside={tabs}>
+				{aiVisibility ? (
+					<Asked fallback={<Placeholder height="list" />}>
+						<AiVisibility />
+					</Asked>
+				) : (
+					<Nothing
+						title="AI visibility isn't run here"
+						description="This deployment runs no AI visibility checks: they need the ADS object, the AD_READS Workflow and R2 SQL."
 					/>
 				)}
 			</Card>

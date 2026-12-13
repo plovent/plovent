@@ -10,7 +10,10 @@
  * same: one connected with its key and sites, the key never shown again,
  * its sites read now, tested, changed, and disconnected once confirmed.
  * IndexNow turned on, its key files linked, and a 403 said as the key file
- * not reachable yet.
+ * not reachable yet. AI engines: what is sent where said before any key,
+ * a key given once and never shown, DataForSEO's as a login, an engine
+ * turned off, a provider paused, the cap and market saved, a run started,
+ * and a key removed once confirmed.
  */
 
 import { act } from "react";
@@ -480,4 +483,160 @@ test("turns IndexNow on, shows its key files, and says a 403 as the key file not
 	expect(app.host.textContent).toContain("3 pages of www.example.com, answered 403");
 	expect(app.host.textContent).toContain("3 pages wait for the next post");
 	expect(app.host.textContent).toContain("Key file not reachable");
+});
+
+// ---- AI engines ---------------------------------------------------------------------------
+
+const AI_KEY = "sk-ant-api-key-0123456789abcdef";
+
+const aiProvider = (provider: string, more: object = {}) => ({
+	provider,
+	label: provider === "anthropic" ? "Anthropic" : "DataForSEO",
+	credential: { kind: "api_key", hint: "…cdef" },
+	engines: provider === "anthropic" ? ["claude-web-search"] : ["chatgpt-app", "google-ai-overview"],
+	model: null,
+	status: "active",
+	problem: null,
+	created_at: Date.parse("2026-12-01T09:00:00Z"),
+	created_by: "oauth:me",
+	updated_at: Date.parse("2026-12-01T09:00:00Z"),
+	last_check_at: null,
+	...more,
+});
+
+const AI_ENGINES = [
+	["claude-web-search", "anthropic", "Claude with web search", 0.083],
+	["chatgpt-app", "dataforseo", "ChatGPT app", 0.004],
+	["google-ai-overview", "dataforseo", "Google AI Overview", 0.002],
+].map(([engine, provider, label, usd]) => ({
+	engine,
+	provider,
+	label,
+	model: "claude-opus-5-5",
+	model_settable: provider === "anthropic",
+	measured_usd: usd,
+	on: false,
+}));
+
+/** A stand-in that keeps AI visibility's keys alone: every other connection not set up. */
+function aiApi(start: Array<ReturnType<typeof aiProvider>> = []) {
+	let kept = start;
+	const state = () => ({
+		status: kept.length > 0 ? "on" : "no_engines",
+		notice:
+			"Each prompt's text, with the country and language, goes to the providers whose keys you give, billed to your own accounts.",
+		settings: { prompts: 25, daily_usd: 1, brand: null, country: "US", language: "en" },
+		providers: kept,
+		engines: AI_ENGINES,
+		today: { day: "2026-12-14", spent_usd: 0.25, calls: 3 },
+		prompts: { active: 2, cap: 25 },
+		runs: [],
+		table: null,
+	});
+	return (sent: Sent) => {
+		if (sent.path === "/project/settings" && sent.method === "PATCH") return Response.json({});
+		if (!sent.path.startsWith("/ai_visibility")) return undefined;
+		if (sent.path === "/ai_visibility") return Response.json(state());
+		if (sent.path === "/ai_visibility/run")
+			return Response.json({ run: { id: "aiv_1", status: "running" } }, { status: 202 });
+		const provider = sent.path.split("/")[3] ?? "";
+		if (sent.method === "POST") {
+			const made = aiProvider(provider, {
+				credential: { kind: provider === "dataforseo" ? "login" : "api_key", hint: "…cdef" },
+			});
+			kept = [...kept.filter((one) => one.provider !== provider), made];
+			return Response.json({ provider: made }, { status: 201 });
+		}
+		const one = kept.find((each) => each.provider === provider);
+		if (!one) return undefined;
+		if (sent.method === "PATCH") {
+			const change = sent.body as { engines?: string[]; paused?: boolean };
+			const changed = {
+				...one,
+				...(change.engines ? { engines: change.engines } : {}),
+				...(change.paused !== undefined ? { status: change.paused ? "paused" : "active" } : {}),
+			};
+			kept = kept.map((each) => (each.provider === provider ? changed : each));
+			return Response.json({ provider: changed });
+		}
+		if (sent.method === "DELETE") {
+			kept = kept.filter((each) => each.provider !== provider);
+			return Response.json({ provider: one });
+		}
+		return undefined;
+	};
+}
+
+test("says prompt text goes to the providers, gives a key once and never shows it, and DataForSEO's as a login", async () => {
+	const app = await renderApp("/connections", aiApi(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Give a key") ?? false);
+	expect(app.host.textContent).toContain("No engine's key given");
+	expect(app.host.textContent).toContain("billed to your own accounts");
+	expect(app.host.textContent).toContain("Today: $0.25 of $1.00 spent, 3 calls");
+	expect(button("Give key").disabled).toBe(true);
+	type(field("API key") as HTMLInputElement, AI_KEY);
+	await click(button("Give key"));
+	await until(() => changes(app.sent).length > 0);
+	expect(changes(app.sent)).toEqual([
+		{
+			method: "POST",
+			path: "/ai_visibility/engines/anthropic",
+			project: "shop",
+			body: { credentials: { api_key: AI_KEY } },
+		},
+	]);
+	await until(() => app.host.textContent?.includes("Key …cdef") ?? false);
+	expect(document.body.innerHTML).not.toContain(AI_KEY);
+	expect((field("API key") as HTMLInputElement).value).toBe("");
+	await click(button("DataForSEO"));
+	type(field("API login") as HTMLInputElement, "owner@example.com");
+	type(field("API password") as HTMLInputElement, "dfs-password-123");
+	await click(button("Give key"));
+	await until(() => changes(app.sent).length > 1);
+	expect(changes(app.sent)[1]).toMatchObject({
+		path: "/ai_visibility/engines/dataforseo",
+		body: { credentials: { login: "owner@example.com", password: "dfs-password-123" } },
+	});
+	expect(document.body.innerHTML).not.toContain("dfs-password-123");
+});
+
+test("turns an engine off, pauses a provider, saves the cap and market, runs now, and removes a key only once confirmed", async () => {
+	const app = await renderApp("/connections", aiApi([aiProvider("dataforseo")]), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Run now") ?? false);
+	const overview = [...document.body.querySelectorAll("label")].find((one) =>
+		one.textContent?.startsWith("Google AI Overview"),
+	);
+	const box = overview?.querySelector('[role="checkbox"], input') as HTMLElement;
+	await click(box);
+	await until(() => changes(app.sent).length > 0);
+	await click(button("Pause"));
+	type(field("Day's cap") as HTMLInputElement, "2.5");
+	type(field("Country") as HTMLInputElement, "de");
+	await click(button("Save settings"));
+	await click(button("Run now"));
+	await until(() => app.host.textContent?.includes("Running") ?? false);
+	await click(button("Remove"));
+	await click(button("Keep"));
+	await click(button("Remove"));
+	await click(button("Remove DataForSEO's key"));
+	await until(() => changes(app.sent).some((one) => one.method === "DELETE"));
+	expect(changes(app.sent).map((one) => [one.method, one.path, one.body])).toEqual([
+		["PATCH", "/ai_visibility/engines/dataforseo", { engines: ["chatgpt-app"] }],
+		["PATCH", "/ai_visibility/engines/dataforseo", { paused: true }],
+		[
+			"PATCH",
+			"/project/settings",
+			{
+				ai_visibility_daily_usd: 2.5,
+				ai_visibility_prompts: 25,
+				ai_visibility_brand: null,
+				ai_visibility_country: "DE",
+				ai_visibility_language: "en",
+			},
+		],
+		["POST", "/ai_visibility/run", {}],
+		["DELETE", "/ai_visibility/engines/dataforseo", null],
+	]);
 });

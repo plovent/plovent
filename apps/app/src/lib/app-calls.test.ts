@@ -27,6 +27,10 @@ const SAMPLES: Record<string, string> = {
 	"encodeURIComponent(connection)": "scc_0192f3a0000070008000000000000001",
 	// A Bing Webmaster Tools connection (§5.72).
 	"encodeURIComponent(bing)": "bwc_0192f3a0000070008000000000000001",
+	// An AI engine's provider (§5.72).
+	provider: "anthropic",
+	// An AI visibility prompt (§5.72).
+	"encodeURIComponent(prompt)": "0192f3a0-0000-7000-8000-000000000002",
 };
 
 interface Found {

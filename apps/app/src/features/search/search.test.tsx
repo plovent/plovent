@@ -16,7 +16,10 @@
  * tab: what search crawlers got and the pages people found missing, its
  * findings first. And the Bing tab: Bing Webmaster Tools' weekly figures by
  * query or page, Bing's own position, the note on its weeks, and the tab
- * shown with no property connected.
+ * shown with no property connected. And the AI visibility tab: each
+ * engine's citation rate, each prompt's latest answers, the site's cited
+ * pages beside the visits assistants sent them, the other domains cited,
+ * and prompts added and archived.
  */
 
 import { act } from "react";
@@ -384,7 +387,10 @@ function api(
 			if (asked.kind === "bing_performance") {
 				return Response.json(bingAnswer(sent.body as { dimension?: string }, options.bing));
 			}
+			if (asked.kind === "ai_visibility") return Response.json(aiVisibilityAnswer());
 		}
+		const prompts = aiPromptsAnswer(sent);
+		if (prompts) return prompts;
 		if (sent.path === "/search_console") {
 			return Response.json({ results: connected ? [CONNECTION] : [], tables: [] });
 		}
@@ -951,4 +957,144 @@ test("the Bing tab is shown with no property connected, says where to connect a 
 	unmount = without.unmount;
 	await until(() => without.host.textContent?.includes("Performance") ?? false);
 	expect(without.host.textContent).not.toContain("Bing");
+});
+
+// ---- AI visibility ------------------------------------------------------------------------
+
+const rate = (checks: number, cited: number, brand = 0) => ({
+	checks,
+	answered: checks,
+	failed: 0,
+	cited,
+	brand_named: brand,
+	citation_rate: checks ? cited / checks : null,
+	brand_rate: checks ? brand / checks : null,
+});
+
+/** What `ai_visibility` answers: two engines over a week, one prompt, one page cited. */
+function aiVisibilityAnswer() {
+	return {
+		kind: "ai_visibility",
+		results: {
+			status: "ok",
+			detail: null,
+			days: { from: "2026-12-07", to: "2026-12-14" },
+			totals: { ...rate(8, 2, 1), cost_usd: 0.35 },
+			engines: [
+				{
+					engine: "perplexity-api",
+					label: "Perplexity Sonar",
+					...rate(4, 2, 1),
+					cost_usd: 0.02,
+					mean_position: 1.5,
+				},
+				{
+					engine: "claude-web-search",
+					label: "Claude with web search",
+					...rate(4, 0),
+					cost_usd: 0.33,
+					mean_position: null,
+				},
+			],
+			daily: [{ date: "2026-12-14", engine: "perplexity-api", ...rate(1, 1) }],
+			prompts: [
+				{
+					prompt_id: "p1",
+					prompt: "best boots for hiking",
+					...rate(8, 2, 1),
+					last_checked: "2026-12-14",
+					latest: { "perplexity-api": true, "claude-web-search": false },
+				},
+			],
+			domains: [{ host: "rei.com", answers: 6 }],
+			pages: [
+				{
+					url: "https://example.com/boots",
+					host: "example.com",
+					path: "/boots",
+					answers: 2,
+					engines: ["perplexity-api"],
+					best_position: 1,
+					ai_sessions: 17,
+					search_crawls: 4,
+				},
+			],
+			table: "aiv_checks",
+		},
+		meta: { window: { from: "2026-12-07T00:00:00Z", to: "2026-12-14T00:00:00Z" }, timezone: "UTC" },
+	};
+}
+
+/** AI visibility's prompts: one active, added to and archived from. */
+function aiPromptsAnswer(sent: Sent) {
+	if (!sent.path.startsWith("/ai_visibility/prompts")) return undefined;
+	const prompt = (id: string, text: string, archived = false) => ({
+		id,
+		text,
+		archived,
+		agent_made: false,
+		created_at: 0,
+		created_by: "oauth:me",
+		updated_at: 0,
+		last_checked_at: null,
+	});
+	if (sent.method === "POST") {
+		return Response.json(
+			{ prompt: prompt("p2", (sent.body as { text: string }).text) },
+			{ status: 201 },
+		);
+	}
+	if (sent.method === "PATCH") return Response.json({ prompt: prompt("p1", "x", true) });
+	return Response.json({ results: [prompt("p1", "best boots for hiking")], active: 1, cap: 25 });
+}
+
+const AI_SEEN = { ...HAS, features: { search_console: true, ai_visibility: true } };
+
+test("the AI visibility tab shows each engine's citation rate, each prompt's latest answers, and the site's cited pages beside their AI visits", async () => {
+	const app = await renderApp("/search?tab=ai_visibility", api(), AI_SEEN);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Perplexity Sonar") ?? false);
+	expect(app.sent.map((one) => one.body)).toContainEqual({
+		kind: "ai_visibility",
+		window: { from: "-7d" },
+	});
+	expect(searchQuestions(app.sent)).toEqual([]);
+	const text = app.host.textContent ?? "";
+	expect(text).toContain("Citation rate");
+	expect(text).toContain("25%");
+	expect(text).toContain("50%");
+	expect(text).toContain("Perplexity Sonar: cited");
+	expect(text).toContain("Claude with web search: not cited");
+	expect(text).toContain("example.com/boots");
+	expect(text).toContain("17");
+	expect(text).toContain("rei.com");
+	expect(text).toContain("Prompts: 1 of 25 active");
+	expect(text).toContain("billed to your own accounts");
+	type(
+		[...document.body.querySelectorAll("input")].find((one) =>
+			one.placeholder?.startsWith("best privacy"),
+		) as HTMLInputElement,
+		"boots that last",
+	);
+	await click(button("Add"));
+	await until(() =>
+		app.sent.some((one) => one.method === "POST" && one.path === "/ai_visibility/prompts"),
+	);
+	await click(button("Archive"));
+	await until(() => app.sent.some((one) => one.method === "PATCH"));
+	expect(
+		app.sent
+			.filter((one) => one.path.startsWith("/ai_visibility/prompts") && one.method !== "GET")
+			.map((one) => [one.method, one.path, one.body]),
+	).toEqual([
+		["POST", "/ai_visibility/prompts", { text: "boots that last" }],
+		["PATCH", "/ai_visibility/prompts/p1", { archived: true }],
+	]);
+});
+
+test("the AI visibility tab is not offered where the deployment runs none", async () => {
+	const app = await renderApp("/search", api(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Performance") ?? false);
+	expect(app.host.textContent).not.toContain("AI visibility");
 });

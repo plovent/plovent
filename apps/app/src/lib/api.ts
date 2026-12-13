@@ -102,6 +102,8 @@ import type {
 	AttributionAnswer,
 	BingPerformance,
 	BingPerformanceAnswer,
+	AiVisibility,
+	AiVisibilityAnswer,
 	WebServed,
 	Crawls,
 	CrawlsAnswer,
@@ -122,6 +124,7 @@ import type {
 	SiteAuditPageAnswer,
 } from "@plovent/api/schema";
 import type { AdAccount } from "@plovent/api/ad-accounts";
+import type { COMPONENTS as AiVisibilitySchemas } from "@plovent/api/ai-visibility";
 import type { COMPONENTS as BingSchemas } from "@plovent/api/bing-webmaster";
 import type { COMPONENTS as IndexNowSchemas } from "@plovent/api/indexnow";
 import type { COMPONENTS as SearchConsoleSchemas } from "@plovent/api/search-console";
@@ -204,6 +207,7 @@ interface Questions {
 		v.InferInput<typeof BingPerformance>,
 		v.InferOutput<typeof BingPerformanceAnswer>,
 	];
+	ai_visibility: [v.InferInput<typeof AiVisibility>, v.InferOutput<typeof AiVisibilityAnswer>];
 	attribution: [v.InferInput<typeof Attribution>, v.InferOutput<typeof AttributionAnswer>];
 	events: [v.InferInput<typeof Events>, v.InferOutput<typeof EventsAnswer>];
 	persons: [v.InferInput<typeof Persons>, v.InferOutput<typeof PersonsAnswer>];
@@ -901,6 +905,78 @@ export const removeBingWebmaster = (project: string, bing: string) =>
 		project,
 		method: "DELETE",
 	});
+
+export type AiVisibilityState = v.InferOutput<typeof AiVisibilitySchemas.AiVisibilityStatus>;
+export type AiProviderKey = v.InferOutput<typeof AiVisibilitySchemas.AiVisibilityProvider>;
+export type AiEngineConnect = v.InferInput<typeof AiVisibilitySchemas.ConnectAiEngine>;
+export type AiEngineChange = v.InferInput<typeof AiVisibilitySchemas.ChangeAiEngine>;
+export type AiPrompts = v.InferOutput<typeof AiVisibilitySchemas.AiVisibilityPrompts>;
+export type AiPromptOne = v.InferOutput<typeof AiVisibilitySchemas.AiVisibilityPrompt>;
+export type AiRunStarted = v.InferOutput<typeof AiVisibilitySchemas.AiVisibilityRunStarted>;
+export type AiProviderId = AiVisibilityState["providers"][number]["provider"];
+
+/** The project's AI visibility (API.md §5.72): its engines, settings and runs; null where the deployment runs none. */
+export const aiVisibilityState = (project: string, signal?: AbortSignal) =>
+	unlessMissing(call<AiVisibilityState>("/ai_visibility", { project, signal }));
+
+/** A provider's key given: sealed on the deployment, never said back. */
+export const connectAiEngine = (
+	project: string,
+	provider: AiProviderId,
+	connect: AiEngineConnect,
+) => call<AiProviderKey>(`/ai_visibility/engines/${provider}`, { project, body: connect });
+
+/** A provider's engines, model or pause changed, or a new key given. */
+export const changeAiEngine = (project: string, provider: AiProviderId, change: AiEngineChange) =>
+	call<AiProviderKey>(`/ai_visibility/engines/${provider}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
+
+/** A provider's key removed: its engines asked no more. */
+export const removeAiEngine = (project: string, provider: AiProviderId) =>
+	call<AiProviderKey>(`/ai_visibility/engines/${provider}`, { project, method: "DELETE" });
+
+/** AI visibility's checks run now, within the day's cap. */
+export const runAiVisibility = (project: string) =>
+	call<AiRunStarted>("/ai_visibility/run", { project, body: {} });
+
+/** AI visibility's prompts, the archived too where asked; null where the deployment keeps none. */
+export const listAiPrompts = (project: string, archived: boolean, signal?: AbortSignal) =>
+	unlessMissing(
+		call<AiPrompts>(`/ai_visibility/prompts?archived=${archived}`, {
+			project,
+			signal,
+		}),
+	);
+
+/** A prompt added, within the project's cap. */
+export const addAiPrompt = (project: string, text: string) =>
+	call<AiPromptOne>("/ai_visibility/prompts", { project, body: { text } });
+
+/** A prompt archived, or brought back within the cap. */
+export const archiveAiPrompt = (project: string, prompt: string, archived: boolean) =>
+	call<AiPromptOne>(`/ai_visibility/prompts/${encodeURIComponent(prompt)}`, {
+		project,
+		body: { archived },
+		method: "PATCH",
+	});
+
+/** AI visibility's settings: the day's cap, the prompts active at most, brand and market. */
+export const changeAiVisibilitySettings = (
+	project: string,
+	change: Partial<
+		Record<
+			| "ai_visibility_prompts"
+			| "ai_visibility_daily_usd"
+			| "ai_visibility_brand"
+			| "ai_visibility_country"
+			| "ai_visibility_language",
+			string | number | null
+		>
+	>,
+) => call<Settings>("/project/settings", { project, body: change, method: "PATCH" });
 
 export type IndexNow = v.InferOutput<typeof IndexNowSchemas.IndexNowAnswer>;
 export type IndexNowPost = v.InferOutput<typeof IndexNowSchemas.IndexNowPost>;

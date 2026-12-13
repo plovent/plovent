@@ -37,11 +37,14 @@ export const AUDIT_TAB = { value: "audit", label: "Site audit" } as const;
 export const CRAWLERS_TAB = { value: "crawlers", label: "Crawlers" } as const;
 /** And the Bing tab: Bing Webmaster Tools' weekly figures (`bing.tsx`), no Search Console needed. */
 export const BING_TAB = { value: "bing", label: "Bing" } as const;
+/** And the AI visibility tab: whether answer engines cite the site (`ai-visibility.tsx`), no Search Console needed. */
+export const AI_VISIBILITY_TAB = { value: "ai_visibility", label: "AI visibility" } as const;
 export type SearchPageTab =
 	| SearchTab
 	| typeof AUDIT_TAB.value
 	| typeof CRAWLERS_TAB.value
-	| typeof BING_TAB.value;
+	| typeof BING_TAB.value
+	| typeof AI_VISIBILITY_TAB.value;
 
 const text = (max: number) =>
 	v.fallback(v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(max))), undefined);
@@ -50,7 +53,17 @@ const text = (max: number) =>
 export const SearchPageSearch = v.object({
 	tab: v.fallback(
 		v.optional(
-			v.picklist(["query", "page", "country", "device", "ai", "audit", "crawlers", "bing"]),
+			v.picklist([
+				"query",
+				"page",
+				"country",
+				"device",
+				"ai",
+				"audit",
+				"crawlers",
+				"bing",
+				"ai_visibility",
+			]),
 		),
 		undefined,
 	),
