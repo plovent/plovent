@@ -149,7 +149,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/ad_accounts/{id}/test`, `POST /v0/ad_accounts/{id}/sync` | `project:write` | The cheapest read, each setup problem said as what to do; a read now (§5.64) **[built]** |
 | | `POST /v0/ad_accounts/performance` | `query:read` | Each ad group's or campaign's spend beside the sessions its ads sent, their conversions and revenue, cost per conversion and ROAS (§5.64) **[built]** |
 | | `GET /v0/ad_accounts/tracking_suffix`, `POST /v0/ad_accounts/match` | `query:read` | Each platform's tracking suffix, for a person to set; the match report of an ad group's words against its landing page, beside Google's ratings and its visits landed off a router's pages, a diagnostic (§5.66) **[built]** |
-| | `GET /v0/search_console`, `POST /v0/search_console` | `project:read`; `project:write` to connect, never the agent template | A project's Search Console properties, connected with the customer's own service account, tested with `GET /sites`, sealed and never said back, read daily into SQL's `search_analytics_*` and `search_sitemaps` tables (§5.72) **[built]** |
+| | `GET /v0/search_console`, `POST /v0/search_console` | `project:read`; `project:write` to connect, never the agent template | A project's Search Console properties, connected with the customer's own service account, tested with `GET /sites`, sealed and never said back, read daily into SQL's `search_analytics_*`, `search_ai_*` and `search_sitemaps` tables (§5.72) **[built]** |
 | | `GET /v0/search_console/{id}`, `PATCH /v0/search_console/{id}`, `DELETE /v0/search_console/{id}` | `project:read`; `project:write` to change or disconnect | A property and its runs; its search types, pause, a new key; disconnected with its tables kept (§5.72) **[built]** |
 | | `POST /v0/search_console/{id}/test`, `POST /v0/search_console/{id}/sync` | `project:write` | `GET /sites` again, each setup problem said as what to do; a read now (§5.72) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
@@ -18462,7 +18462,7 @@ and nothing more, a refusal and a waiting approval said, the path and the
 option a site pastes, the hosts, and no entry where the deployment keeps
 no links.
 
-### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, the app's pages, MCP]**
+### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP]**
 
 Search Console's clicks, impressions, CTR and positions, read daily into
 tables beside the site's own analytics. The data is about pages and
@@ -18542,7 +18542,33 @@ one day at a time, 25,000 rows a page (`rowLimit`'s most), `startRow` on
 until a short page, the property percent-encoded as one path segment, and
 writing what it read; sitemaps once a UTC day. Each step first asks whether
 the connection is still kept. What a run read is kept whatever its end:
-the next run starts where it stopped.
+the next run starts where it stopped. A connection's `read_through` says,
+by search type, the last day every table holds, and under `generative_ai`
+the last day AI Overviews' tables hold; a run's `windows` name each search
+type's days, AI Overviews' with `scope: "generative_ai"`.
+
+**AI Overviews and AI Mode.** Read against Google's `searchAnalytics.query`
+reference and its announcement of 2026-12-09 ("Generative AI performance
+data and platform properties in the Search Console API"), both on
+2026-12-13: `scope: "generativeAi"` (beside the default `overall`, which
+counts AI Overviews' results among the rest) answers clicks, impressions
+and CTR in Google's generative AI features, AI Overviews and AI Mode
+together, for `type` `web`, `webMultimodal` or `discover`, from 2026-05-18;
+no position is returned, and Google gives no query breakdown (its privacy
+standard), its dimensions those of Search Console's own Generative AI report:
+page, country, device and date. A property with no such impressions gets
+no rows. Each connection's `web` is read so too, last in each run, within
+the same 60 days a run, from the last day held, read again, or 2026-05-18,
+whichever is later, to three days ago, `dataState: "final"`, into four more
+tables: `search_ai_by_date` (30 days a step), `search_ai_by_page` (a day a
+step; the page is the final URL an AI feature linked to, after redirects),
+`search_ai_by_country` and `search_ai_by_device` (30 days a step), each with
+`property`, `search_type`, `date`, its dimension, `clicks`, `impressions`,
+`ctr`, `day_key` and `read_at`, and no `position` column; replaced by
+`day_key` as the rest. A connection read before these tables existed reads
+them back to 2026-05-18 over its next runs, ten minutes apart, about four
+calls a day after. `webMultimodal` and `discover` are not read, as a
+connection reads neither otherwise.
 
 **Quotas.** Calls to one property at least 200 ms apart (five a second,
 inside Google's 1,200 a minute per site). A 429, or a 403 whose error's
@@ -18560,7 +18586,8 @@ named), read by SQL (`/v0/sql`, `sql_schema`) under PostHog's names once a
 read made them, so its documented recipes read them too:
 `search_analytics_by_date`, `search_analytics_by_query`,
 `search_analytics_by_page`, `search_analytics_by_query_page`,
-`search_analytics_by_country` and `search_analytics_by_device`, each with
+`search_analytics_by_country` and `search_analytics_by_device` (and AI
+Overviews' `search_ai_by_*`, above, without `position`), each with
 `property`, `search_type`, `date` (Pacific, `YYYY-MM-DD`), its dimensions
 (`query`, `page` as Google reports it, `country` ISO 3166-1 alpha-3 as Google
 sends it, `device` `DESKTOP`, `MOBILE` or `TABLET`), `clicks` and
@@ -18621,6 +18648,18 @@ and null with no impressions. A country is ISO 3166-1 alpha-2 (`US`;
 Kosovo `XK`), null for Google's unknown `ZZZ`. A breakdown's rows add up to
 less than `totals`, which count the queries Google withholds.
 
+**AI Overviews' figures: `scope: "generative_ai"`** (`overall` unless sent;
+`results.scope` says which) reads the `search_ai_*` tables: `dimension` is
+`page` unless sent, or `date`, `country` or `device`; `totals`, `daily` and
+`rows` say `clicks`, `impressions` and `ctr` against the days before as
+above, and `position` is always null, as Google sends none. Refused (400):
+`dimension: "query"` or `query` (Google gives no query), `page` or `path`
+(a page's queries), a `search_type` other than `web`, and
+`conversion_goal`, as a visit from an AI Overview reaches the site from
+Google as one from its other results does, so no conversion can be
+credited to it alone. `not_read` where the property's search results are
+read and its AI Overviews not yet.
+
 **Landing conversions.** With `conversion_goal` (an event or an action and
 its filters, as `attribution`'s, §5.70), asked with `dimension: "page"` and
 no `query` (400, `attr: "conversion_goal"`, otherwise), each row's
@@ -18675,7 +18714,8 @@ answer the search.` `status`, `detail`, `property`, `properties` and
 asked, from the tables, and never kept.
 
 **MCP.** `search_performance` asks the question above (`features:
-["search_console", "query"]`), landing conversions with it;
+["search_console", "query"]`), landing conversions and AI Overviews'
+figures (`scope: "generative_ai"`) with it;
 `search_opportunities` asks for the findings (the same features);
 `search_console_connections` lists the
 project's connections, or one with its last ten runs by `id`, never a key
@@ -18697,7 +18737,12 @@ conversions credited to them beside its clicks, under the project's model,
 and a note that no search query is credited. The Overview's findings card
 adds, under the week's digest (or alone where there is none), the first
 five search findings in their sentences and how many more there are. A page of the Overview's Pages
-card opens its top 20 queries by its path. The Connections page
+card opens its top 20 queries by its path. The Search page's AI Overviews
+tab (`tab: "ai"` in the address) has AI Overviews and AI Mode's own clicks,
+impressions and CTR against the days before, each day's clicks, and its
+rows by page (kept to a term) or by day (`by: "day"`), with no position
+column and a note on what Google gives of them; the Overview's Search card
+adds a line of their clicks and impressions where Google reports any. The Connections page
 (`/connections`): each property with its service account, search types,
 last read and setup problem; a form to connect one (its name, the key
 pasted or picked as a file, read in the browser and sent once, and its
@@ -18707,16 +18752,19 @@ accounts are listed there, read only: they are connected with the API
 (§5.64). Each shows only where `features.search_console` (or
 `features.ad_accounts`) says the deployment has it.
 
-**Not yet.** AI Overviews' own figures; Bing's; and a live read of a real
-property.
+**Not yet.** Bing's figures; AI Overviews in `webMultimodal` and
+`discover`; and a live read of a real property.
 
 **Tests.** `packages/warehouse/src/search/property.test.ts` for the
 property's name and the listed one a near miss meant (PostHog's cases);
 `google.test.ts` for a quota told from a permission refusal, the waits, the
 day's quota and a permission refusal never tried again, the API not enabled,
 the pacing, the property as one path segment, the token's scope, paging,
-and the rows' types; `types.test.ts` for the windows; `read.test.ts` for a
-read end to end into an in-memory catalog read back by DuckDB, a first read
+and the rows' types; `types.test.ts` for the windows, AI Overviews' from
+2026-05-18, after the search types, `web` only; `read.test.ts` for a
+read end to end into an in-memory catalog read back by DuckDB (AI Overviews'
+tables asked with Google's scope, never by query, kept without a position,
+a day with none emptied), a first read
 spread over runs, a read taken up where it stopped, a rate limit slept
 through, a setup problem, a disconnect, and the test.
 `packages/api/src/searchconsole.node.test.ts` through the API, and the
@@ -18725,8 +18773,8 @@ read, position weighted by impressions, a query's pages, a page's queries
 by path on any host, countries, refusals);
 `packages/query/src/searchperformance-dialect.test.ts` for its SQL in R2
 SQL's subset, run in DuckDB and DataFusion alike, and a weighted position
-told from a plain average, and the findings' SQL the same way, each rule's
-edges held; `packages/query/src/attribution.test.ts` for
+told from a plain average, a table with no position read without one, and
+the findings' SQL the same way, each rule's edges held; `packages/query/src/attribution.test.ts` for
 `google_organic_landing` (PostHog's case of landing pages that keep out what
 search did not send: a paid click, Google's click id, Bing, a Microsoft Ads
 click and a direct visit are no organic landing yet keep their share, an
@@ -18738,7 +18786,9 @@ days, the join by page, zeros for a page with none, a goal refused but with
 pages), PostHog's case of organic positions weighted and a query's pages
 and a page's queries kept to their filters (by address, by path, a quoted
 page never SQL), and the findings (each rule's edges, a low-CTR pair said
-once, `limit` and `more`); `packages/mcp/src/mcp.test.ts` for the tools;
+once, `limit` and `more`), and AI Overviews' figures (by page unless said,
+by day and country, no position anywhere and none summed, the refusals,
+`not_read` while only the search results are read); `packages/mcp/src/mcp.test.ts` for the tools;
 `apps/app/src/features/search/search.test.tsx` and
 `features/connections/connections.test.tsx` for the pages.
 

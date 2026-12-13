@@ -8,7 +8,9 @@
  * where no property is connected; and no entry where the deployment keeps
  * none. Position is shown as the API weighs it, by impressions. Then a
  * goal's conversions credited to each page's Google organic landings, the
- * goal kept in the address, and the search findings on the Overview.
+ * goal kept in the address, and the search findings on the Overview. And
+ * AI Overviews and AI Mode's tab, by page and by day with no position, and
+ * its line on the Overview's card.
  */
 
 import { act } from "react";
@@ -80,13 +82,52 @@ const ROWS: Record<string, unknown[]> = {
 };
 
 /** What a `search_performance` question the page asks holds. */
-type Asked = Partial<Record<"dimension" | "search" | "page" | "path" | "query", string>> & {
+type Asked = Partial<
+	Record<"dimension" | "search" | "page" | "path" | "query" | "scope", string>
+> & {
 	compare?: boolean;
 	conversion_goal?: unknown;
 };
 
+/** What `search_performance` answers of AI Overviews and AI Mode: no position anywhere. */
+function aiAnswer(asked: Asked) {
+	return {
+		kind: "search_performance",
+		results: {
+			status: "ok",
+			detail: null,
+			property: CONNECTION.property,
+			properties: [CONNECTION.property],
+			search_type: "web",
+			scope: "generative_ai",
+			dimension: asked.dimension ?? "page",
+			days: { from: "2026-12-04", to: "2026-12-10" },
+			previous_days: asked.compare === false ? null : { from: "2026-11-27", to: "2026-12-03" },
+			last_day: "2026-12-10",
+			totals: metrics(20, 900, null),
+			previous_totals: asked.compare === false ? null : metrics(10, 600, null),
+			daily: [
+				{ date: "2026-12-04", ...metrics(14, 500, null) },
+				{ date: "2026-12-10", ...metrics(6, 400, null) },
+			],
+			rows: [
+				{
+					key: "https://example.com/guide",
+					...metrics(12, 400, null),
+					previous: metrics(8, 300, null),
+					landing: null,
+				},
+			],
+			table: "search_ai_by_page",
+			landing: null,
+		},
+		meta: { window: { from: "", to: "" }, timezone: "UTC" },
+	};
+}
+
 /** What `search_performance` answers, by what it was asked. */
 function searchAnswer(asked: Asked, status = "ok") {
+	if (asked.scope === "generative_ai" && status === "ok") return aiAnswer(asked);
 	const dimension = String(asked.dimension ?? "query");
 	const ok = status === "ok";
 	const goal = asked.conversion_goal !== undefined;
@@ -110,6 +151,7 @@ function searchAnswer(asked: Asked, status = "ok") {
 			property: ok ? CONNECTION.property : null,
 			properties: ok ? [CONNECTION.property] : [],
 			search_type: "web",
+			scope: "overall",
 			dimension,
 			days: ok ? { from: "2026-12-04", to: "2026-12-10" } : null,
 			previous_days:
@@ -452,4 +494,66 @@ test("the Overview's findings card says what in Google Search is worth acting on
 	unmount = none.unmount;
 	await until(() => none.host.textContent?.includes("Connect Search Console") ?? false);
 	expect(none.host.textContent).not.toContain("On Google Search");
+});
+
+test("the AI Overviews tab shows AI Overviews and AI Mode's clicks by page and by day, with no position", async () => {
+	if (!("scrollIntoView" in Element.prototype)) {
+		Reflect.set(Element.prototype, "scrollIntoView", () => {});
+	}
+	const app = await renderApp(
+		`/search?${new URLSearchParams({ tab: JSON.stringify("ai") })}`,
+		api(),
+		HAS,
+	);
+	unmount = app.unmount;
+	await until(() => rows(app.host).some((row) => row[0] === "example.com/guide"));
+	expect(searchQuestions(app.sent)).toContainEqual({
+		...ON,
+		window: { from: "-7d" },
+		scope: "generative_ai",
+		dimension: "page",
+	});
+	expect([...app.host.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual([
+		"Page",
+		"Clicks",
+		"Change",
+		"Impressions",
+		"CTR",
+	]);
+	expect(rows(app.host)).toEqual([["example.com/guide", "12", "+50%", "400", "3%"]]);
+	expect(app.host.textContent).toContain(
+		"Clicks from AI Overviews and AI Mode each day, Dec 4 to Dec 10",
+	);
+	expect(app.host.textContent).toContain("Google gives no position and no queries for them");
+	// The tab's own figures have no position: the only one shown is the search results' above.
+	expect(app.host.textContent?.match(/Avg\. position/g)).toHaveLength(1);
+	await click(button("By day"));
+	await until(() => rows(app.host).some((row) => row[0] === "Dec 10"));
+	expect([...app.host.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual([
+		"Day",
+		"Clicks",
+		"Impressions",
+		"CTR",
+	]);
+	expect(rows(app.host)).toEqual([
+		["Dec 10", "6", "400", "1.5%"],
+		["Dec 4", "14", "500", "2.8%"],
+	]);
+});
+
+test("the Overview's Search card says AI Overviews' clicks and impressions in a line", async () => {
+	const app = await renderApp("/", api(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("AI Overviews and AI Mode: 20 clicks") ?? false);
+	expect(app.host.textContent).toContain(
+		"AI Overviews and AI Mode: 20 clicks from 900 impressions (2.2% CTR).",
+	);
+	expect(searchQuestions(app.sent)).toContainEqual({
+		kind: "search_performance",
+		window: { from: "-7d" },
+		scope: "generative_ai",
+		dimension: "date",
+		limit: 1,
+		compare: false,
+	});
 });

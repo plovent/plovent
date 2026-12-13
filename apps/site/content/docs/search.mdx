@@ -38,6 +38,7 @@ The key is stored encrypted and is never shown again. Only a person can connect 
 - **Every day**, between 05:00 and 07:00 UTC, Plovent reads the days Google has finished. Google's data runs two to three days behind, so the newest day read is three days ago (in Pacific time, as Google counts days).
 - **The first read** goes back 16 months, as far as Google keeps. It is spread over runs a few minutes apart, so it may take an hour or two to fill in.
 - **Web search** is always read. Add `"search_types": ["image", "video", "news"]` (any of them) to read those too. Each is read back 16 months on its own.
+- **AI Overviews and AI Mode** are read with web search, back to May 18, 2026, the first day Google has them. See [AI Overviews](#ai-overviews).
 - **Sitemaps** are read once a day.
 
 **Read now** on Connections (or `POST /v0/search_console/{id}/sync`) reads now, up to four times a day. Connections also changes a property's search types, pauses it, and disconnects it.
@@ -46,14 +47,15 @@ The key is stored encrypted and is never shown again. Only a person can connect 
 
 Every figure here ends on the last day Google has finished, about three days ago, and says which day that is. A range of 7 days shows the 7 days to that day, against the 7 before.
 
-**The Overview's Search card**, beside Sources: clicks, impressions, click-through rate and average position, each against the days before; clicks each day; and the top five queries and pages. With no property connected, it links to Connections.
+**The Overview's Search card**, beside Sources: clicks, impressions, click-through rate and average position, each against the days before; clicks each day; a line with AI Overviews' clicks and impressions, when Google reports any; and the top five queries and pages. With no property connected, it links to Connections.
 
-**The Search page** shows the same four figures over the range, then a table on each of four tabs:
+**The Search page** shows the same four figures over the range, then a table on each of five tabs:
 
 - **Queries**: each search your site showed up for, with its clicks, how they changed, impressions, click-through rate, average position, and how many places it moved (▲ is up the page). Choose a query to see the pages it led to.
 - **Pages**: each page that showed up in results, the same figures. Choose a page to see the queries that led to it. Pick an event under **Credit conversions of** to add two columns: each page's organic sessions (visits from Google's search results that landed on it) and the conversions of that event credited to them. See [conversions from search](#conversions-from-search).
 - **Countries**: where the searchers were.
 - **Devices**: desktop, mobile or tablet.
+- **AI Overviews**: clicks, impressions and click-through rate from AI Overviews and AI Mode, against the days before, clicks each day, and a table **By page** or **By day**. There is no position column: Google gives none.
 
 The search box keeps a tab to the rows that hold what you type. If several properties are connected, pick one: a domain property and a URL-prefix property of the same site count the same clicks, so they are never added together.
 
@@ -86,6 +88,28 @@ With the API, add a goal to a pages question:
 
 Each row then has `landing: { sessions, conversions }`, and `results.landing` says the model and lookback used.
 
+## AI Overviews
+
+Google reports clicks and impressions from its AI features, AI Overviews and AI Mode, on their own. Plovent reads them every day with web search, from May 18, 2026, the first day Google has them.
+
+- **Together.** Google reports AI Overviews and AI Mode as one, so Plovent does too.
+- **No position, no queries.** Google gives clicks, impressions and click-through rate, by page, day, country and device. It gives no average position, and no searches, which it keeps back to protect searchers' privacy.
+- **Already in the totals.** A click from an AI Overview is also counted in your search figures. The AI Overviews tab shows how much of them came from AI features.
+- **No conversions.** A visit from an AI Overview reaches your site from Google just as one from its other results does, so Plovent can't tell them apart in your analytics and credits no conversions to AI Overviews alone.
+
+With the API, add `"scope": "generative_ai"`:
+
+```json
+{
+	"kind": "search_performance",
+	"scope": "generative_ai",
+	"dimension": "page",
+	"window": { "from": "-28d" }
+}
+```
+
+Rows are by page unless you ask for `date`, `country` or `device`, and every `position` is `null`.
+
 ## Search findings
 
 Plovent looks for three things in your Search Console figures, each ending on the last day Google finished:
@@ -116,9 +140,13 @@ Add `"page"` or `"path": "/pricing"` with `"dimension": "query"` for a page's qu
 | `search_analytics_by_query_page` | By day, query and page                                  |
 | `search_analytics_by_country`    | By day and country (three-letter codes, such as `USA`)  |
 | `search_analytics_by_device`     | By day and device: `DESKTOP`, `MOBILE`, `TABLET`        |
+| `search_ai_by_date`              | AI Overviews and AI Mode: each day's totals             |
+| `search_ai_by_page`              | AI Overviews and AI Mode by day and page                |
+| `search_ai_by_country`           | AI Overviews and AI Mode by day and country             |
+| `search_ai_by_device`            | AI Overviews and AI Mode by day and device              |
 | `search_sitemaps`                | Each sitemap Google knows, with its errors and warnings |
 
-The table names are PostHog's, so its Search Console recipes work here too. Average position should be weighted by impressions when you add rows up:
+The `search_analytics_*` names are PostHog's, so its Search Console recipes work here too. The `search_ai_*` tables have no `position` column. Average position should be weighted by impressions when you add rows up:
 
 ```sql
 SELECT query,

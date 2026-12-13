@@ -1,8 +1,8 @@
 /**
  * Search Console connections (API.md §5.72): a project's Search Console
  * properties, connected with the customer's own service account, read
- * daily into the `search_analytics_*` and `search_sitemaps` tables SQL
- * reads. The data is of pages and queries: nothing joins it to a visitor.
+ * daily into the `search_analytics_*`, `search_ai_*` (AI Overviews and AI
+ * Mode) and `search_sitemaps` tables SQL reads. The data is of pages and queries: nothing joins it to a visitor.
  *
  * - **Connecting is a person's**, as an ad account's is (§5.64): the key is
  *   a project secret, its routes need `project:write`, and the agent
@@ -28,7 +28,7 @@ import {
 	isSearchConsoleUiUrl,
 	newSearchConnectionId,
 	normalizeProperty,
-	SEARCH_ANALYTICS_TABLES,
+	SEARCH_TABLE_KINDS,
 	SEARCH_TYPES,
 	type SearchConnection,
 	type SearchConnectionChange,
@@ -40,9 +40,9 @@ import {
 	searchSealedFor,
 	type SearchTableKind,
 	searchTableRefs,
+	searchTableSpec,
 	type SearchTest,
 	type SearchType,
-	SITEMAPS_TABLE,
 	testSearchConsole,
 	UI_URL_PROBLEM,
 } from "@plovent/warehouse/search";
@@ -175,14 +175,9 @@ function refused(test: SearchTest): void {
 
 /** The tables SQL may read now: each by its name, and what it holds. */
 function tablesView(made: readonly SearchTableKind[]) {
-	return [
-		...Object.entries(SEARCH_ANALYTICS_TABLES)
-			.filter(([kind]) => made.includes(kind as SearchTableKind))
-			.map(([, spec]) => ({ name: spec.name, description: spec.description })),
-		...(made.includes("sitemaps")
-			? [{ name: SITEMAPS_TABLE.name, description: SITEMAPS_TABLE.description }]
-			: []),
-	];
+	return SEARCH_TABLE_KINDS.filter((kind) => made.includes(kind))
+		.map(searchTableSpec)
+		.map((spec) => ({ name: spec.name, description: spec.description }));
 }
 
 async function hostsOf(asked: SearchAsked): Promise<readonly string[]> {

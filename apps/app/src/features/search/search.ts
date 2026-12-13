@@ -2,8 +2,10 @@
  * What the Search page, the Overview's Search card and a page's searches
  * share (API.md §5.72): the questions they ask of `search_performance`, how
  * a change against the days before is said, and how a query, a page, a
- * country and a device are shown. Search Console's figures are of pages and
- * queries, never of visitors.
+ * country, a device and a day are shown. AI Overviews and AI Mode's figures
+ * (`scope: "generative_ai"`) come without a position or a query, as Google
+ * gives neither. Search Console's figures are of pages and queries, never of
+ * visitors.
  */
 
 import * as v from "valibot";
@@ -22,6 +24,7 @@ export const SEARCH_TABS = [
 	{ value: "page", label: "Pages", head: "Page" },
 	{ value: "country", label: "Countries", head: "Country" },
 	{ value: "device", label: "Devices", head: "Device" },
+	{ value: "ai", label: "AI Overviews", head: "Page" },
 ] as const;
 export type SearchTab = (typeof SEARCH_TABS)[number]["value"];
 
@@ -30,7 +33,9 @@ const text = (max: number) =>
 
 /** What the Search page keeps in its address: the tab, the term searched, the property, and the row opened. */
 export const SearchPageSearch = v.object({
-	tab: v.fallback(v.optional(v.picklist(["query", "page", "country", "device"])), undefined),
+	tab: v.fallback(v.optional(v.picklist(["query", "page", "country", "device", "ai"])), undefined),
+	/** On the AI Overviews tab, its rows by day rather than by page. */
+	by: v.fallback(v.optional(v.picklist(["day"])), undefined),
 	/** The term the rows are kept to. */
 	q: text(200),
 	/** The property read, where the project has several. */
@@ -87,31 +92,32 @@ const DEVICES: Record<string, string> = { DESKTOP: "Desktop", MOBILE: "Mobile", 
 /** A page's address without its scheme, as a row has room for. */
 export const shortPage = (url: string) => url.replace(/^https?:\/\//u, "");
 
-/** A row's value as a person reads it: a country by name and flag, a device by name, a page without its scheme. */
-export function rowLabel(tab: SearchTab | "date", key: string | null): string {
-	if (key === null || key === "") return tab === "country" ? "Unknown" : "(none)";
-	if (tab === "country") return label("country", key);
-	if (tab === "device") return DEVICES[key] ?? key;
-	if (tab === "page") return shortPage(key);
-	return key;
-}
-
 /** A day of Search Console's, `YYYY-MM-DD`, as a person reads it: Dec 10. */
 export const formatSearchDay = (day: string) =>
 	new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(
 		new Date(`${day}T00:00:00Z`),
 	);
 
+/** A row's value as a person reads it: a country by name and flag, a device by name, a page without its scheme, a day. */
+export function rowLabel(tab: SearchTab | "date", key: string | null): string {
+	if (key === null || key === "") return tab === "country" ? "Unknown" : "(none)";
+	if (tab === "country") return label("country", key);
+	if (tab === "device") return DEVICES[key] ?? key;
+	if (tab === "page" || tab === "ai") return shortPage(key);
+	if (tab === "date") return formatSearchDay(key);
+	return key;
+}
+
 /** What the figures cover: "Dec 4 to Dec 10". */
 export const daysSaid = (days: { from: string; to: string } | null) =>
 	days ? `${formatSearchDay(days.from)} to ${formatSearchDay(days.to)}` : "";
 
-/** The headline figures, each with its move against the days before, as the Search card and page show them. */
+/** The headline figures, each with its move against the days before, as the Search card and page show them; no position for AI Overviews. */
 export function headline(results: SearchAnswer) {
 	const now = results.totals;
 	const before = results.previous_totals;
 	if (!now) return [];
-	return [
+	const figures = [
 		{
 			key: "clicks",
 			label: "Clicks",
@@ -142,6 +148,17 @@ export function headline(results: SearchAnswer) {
 			increaseIsBad: true,
 		},
 	] as const;
+	// Google gives AI Overviews and AI Mode no position.
+	return results.scope === "generative_ai"
+		? figures.filter((figure) => figure.key !== "position")
+		: figures;
+}
+
+/** Each day's figures, the latest first, as the AI Overviews tab's rows by day are. */
+export function dayRows(results: SearchAnswer): SearchRow[] {
+	return results.daily
+		.toSorted((a, b) => (a.date < b.date ? 1 : -1))
+		.map(({ date, ...figures }) => ({ key: date, ...figures, previous: null, landing: null }));
 }
 
 /** Each day's clicks over the days read, a day with no row a zero. */
@@ -164,6 +181,10 @@ export const WITHHELD =
 	"Google leaves out rare queries to protect searchers' privacy, so the rows add up to less than the totals above, which count every search. Position is averaged by impressions.";
 
 export const DOCS = "https://plovent.com/docs/search";
+
+/** The note under AI Overviews' rows: what Google gives of them, and what it doesn't. */
+export const AI_NOTE =
+	"AI Overviews and AI Mode together, as Google reports them, from May 18, 2026: the clicks and impressions of links to the site shown in them. Google gives no position and no queries for them, and their clicks are among the totals above.";
 
 /** A page's Google organic sessions and the conversions credited to them, by the page's address. */
 export type Landings = Map<string, { sessions: number; conversions: number }>;

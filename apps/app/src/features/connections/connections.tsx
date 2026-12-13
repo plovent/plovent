@@ -210,7 +210,8 @@ function ConnectionRow({ connection, writes }: { connection: SearchConnection; w
 	});
 	const read = Object.entries(connection.read_through)
 		.map(
-			([type, day]) => `${type === "web" ? "" : `${type}: `}to ${formatSearchDay(day as string)}`,
+			([type, day]) =>
+				`${type === "web" ? "" : `${type === "generative_ai" ? "AI Overviews" : type}: `}to ${formatSearchDay(day as string)}`,
 		)
 		.join(", ");
 	const status = STATUS[connection.status];

@@ -4,7 +4,8 @@
  * weighted by impressions, and how its clicks and position moved against the
  * days before. A query's and a page's rows open what's behind them: the
  * pages a query led to, the queries that led to a page. Pages may carry
- * their Google organic sessions and the conversions credited to them.
+ * their Google organic sessions and the conversions credited to them. AI
+ * Overviews' rows, by page or by day, have no position to show.
  */
 
 import { Table } from "@cloudflare/kumo/components/table";
@@ -27,24 +28,29 @@ import {
 	type SearchTab,
 } from "./search.ts";
 
-const HEADS: Record<SearchTab, string> = {
+const HEADS: Record<SearchTab | "date", string> = {
 	query: "Query",
 	page: "Page",
 	country: "Country",
 	device: "Device",
+	ai: "Page",
+	date: "Day",
 };
 
 export function PerformanceTable({
 	tab,
 	rows,
 	compared,
+	positioned = true,
 	onOpen,
 	landings,
 }: {
-	tab: SearchTab;
+	tab: SearchTab | "date";
 	rows: readonly SearchRow[];
 	/** Whether the days before were read: their moves shown. */
 	compared: boolean;
+	/** Whether the rows have a position: AI Overviews' have none. */
+	positioned?: boolean;
 	/** Opens a row's own breakdown, where it has one. */
 	onOpen?: (row: SearchRow) => void;
 	/** A page's organic sessions and credited conversions of a goal: dashes until they answer. */
@@ -67,13 +73,15 @@ export function PerformanceTable({
 						<Table.Head className="text-end" title="Clicks over impressions">
 							CTR
 						</Table.Head>
-						<Table.Head
-							className="whitespace-nowrap text-end"
-							title="Average position on Google's results, weighted by impressions"
-						>
-							Position
-						</Table.Head>
-						{compared && (
+						{positioned && (
+							<Table.Head
+								className="whitespace-nowrap text-end"
+								title="Average position on Google's results, weighted by impressions"
+							>
+								Position
+							</Table.Head>
+						)}
+						{compared && positioned && (
 							<Table.Head
 								className="text-end max-md:hidden"
 								title="Places moved against the days before: ▲ up the page"
@@ -132,10 +140,12 @@ export function PerformanceTable({
 									{formatCount(row.impressions)}
 								</Table.Cell>
 								<Table.Cell className="text-end tabular-nums">{formatCtr(row.ctr)}</Table.Cell>
-								<Table.Cell className="text-end tabular-nums">
-									{formatPosition(row.position)}
-								</Table.Cell>
-								{compared && (
+								{positioned && (
+									<Table.Cell className="text-end tabular-nums">
+										{formatPosition(row.position)}
+									</Table.Cell>
+								)}
+								{compared && positioned && (
 									<Table.Cell className="text-end tabular-nums max-md:hidden">
 										<Moved better={move.better}>{move.text}</Moved>
 									</Table.Cell>

@@ -16,6 +16,10 @@
  *   (`@plovent/query`'s `metricsOf`), never a plain average.
  * - **Totals are `by_date`'s**: a breakdown's rows add up to less, as
  *   Google withholds rare queries.
+ * - **AI Overviews and AI Mode** (`scope: "generative_ai"`) are read from
+ *   their own tables (`search_ai_*`), `web` only, by page, day, country or
+ *   device: Google gives them clicks, impressions and CTR, no position and
+ *   no query, so every position said is null and a query is refused.
  * - **Landing conversions join by page alone.** With a goal, each page's
  *   Google organic sessions and the conversions credited to them
  *   (`attribution`'s `google_organic_landing`, §5.70) are read over the same
@@ -49,7 +53,11 @@ import {
 } from "@plovent/query";
 import type { WarehouseTableRef } from "@plovent/sql";
 import {
+	GENERATIVE_AI,
+	GENERATIVE_AI_FIRST_DAY,
+	GENERATIVE_AI_SEARCH_TYPE,
 	HISTORY_DAYS,
+	SEARCH_AI_TABLES,
 	SEARCH_ANALYTICS_TABLES,
 	type SearchConnection,
 	shiftDay,
@@ -71,6 +79,7 @@ export interface SearchReader {
 }
 
 type Dimension = NonNullable<SearchPerformanceQuestion["dimension"]>;
+type Scope = NonNullable<SearchPerformanceQuestion["scope"]>;
 type Status = "ok" | "not_read" | "not_connected" | "not_configured";
 
 interface Days {
@@ -108,6 +117,45 @@ function dayIn(ms: number, zone: string): string {
 		month: "2-digit",
 		day: "2-digit",
 	}).format(new Date(ms));
+}
+
+/**
+ * What AI Overviews and AI Mode's figures can't be asked: another search
+ * type than `web`, a query (Google gives none), a page's queries, or a
+ * goal's conversions (a visit from an AI Overview comes from Google as one
+ * from its other results does, so none can be credited to it alone).
+ */
+function refuseGenerativeAi(question: SearchPerformanceQuestion, dimension: Dimension): void {
+	if (question.search_type !== undefined && question.search_type !== GENERATIVE_AI_SEARCH_TYPE) {
+		throw invalid(
+			"invalid_value",
+			'AI Overviews and AI Mode\'s figures are read for `web` alone: ask `scope: "generative_ai"` without `search_type`',
+			"search_type",
+		);
+	}
+	if (dimension === "query" || question.query !== undefined) {
+		throw invalid(
+			"invalid_value",
+			"Google gives AI Overviews and AI Mode's figures by page, date, country and device, never by query",
+			dimension === "query" ? "dimension" : "query",
+		);
+	}
+	for (const attr of ["page", "path"] as const) {
+		if (question[attr] !== undefined) {
+			throw invalid(
+				"invalid_value",
+				`\`${attr}\` keeps to a page's queries, which Google doesn't give for AI Overviews and AI Mode: search pages with \`search\``,
+				attr,
+			);
+		}
+	}
+	if (question.conversion_goal !== undefined) {
+		throw invalid(
+			"invalid_value",
+			"A visit from an AI Overview or AI Mode reaches the site from Google as one from its other results does, so no conversion is credited to them alone: ask `conversion_goal` without `scope`",
+			"conversion_goal",
+		);
+	}
 }
 
 /** Which filters go with which dimension: a query's pages, or a page's queries; a goal with pages alone. */
@@ -162,8 +210,19 @@ function chosen(
 	return found;
 }
 
+/** Each day's totals' table: `search_ai_by_date` for AI Overviews and AI Mode. */
+const daysTableOf = (scope: Scope) =>
+	scope === GENERATIVE_AI ? SEARCH_AI_TABLES.ai_by_date.name : SEARCH_ANALYTICS_TABLES.by_date.name;
+
 /** The table a breakdown's rows are read from: `by_query_page` for a query's pages or a page's queries. */
-function tableOf(question: SearchPerformanceQuestion, dimension: Exclude<Dimension, "date">) {
+function tableOf(
+	question: SearchPerformanceQuestion,
+	dimension: Exclude<Dimension, "date">,
+	scope: Scope = "overall",
+) {
+	if (scope === GENERATIVE_AI) {
+		return SEARCH_AI_TABLES[`ai_by_${dimension as Exclude<Dimension, "date" | "query">}`].name;
+	}
 	const paired =
 		question.query !== undefined || question.page !== undefined || question.path !== undefined;
 	return paired
@@ -195,6 +254,7 @@ async function resolve(
 	answering: Answering,
 	asked: string | undefined,
 	searchType: SearchConnection["search_types"][number],
+	scope: Scope = "overall",
 ): Promise<Resolved> {
 	const reader = answering.search;
 	if (!reader) {
@@ -218,7 +278,8 @@ async function resolve(
 	}
 	const connection = chosen(connections, asked) as SearchConnection;
 	const properties = connections.map((one) => one.property);
-	const last = connection.read_through[searchType] ?? null;
+	const ai = scope === GENERATIVE_AI;
+	const last = connection.read_through[ai ? GENERATIVE_AI : searchType] ?? null;
 	const known = { property: connection.property, properties, last_day: last };
 	if (!connection.search_types.includes(searchType)) {
 		return {
@@ -229,14 +290,16 @@ async function resolve(
 		};
 	}
 	const tables = new Map((await reader.tables()).map((table) => [table.name, table.location]));
-	if (last === null || !tables.has(SEARCH_ANALYTICS_TABLES.by_date.name)) {
+	if (last === null || !tables.has(daysTableOf(scope))) {
 		return {
 			ok: false,
 			status: "not_read",
 			detail:
 				connection.status === "needs_setup" && connection.setup
 					? `${connection.property} is not read yet: ${connection.setup.message}. ${connection.setup.fix}`
-					: `${connection.property} is not read yet: its first read takes a few minutes, and reaches back 16 months over the hour after`,
+					: ai
+						? `${connection.property}'s AI Overviews and AI Mode figures are not read yet: they are read from ${GENERATIVE_AI_FIRST_DAY}, after its search results, within the hour or two after a first read`
+						: `${connection.property} is not read yet: its first read takes a few minutes, and reaches back 16 months over the hour after`,
 			known,
 		};
 	}
@@ -252,8 +315,11 @@ export async function askSearchPerformance(
 	answering: Answering,
 ): Promise<unknown> {
 	const setting = settingOf(question, answering);
-	const dimension: Dimension = question.dimension ?? "query";
-	refuseFilters(question, dimension);
+	const scopeAsked: Scope = question.scope ?? "overall";
+	const ai = scopeAsked === GENERATIVE_AI;
+	const dimension: Dimension = question.dimension ?? (ai ? "page" : "query");
+	if (ai) refuseGenerativeAi(question, dimension);
+	else refuseFilters(question, dimension);
 	// `all` is what Google keeps: 16 months.
 	const given =
 		question.window?.from === "all"
@@ -274,6 +340,7 @@ export async function askSearchPerformance(
 			property: null,
 			properties: [],
 			search_type: searchType,
+			scope: scopeAsked,
 			dimension,
 			days: null,
 			previous_days: null,
@@ -288,10 +355,12 @@ export async function askSearchPerformance(
 		},
 		meta,
 	});
-	const found = await resolve(answering, question.property, searchType);
+	const found = await resolve(answering, question.property, searchType, scopeAsked);
 	if (!found.ok) return said(found.status, found.detail, found.known);
 	const { connection, known, last, tables } = found;
-	const daily = tables.get(SEARCH_ANALYTICS_TABLES.by_date.name) as string;
+	const daily = tables.get(daysTableOf(scopeAsked)) as string;
+	// AI Overviews and AI Mode have no position: every metric said without one.
+	const figures = (sums: SearchSums) => metricsOf(sums, !ai);
 
 	// As many whole days as the window (`-7d`, from the start of the day a week ago to now, is
 	// seven), ending on its last day or the last one read, whichever is earlier. A day short by
@@ -312,11 +381,12 @@ export async function askSearchPerformance(
 		searchType,
 		from: span.from,
 		to: span.to,
+		...(ai ? { positioned: false } : {}),
 	});
 	const run = runOf(answering);
 
 	const table =
-		dimension === "date" ? SEARCH_ANALYTICS_TABLES.by_date.name : tableOf(question, dimension);
+		dimension === "date" ? daysTableOf(scopeAsked) : tableOf(question, dimension, scopeAsked);
 	const location = tables.get(table);
 	const limit = question.limit ?? 100;
 	const rowsAsk = (span: Days, keys?: readonly string[]) => ({
@@ -344,10 +414,10 @@ export async function askSearchPerformance(
 		String(row.date) >= span.from && String(row.date) <= span.to;
 	const dailyNow = dayRows
 		.filter(inDays(days))
-		.map((row) => ({ date: String(row.date), ...metricsOf(sumsOf(row)) }));
-	const totals = metricsOf(addSums(dayRows.filter(inDays(days)).map(sumsOf)));
+		.map((row) => ({ date: String(row.date), ...figures(sumsOf(row)) }));
+	const totals = figures(addSums(dayRows.filter(inDays(days)).map(sumsOf)));
 	const previousTotals = previousDays
-		? metricsOf(addSums(dayRows.filter(inDays(previousDays)).map(sumsOf)))
+		? figures(addSums(dayRows.filter(inDays(previousDays)).map(sumsOf)))
 		: null;
 
 	let rows: Row[];
@@ -362,15 +432,15 @@ export async function askSearchPerformance(
 			previousDays && location !== undefined && keys.length > 0
 				? await run(searchRowsSql(location, rowsAsk(previousDays, keys)))
 				: [];
-		const earlier = new Map(before.map((row) => [String(row.key), metricsOf(sumsOf(row))]));
+		const earlier = new Map(before.map((row) => [String(row.key), figures(sumsOf(row))]));
 		rows = current.map((row) => {
 			const key = row.key === null || row.key === undefined ? null : String(row.key);
 			// A page's landing: its host and path, as a session's entry is named.
 			const landed = landing && key !== null ? landingKeyOf(key) : null;
 			return {
 				key: dimension === "country" ? countryAlpha2(key) : key,
-				...metricsOf(sumsOf(row)),
-				previous: previousDays ? (earlier.get(String(key)) ?? metricsOf(addSums([]))) : null,
+				...figures(sumsOf(row)),
+				previous: previousDays ? (earlier.get(String(key)) ?? figures(addSums([]))) : null,
 				landing: landing
 					? ((landed === null ? undefined : landing.pages.get(landed)) ?? {
 							sessions: 0,
@@ -387,6 +457,7 @@ export async function askSearchPerformance(
 			detail: null,
 			...known,
 			search_type: searchType,
+			scope: scopeAsked,
 			dimension,
 			days,
 			previous_days: previousDays,

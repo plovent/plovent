@@ -331,6 +331,17 @@ as `row.landing`, over the same Pacific days. The join is by landing page
 alone: Google passes no query to the site, so never credit a query with a
 conversion, and say the page earned it.
 
+### AI Overviews and AI Mode
+
+`search_performance` with `"scope": "generative_ai"` reads Google's AI
+Overviews and AI Mode figures, together as Google reports them, from May
+18, 2026: clicks, impressions and CTR by `page` (unless said), `date`,
+`country` or `device`. Google gives them no position (every `position` is
+null) and no query: never ask one, and never say where a page ranked in an
+AI Overview. Their clicks are already among the `overall` figures. A visit
+from an AI Overview looks like any other from Google, so no conversion is
+credited to it.
+
 ## Limits
 
 | | Limit |

@@ -4,8 +4,10 @@
  * breakdown's rows most clicks first, kept to a query, a page, a path or a
  * term, and the period before's rows by the values shown. Position is
  * weighted by impressions, never a plain average; a page is matched by its
- * path with its host, query string and fragment cut. Then search findings'
- * reads: low CTR on the first pages, striking distance and falling pages.
+ * path with its host, query string and fragment cut. AI Overviews and AI
+ * Mode's tables, which hold no position, are read without one. Then search
+ * findings' reads: low CTR on the first pages, striking distance and
+ * falling pages.
  */
 
 import { describe, expect, it } from "vitest";
@@ -122,6 +124,34 @@ const BY_DATE: FusionTable = {
 	})),
 };
 
+/** AI Overviews and AI Mode's pages, as Google gives them: no position column. */
+const AI_BY_PAGE: FusionTable = {
+	columns: {
+		property: "string",
+		search_type: "string",
+		date: "string",
+		page: "string",
+		clicks: "int",
+		impressions: "int",
+		ctr: "double",
+	},
+	rows: [
+		["2026-12-01", "https://example.com/guide", 3, 50],
+		["2026-12-02", "https://example.com/guide", 1, 30],
+		["2026-12-02", "https://example.com/shoes", 2, 100],
+	].map(([date, page, clicks, impressions]) => ({
+		property: "sc-domain:example.com",
+		search_type: "web",
+		date,
+		page,
+		clicks,
+		impressions,
+		ctr: 0,
+	})),
+};
+
+const AI_SCOPE: SearchScope = { ...SCOPE, positioned: false };
+
 const duckTable = (table: FusionTable) => {
 	const cols = Object.keys(table.columns);
 	const value = (v: unknown) =>
@@ -160,6 +190,25 @@ describe("search performance's reads, as Basin SQL takes them", () => {
 				[],
 			);
 		}
+		const ai = searchRowsSql("warehouse.search_ai_by_page_v1_test_0", {
+			...AI_SCOPE,
+			dimension: "page",
+			limit: 10,
+		});
+		expect(checkDialect(ai)).toEqual([]);
+		expect(checkDialect(searchDaysSql("warehouse.search_ai_by_date_v1_test_0", AI_SCOPE))).toEqual(
+			[],
+		);
+		expect(ai).not.toContain("position");
+	});
+
+	it("says no position where the table holds none", () => {
+		expect(metricsOf({ clicks: 3, impressions: 60, position_weight: 0 }, false)).toEqual({
+			clicks: 3,
+			impressions: 60,
+			ctr: 0.05,
+			position: null,
+		});
 	});
 
 	it("says a country as alpha-2, Google's unknown region as none", () => {
@@ -270,6 +319,16 @@ describe.skipIf(!hasDuckDb() || !hasUv())("search performance's reads, in both e
 			expect(comparable(fusion)).toEqual(comparable(duck));
 		});
 	}
+	it("AI Overviews' pages, a table with no position", () => {
+		const ask: SearchRowsAsk = { ...AI_SCOPE, dimension: "page", limit: 10 };
+		const duck = duckRows(searchRowsSql(duckTable(AI_BY_PAGE), ask));
+		const fusion = datafusionWith(searchRowsSql("ai_by_page", ask), { ai_by_page: AI_BY_PAGE });
+		expect(comparable(fusion)).toEqual(comparable(duck));
+		expect(duck.map((one) => [one.key, Number(one.clicks), Number(one.impressions)])).toEqual([
+			["https://example.com/guide", 4, 80],
+			["https://example.com/shoes", 2, 100],
+		]);
+	});
 });
 
 // ---- Search findings -----------------------------------------------------------------

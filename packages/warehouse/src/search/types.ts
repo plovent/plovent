@@ -20,6 +20,23 @@ export type SearchType = (typeof SEARCH_TYPES)[number];
 export const isSearchType = (value: unknown): value is SearchType =>
 	typeof value === "string" && (SEARCH_TYPES as readonly string[]).includes(value);
 
+/**
+ * Google's AI Overviews and AI Mode, as one: Search Analytics' `scope:
+ * "generativeAi"` (read 2026-12-13 from Google's reference and its
+ * announcement of 2026-12-09). Clicks, impressions and CTR, never a
+ * position or a query; by date, page, country and device; `web`,
+ * `webMultimodal` and `discover` only, of which a connection reads `web`.
+ * Kept in `read_through` under this key.
+ */
+export const GENERATIVE_AI = "generative_ai" as const;
+/** The first day Google has AI Overviews and AI Mode figures for. */
+export const GENERATIVE_AI_FIRST_DAY = "2026-05-18";
+/** The search type AI Overviews and AI Mode are read for. */
+export const GENERATIVE_AI_SEARCH_TYPE: SearchType = "web";
+
+/** What `read_through` is kept by: a search type, or AI Overviews and AI Mode's tables. */
+export type ReadKey = SearchType | typeof GENERATIVE_AI;
+
 /** How the connection's key is shown: never the key. */
 export interface SearchCredentialHint {
 	kind: "service_account";
@@ -49,8 +66,11 @@ export interface SearchConnection {
 	updated_at: number;
 	/** When the next read starts, epoch ms; null while paused. */
 	next_read_at: number | null;
-	/** By search type, the last Pacific day every table holds, `YYYY-MM-DD`. */
-	read_through: Partial<Record<SearchType, string>>;
+	/**
+	 * By search type, the last Pacific day every table holds, `YYYY-MM-DD`;
+	 * `generative_ai`, the last day AI Overviews and AI Mode's tables hold.
+	 */
+	read_through: Partial<Record<ReadKey, string>>;
 	/** The UTC day sitemaps were last read, `YYYY-MM-DD`. */
 	sitemaps_day: string | null;
 	last_success_at: number | null;
@@ -59,9 +79,15 @@ export interface SearchConnection {
 /** The days of one search type a run reads, inclusive, Pacific dates. */
 export interface SearchWindow {
 	search_type: SearchType;
+	/** `generative_ai`: AI Overviews and AI Mode's figures, into their own tables. */
+	scope?: typeof GENERATIVE_AI;
 	from: string;
 	to: string;
 }
+
+/** What a window's days are kept by in `read_through`. */
+export const readKeyOf = (window: Pick<SearchWindow, "search_type" | "scope">): ReadKey =>
+	window.scope ?? window.search_type;
 
 export type SearchRunStatus = "running" | "completed" | "failed" | "deferred";
 
@@ -94,8 +120,8 @@ export type SearchRunOutcome = (
 ) & {
 	rows: Record<string, number>;
 	requests: number;
-	/** By search type, the last day every table was written through, where the run got that far. */
-	through: Partial<Record<SearchType, string>>;
+	/** By search type (and `generative_ai`), the last day every table was written through, where the run got that far. */
+	through: Partial<Record<ReadKey, string>>;
 	/** Whether the sitemaps were read. */
 	sitemaps_read: boolean;
 };
@@ -154,13 +180,16 @@ export function iterDays(from: string, to: string): string[] {
 /**
  * The days a search type is read through, given the last day it holds
  * (null before a first read) and today in Pacific time: from that day,
- * read again, or 480 days back, whichever is later, to three days ago.
+ * read again, or 480 days back (or `first`, the first day Google has),
+ * whichever is later, to three days ago.
  */
 export function resolveWindow(
 	readThrough: string | null | undefined,
 	today: string,
+	first?: string,
 ): { from: string; to: string } {
-	const floor = shiftDay(today, -HISTORY_DAYS);
+	const back = shiftDay(today, -HISTORY_DAYS);
+	const floor = first && first > back ? first : back;
 	const to = shiftDay(today, -FRESHNESS_LAG_DAYS);
 	if (!readThrough) return { from: floor, to };
 	const last = readThrough.slice(0, 10);
@@ -168,9 +197,28 @@ export function resolveWindow(
 }
 
 /**
+ * What a connection reads, in order: each of its search types, then AI
+ * Overviews and AI Mode's figures where it reads `web`, from May 18, 2026.
+ */
+function readsOf(
+	connection: Pick<SearchConnection, "search_types">,
+): Array<Pick<SearchWindow, "search_type" | "scope"> & { first?: string }> {
+	const out: Array<Pick<SearchWindow, "search_type" | "scope"> & { first?: string }> =
+		connection.search_types.map((search_type) => ({ search_type }));
+	if (connection.search_types.includes(GENERATIVE_AI_SEARCH_TYPE)) {
+		out.push({
+			search_type: GENERATIVE_AI_SEARCH_TYPE,
+			scope: GENERATIVE_AI,
+			first: GENERATIVE_AI_FIRST_DAY,
+		});
+	}
+	return out;
+}
+
+/**
  * The windows one run reads: each search type's from where it stopped,
- * until `budget` days are taken, so a first read of 16 months is spread
- * over runs a few minutes apart.
+ * then AI Overviews and AI Mode's, until `budget` days are taken, so a
+ * first read of 16 months is spread over runs a few minutes apart.
  */
 export function planWindows(
 	connection: Pick<SearchConnection, "search_types" | "read_through">,
@@ -179,23 +227,26 @@ export function planWindows(
 ): SearchWindow[] {
 	const out: SearchWindow[] = [];
 	let left = budget;
-	for (const type of connection.search_types) {
+	for (const { first, ...read } of readsOf(connection)) {
 		if (left <= 0) break;
-		const { from, to } = resolveWindow(connection.read_through[type], today);
+		const { from, to } = resolveWindow(connection.read_through[readKeyOf(read)], today, first);
 		if (from > to) continue;
 		const days = iterDays(from, to);
 		const taken = days.slice(0, left);
-		out.push({ search_type: type, from, to: taken[taken.length - 1] as string });
+		out.push({ ...read, from, to: taken[taken.length - 1] as string });
 		left -= taken.length;
 	}
 	return out;
 }
 
-/** Whether every search type is read through three days ago: no first read still reaching back. */
+/** Whether every search type, and AI Overviews, is read through three days ago: no first read still reaching back. */
 export function caughtUp(
 	connection: Pick<SearchConnection, "search_types" | "read_through">,
 	today: string,
 ): boolean {
 	const to = shiftDay(today, -FRESHNESS_LAG_DAYS);
-	return connection.search_types.every((type) => (connection.read_through[type] ?? "") >= to);
+	// A read whose first day is still to come has nothing to reach back for.
+	return readsOf(connection).every(
+		(read) => (connection.read_through[readKeyOf(read)] ?? "") >= to || (read.first ?? "") > to,
+	);
 }

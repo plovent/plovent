@@ -364,15 +364,18 @@ describe("a property once connected", () => {
 
 	it("names its tables in SQL's schema under PostHog's names once a read made them", async () => {
 		const t = await setup(fakeGoogle(() => []).fetch);
-		t.consoles.tablesMade(["by_date", "by_query_page", "sitemaps"]);
+		t.consoles.tablesMade(["by_date", "by_query_page", "ai_by_page", "sitemaps"]);
 		const listed = await t.call("GET", "/v0/search_console", ADMIN);
 		expect((listed.body.tables as Json[]).map((one) => one.name)).toEqual([
 			"search_analytics_by_date",
 			"search_analytics_by_query_page",
+			"search_ai_by_page",
 			"search_sitemaps",
 		]);
 		const schema = await t.call("GET", "/v0/schema", ADMIN);
 		expect(schema.text).toContain("search_analytics_by_query_page");
+		expect(schema.text).toContain("search_ai_by_page");
+		expect(schema.text).not.toContain("search_ai_by_date");
 		expect(schema.text).toContain("search_sitemaps");
 		expect(schema.text).not.toContain("search_analytics_by_device");
 	});
@@ -583,6 +586,133 @@ describe.skipIf(!hasDuckDb())("search performance, asked of the tables", () => {
 		const unknown = await ask({ property: "https://elsewhere.com/" });
 		expect(unknown.status).toBe(400);
 		expect(unknown.body.detail).toContain(PROPERTY);
+	});
+});
+
+// ---- AI Overviews and AI Mode ---------------------------------------------------------
+
+/** A row of AI Overviews and AI Mode's tables, as Google gives one: no position. */
+const aiAt = (date: string, clicks: number, impressions: number, more = {}) => ({
+	property: PROPERTY,
+	search_type: "web",
+	date,
+	clicks,
+	impressions,
+	ctr: impressions ? clicks / impressions : 0,
+	...more,
+});
+
+const AI_TABLES: Partial<Record<SearchTableKind, Rows>> = {
+	...TABLES,
+	ai_by_date: [aiAt("2026-12-01", 2, 40), aiAt("2026-12-04", 3, 60), aiAt("2026-12-10", 1, 40)],
+	ai_by_page: [
+		aiAt("2026-12-01", 2, 40, { page: "https://example.com/guide" }),
+		aiAt("2026-12-04", 3, 50, { page: "https://example.com/guide" }),
+		aiAt("2026-12-10", 1, 40, { page: "https://example.com/shoes" }),
+	],
+	ai_by_country: [aiAt("2026-12-04", 3, 60, { country: "deu" })],
+};
+
+describe.skipIf(!hasDuckDb())("AI Overviews and AI Mode, asked of their own tables", () => {
+	async function connected(aiRead = true) {
+		const { engine, asked } = duckEngine(AI_TABLES);
+		const t = await setup(fakeGoogle(() => [restricted(PROPERTY)]).fetch, { engine });
+		const made = await t.call("POST", "/v0/search_console", ADMIN, await connectBody(PROPERTY));
+		const id = String((made.body.connection as Json).id);
+		const kept = t.consoles.state.connection(id);
+		if (!kept) throw new Error("not kept");
+		t.consoles.state.putConnection({
+			...kept,
+			read_through: aiRead
+				? { web: "2026-12-10", generative_ai: "2026-12-10" }
+				: { web: "2026-12-10" },
+		});
+		t.consoles.tablesMade(
+			(Object.keys(AI_TABLES) as SearchTableKind[]).filter(
+				(kind) => aiRead || !kind.startsWith("ai_"),
+			),
+		);
+		const reader = await t.issue(["query:read"]);
+		const ask = (question: Json) =>
+			t.call("POST", "/v0/query", reader, { kind: "search_performance", ...question });
+		return { ask, asked };
+	}
+
+	it("answers clicks, impressions and CTR by page unless said, against the days before, with no position", async () => {
+		const { ask, asked } = await connected();
+		const answer = await ask({ scope: "generative_ai", window: { from: "-7d" } });
+		expect(answer.status).toBe(200);
+		const results = answer.body.results as Json;
+		expect(results).toMatchObject({
+			status: "ok",
+			scope: "generative_ai",
+			search_type: "web",
+			dimension: "page",
+			days: { from: "2026-12-04", to: "2026-12-10" },
+			last_day: "2026-12-10",
+			totals: { clicks: 4, impressions: 100, ctr: 0.04, position: null },
+			previous_totals: { clicks: 2, impressions: 40, ctr: 0.05, position: null },
+			table: "search_ai_by_page",
+		});
+		expect(results.rows).toEqual([
+			{
+				key: "https://example.com/guide",
+				clicks: 3,
+				impressions: 50,
+				ctr: 0.06,
+				position: null,
+				previous: { clicks: 2, impressions: 40, ctr: 0.05, position: null },
+				landing: null,
+			},
+			{
+				key: "https://example.com/shoes",
+				clicks: 1,
+				impressions: 40,
+				ctr: 0.025,
+				position: null,
+				previous: { clicks: 0, impressions: 0, ctr: null, position: null },
+				landing: null,
+			},
+		]);
+		// Read from AI Overviews' own tables, never summing a position they don't hold.
+		expect(asked.every((sql) => sql.includes("search_ai_by_") && !sql.includes("position"))).toBe(
+			true,
+		);
+		const daily = (
+			await ask({ scope: "generative_ai", dimension: "date", window: { from: "-7d" } })
+		).body.results as Json;
+		expect((daily.rows as Json[]).map((row) => [row.key, row.clicks, row.position])).toEqual([
+			["2026-12-10", 1, null],
+			["2026-12-04", 3, null],
+		]);
+		const countries = (
+			await ask({ scope: "generative_ai", dimension: "country", window: { from: "-7d" } })
+		).body.results as Json;
+		expect((countries.rows as Json[]).map((row) => row.key)).toEqual(["DE"]);
+		// The search results' own figures are as they were.
+		const overall = (await ask({ window: { from: "-7d" } })).body.results as Json;
+		expect(overall).toMatchObject({ scope: "overall", totals: { clicks: 15, position: 8 } });
+	});
+
+	it("refuses a query, a page's queries, another search type and a goal's conversions", async () => {
+		const { ask } = await connected();
+		const refused = async (question: Json) =>
+			(await ask({ scope: "generative_ai", ...question })).body;
+		expect(await refused({ dimension: "query" })).toMatchObject({ attr: "dimension" });
+		expect(await refused({ query: "acme" })).toMatchObject({ attr: "query" });
+		expect(await refused({ path: "/shoes" })).toMatchObject({ attr: "path" });
+		expect(await refused({ search_type: "image" })).toMatchObject({ attr: "search_type" });
+		expect(await refused({ conversion_goal: { event: "purchase" } })).toMatchObject({
+			attr: "conversion_goal",
+		});
+	});
+
+	it("says AI Overviews is not read yet where only the search results are", async () => {
+		const { ask } = await connected(false);
+		const results = (await ask({ scope: "generative_ai" })).body.results as Json;
+		expect(results).toMatchObject({ status: "not_read", scope: "generative_ai", rows: [] });
+		expect(String(results.detail)).toContain("2026-05-18");
+		expect(((await ask({})).body.results as Json).status).toBe("ok");
 	});
 });
 

@@ -1,8 +1,9 @@
 /**
  * Which days a Search Console read asks for: from the last day held, read
  * again, or 480 days back, whichever is later, to three days ago, Pacific;
- * a first read spread 60 days a run over the search types in order. After
- * PostHog's window tests (MIT), by behaviour.
+ * a first read spread 60 days a run over the search types in order, AI
+ * Overviews and AI Mode's last, from May 18, 2026. After PostHog's window
+ * tests (MIT), by behaviour.
  */
 
 import { describe, expect, it } from "vitest";
@@ -64,5 +65,46 @@ describe("a run's windows", () => {
 		]);
 		expect(caughtUp(held, TODAY)).toBe(false);
 		expect(caughtUp({ ...held, read_through: { web: "2026-04-27" } }, TODAY)).toBe(true);
+	});
+});
+
+describe("AI Overviews and AI Mode's window", () => {
+	const today = "2026-12-13";
+
+	it("comes after the search types, from May 18, 2026 at the earliest, in the same days a run", () => {
+		const web = { search_types: ["web" as const], read_through: { web: "2026-12-09" } };
+		expect(planWindows(web, today)).toEqual([
+			{ search_type: "web", from: "2026-12-09", to: "2026-12-10" },
+			{ search_type: "web", scope: "generative_ai", from: "2026-05-18", to: "2026-07-14" },
+		]);
+		expect(caughtUp(web, today)).toBe(false);
+		const held = { ...web, read_through: { web: "2026-12-10", generative_ai: "2026-12-09" } };
+		expect(planWindows(held, today)).toEqual([
+			{ search_type: "web", from: "2026-12-10", to: "2026-12-10" },
+			{ search_type: "web", scope: "generative_ai", from: "2026-12-09", to: "2026-12-10" },
+		]);
+		expect(
+			caughtUp(
+				{ ...held, read_through: { ...held.read_through, generative_ai: "2026-12-10" } },
+				today,
+			),
+		).toBe(true);
+	});
+
+	it("is read only with `web`, and not at all before its first day comes", () => {
+		expect(
+			planWindows({ search_types: ["image"], read_through: { image: "2026-12-10" } }, today),
+		).toEqual([{ search_type: "image", from: "2026-12-10", to: "2026-12-10" }]);
+		expect(resolveWindow(null, today, "2026-05-18")).toEqual({
+			from: "2026-05-18",
+			to: "2026-12-10",
+		});
+		// Before May 21, 2026, three days back is before the first day: nothing to read, nothing owed.
+		expect(
+			planWindows({ search_types: ["web"], read_through: { web: "2026-05-16" } }, "2026-05-19"),
+		).toEqual([{ search_type: "web", from: "2026-05-16", to: "2026-05-16" }]);
+		expect(
+			caughtUp({ search_types: ["web"], read_through: { web: "2026-05-16" } }, "2026-05-19"),
+		).toBe(true);
 	});
 });

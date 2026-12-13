@@ -23,6 +23,10 @@
  *   account not a user of the property) end the read, said as what to do.
  * - **Numbers** are forced to their type: Google sends an exact zero `ctr`
  *   or `position` as `0` and int64 counters as strings.
+ * - **AI Overviews and AI Mode** are asked with `scope: "generativeAi"`
+ *   (read 2026-12-13: `web`, `webMultimodal` and `discover`, from
+ *   2026-05-18, no position returned, no query breakdown, and no rows at
+ *   all for a property without such impressions).
  */
 
 import { googleToken } from "../ads/google.ts";
@@ -349,6 +353,8 @@ export interface AnalyticsAsk {
 	day: string;
 	dimensions: readonly string[];
 	searchType: string;
+	/** `generativeAi`: AI Overviews and AI Mode alone; Google's `overall` unless said. */
+	scope?: "generativeAi";
 }
 
 /** `POST /sites/{property}/searchAnalytics/query` for one day: every page of rows, `startRow` on until a short one. */
@@ -373,6 +379,7 @@ export async function queryDay(
 					endDate: ask.day,
 					dimensions: ask.dimensions,
 					type: ask.searchType,
+					...(ask.scope ? { scope: ask.scope } : {}),
 					dataState: "final",
 					rowLimit: ROW_LIMIT,
 					startRow: page * ROW_LIMIT,

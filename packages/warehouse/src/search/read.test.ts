@@ -51,10 +51,40 @@ function steps() {
 	return { steps: s, slept, ran };
 }
 
-type Rows = (dimensions: string[], day: string, type: string) => Array<Record<string, unknown>>;
+type Rows = (
+	dimensions: string[],
+	day: string,
+	type: string,
+	scope?: string,
+) => Array<Record<string, unknown>>;
+
+/** AI Overviews and AI Mode's rows, as Google sends them: no position. */
+const aiRows: Rows = (dimensions, day) => {
+	const metric = (clicks: number, impressions: number) => ({
+		clicks,
+		impressions,
+		ctr: impressions ? clicks / impressions : 0,
+	});
+	switch (dimensions.slice(1).join(",")) {
+		case "":
+			return [{ keys: [day], ...metric(3, 40) }];
+		case "page":
+			return [
+				{ keys: [day, "https://example.com/shoes"], ...metric(2, 25) },
+				{ keys: [day, "https://example.com/guide"], ...metric(1, 15) },
+			];
+		case "country":
+			return [{ keys: [day, "USA"], ...metric(3, 40) }];
+		case "device":
+			return [{ keys: [day, "MOBILE"], ...metric(3, 40) }];
+		default:
+			throw new Error(`AI Overviews has no ${dimensions.join(",")} breakdown`);
+	}
+};
 
 /** Each day's rows, by the dimensions asked. */
-const defaultRows: Rows = (dimensions, day) => {
+const defaultRows: Rows = (dimensions, day, type, scope) => {
+	if (scope === "generativeAi") return aiRows(dimensions, day, type, scope);
 	const metric = (clicks: number, impressions: number, position: number) => ({
 		clicks,
 		impressions,
@@ -126,6 +156,7 @@ function fakeConsole(
 				body.dimensions as string[],
 				body.startDate as string,
 				body.type as string,
+				body.scope as string | undefined,
 			);
 			return { body: { rows, responseAggregationType: "byProperty" } };
 		}
@@ -168,7 +199,7 @@ async function setup(options: { test?: SearchTest | null; readThrough?: string }
 	if (options.readThrough) {
 		consoles.state.putConnection({
 			...(consoles.state.connection(connection.id) ?? connection),
-			read_through: { web: options.readThrough },
+			read_through: { web: options.readThrough, generative_ai: options.readThrough },
 		});
 	}
 	const deps = (
@@ -270,7 +301,15 @@ describe.skipIf(!hasIceberg)("a read, into the tables", () => {
 		const run = await p.consoles.syncNow(p.connection.id, "admin");
 		expect(run).toMatchObject({
 			trigger: "manual",
-			windows: [{ search_type: "web", from: shiftDay(TODAY, -4), to: shiftDay(TODAY, -3) }],
+			windows: [
+				{ search_type: "web", from: shiftDay(TODAY, -4), to: shiftDay(TODAY, -3) },
+				{
+					search_type: "web",
+					scope: "generative_ai",
+					from: shiftDay(TODAY, -4),
+					to: shiftDay(TODAY, -3),
+				},
+			],
 		});
 		const params = p.started[0] as SearchReadParams;
 		const google = fakeConsole();
@@ -289,16 +328,25 @@ describe.skipIf(!hasIceberg)("a read, into the tables", () => {
 			`web by_page ${d2}`,
 			`web by_query_page ${d1}`,
 			`web by_query_page ${d2}`,
+			`web ai_by_date ${d1}`,
+			`web ai_by_page ${d1}`,
+			`web ai_by_page ${d2}`,
+			`web ai_by_country ${d1}`,
+			`web ai_by_device ${d1}`,
 			"sitemaps",
 			"finish",
 		]);
 		// One query a table and day, and the sitemaps.
-		expect(google.requests.filter((r) => r.url.endsWith("/searchAnalytics/query"))).toHaveLength(
-			12,
-		);
+		const analytics = google.requests.filter((r) => r.url.endsWith("/searchAnalytics/query"));
+		expect(analytics).toHaveLength(20);
+		// AI Overviews asked with Google's scope, final data, never by query.
+		const ai = analytics.map((r) => JSON.parse(r.body)).filter((b) => b.scope === "generativeAi");
+		expect(ai).toHaveLength(8);
+		expect(ai.every((b) => b.type === "web" && b.dataState === "final")).toBe(true);
+		expect(ai.some((b) => (b.dimensions as string[]).includes("query"))).toBe(false);
 		expect(p.consoles.state.run(params.run)).toMatchObject({
 			status: "completed",
-			requests: 13,
+			requests: 21,
 			rows: {
 				by_date: 2,
 				by_country: 4,
@@ -306,15 +354,23 @@ describe.skipIf(!hasIceberg)("a read, into the tables", () => {
 				by_query: 4,
 				by_page: 2,
 				by_query_page: 2,
+				ai_by_date: 2,
+				ai_by_page: 4,
+				ai_by_country: 2,
+				ai_by_device: 2,
 				sitemaps: 1,
 			},
 		});
 		expect(p.consoles.state.connection(p.connection.id)).toMatchObject({
 			status: "active",
-			read_through: { web: d2 },
+			read_through: { web: d2, generative_ai: d2 },
 			sitemaps_day: "2026-12-13",
 		});
 		expect([...p.consoles.state.tablesMade()].sort()).toEqual([
+			"ai_by_country",
+			"ai_by_date",
+			"ai_by_device",
+			"ai_by_page",
 			"by_country",
 			"by_date",
 			"by_device",
@@ -340,6 +396,15 @@ describe.skipIf(!hasIceberg)("a read, into the tables", () => {
 			day_key: `${PROPERTY}|web|${d1}`,
 		});
 		expect(queries()).toHaveLength(4);
+		// AI Overviews' pages: clicks, impressions and CTR, no position, keyed by the day as the rest.
+		const aiPages = p.table("ai_by_page", "*", "date, page");
+		expect(Object.keys(aiPages[0] ?? {})).not.toContain("position");
+		expect(aiPages.map((r) => [r.date, r.page, r.clicks, r.impressions, r.day_key])).toEqual([
+			[d1, "https://example.com/guide", 1, 15, `${PROPERTY}|web|${d1}`],
+			[d1, "https://example.com/shoes", 2, 25, `${PROPERTY}|web|${d1}`],
+			[d2, "https://example.com/guide", 1, 15, `${PROPERTY}|web|${d2}`],
+			[d2, "https://example.com/shoes", 2, 25, `${PROPERTY}|web|${d2}`],
+		]);
 		expect(p.table("sitemaps", "property, path, submitted, errors, is_pending", "path")).toEqual([
 			{
 				property: PROPERTY,
@@ -352,7 +417,12 @@ describe.skipIf(!hasIceberg)("a read, into the tables", () => {
 
 		// Read again: only the last day held, read again, its one query gone and the other's clicks revised.
 		const again = await p.consoles.syncNow(p.connection.id, "admin");
-		expect(again).toMatchObject({ windows: [{ search_type: "web", from: d2, to: d2 }] });
+		expect(again).toMatchObject({
+			windows: [
+				{ search_type: "web", from: d2, to: d2 },
+				{ search_type: "web", scope: "generative_ai", from: d2, to: d2 },
+			],
+		});
 		const revised: Rows = (dimensions, day, type) =>
 			defaultRows(dimensions, day, type)
 				.filter((row) => !(day === d2 && (row.keys as string[])[1] === "running shoes"))
@@ -378,6 +448,8 @@ describe.skipIf(!hasIceberg)("a read, into the tables", () => {
 		);
 		expect(queries().map((r) => r.date)).toEqual([d1, d1]);
 		expect(p.table("by_date", "date", "date").map((r) => r.date)).toEqual([d1]);
+		// A day with no AI Overviews impression has no rows from Google: emptied too.
+		expect(p.table("ai_by_date", "date", "date").map((r) => r.date)).toEqual([d1]);
 	});
 });
 
@@ -418,7 +490,11 @@ describe("a read that stops part way", () => {
 		expect(after?.next_read_at).toBeGreaterThan(p.now() + 3_600_000);
 		const next = await p.consoles.syncNow(p.connection.id, "admin");
 		expect(next).toMatchObject({
-			windows: [{ search_type: "web", from: d(5), to: d(3) }],
+			// AI Overviews, not reached, from where it last held.
+			windows: [
+				{ search_type: "web", from: d(5), to: d(3) },
+				{ search_type: "web", scope: "generative_ai", from: d(6), to: d(3) },
+			],
 			sitemaps: true,
 		});
 	});

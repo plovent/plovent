@@ -71,7 +71,7 @@ const SearchConsoleConnection = describe(
 		next_read_at: v.nullable(v.number()),
 		read_through: describe(
 			v.record(v.string(), v.string()),
-			"By search type, the last Pacific day every table holds",
+			"By search type, the last Pacific day every table holds; `generative_ai`, the last day AI Overviews and AI Mode's tables (`search_ai_*`) hold",
 		),
 		sitemaps_day: v.nullable(v.string()),
 		last_success_at: v.nullable(v.number()),
@@ -96,7 +96,19 @@ const SearchConsoleRun = describe(
 		connection: v.string(),
 		trigger: v.picklist(["daily", "manual"]),
 		day: v.string(),
-		windows: v.array(v.object({ search_type: v.string(), from: v.string(), to: v.string() })),
+		windows: v.array(
+			v.object({
+				search_type: v.string(),
+				scope: v.optional(
+					describe(
+						v.literal("generative_ai"),
+						"AI Overviews and AI Mode's figures, into the `search_ai_*` tables",
+					),
+				),
+				from: v.string(),
+				to: v.string(),
+			}),
+		),
 		sitemaps: v.boolean(),
 		status: v.picklist(["running", "completed", "failed", "deferred"]),
 		started_at: v.number(),
@@ -106,7 +118,7 @@ const SearchConsoleRun = describe(
 		requests: v.number(),
 		error: v.nullable(Problem),
 	}),
-	"One read of the property: the Pacific days of each search type it reads",
+	"One read of the property: the Pacific days of each search type it reads, and of AI Overviews and AI Mode",
 );
 
 const SearchConsoleConnections = describe(
@@ -173,7 +185,7 @@ export function searchDocs(h: DocHelpers): Record<SearchOperation, Doc> {
 	return {
 		listSearchConsole: {
 			summary:
-				"The project's Search Console properties (§5.72), and the `search_analytics_*` and `search_sitemaps` tables SQL reads them in",
+				"The project's Search Console properties (§5.72), and the `search_analytics_*`, `search_ai_*` and `search_sitemaps` tables SQL reads them in",
 			responses: {
 				"200": answer("The connections", "SearchConsoleConnections"),
 				...failures(401, 403, 404),

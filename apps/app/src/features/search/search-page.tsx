@@ -9,6 +9,9 @@
  * Once a goal is picked, as the Links page picks one, the Pages tab sets
  * each page's Google organic sessions and the conversions credited to them
  * beside its clicks, joined by the page alone: no query is ever credited.
+ * The AI Overviews tab has AI Overviews and AI Mode's own clicks,
+ * impressions and CTR against the days before, each day's clicks, and its
+ * rows by page or by day: Google gives them no position and no query.
  */
 
 import { Input } from "@cloudflare/kumo/components/input";
@@ -20,11 +23,12 @@ import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { SubmitOnEnter } from "../../components/bits.tsx";
-import { Card, CardTabs, Kpi, KpiRow } from "../../components/cards.tsx";
+import { Card, CardTabs, Figures, Kpi, KpiRow } from "../../components/cards.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
 import { Panel } from "../../components/panel.tsx";
 import { RangeChoice } from "../../components/range.tsx";
-import { PageBody, PageHeader } from "../../components/shell.tsx";
+import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
+import { Sparkline } from "../../components/sparkline.tsx";
 import { Wide } from "../../components/slot.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { answer, discovery, eventNames, searchConnections } from "../../lib/queries.ts";
@@ -32,7 +36,10 @@ import { useProject, useRange } from "../../lib/search.ts";
 import { MODELS } from "../attribution/question.ts";
 import { PerformanceTable, Withheld } from "./performance-table.tsx";
 import {
+	AI_NOTE,
 	DOCS,
+	dailyClicks,
+	dayRows,
 	daysSaid,
 	headline,
 	landingsOf,
@@ -191,6 +198,7 @@ function Breakdown({
 }) {
 	const { stale } = useRange();
 	const tab: SearchTab = search.tab ?? "query";
+	const byDay = tab === "ai" && search.by === "day";
 	const [draft, setDraft] = useState<string | null>(null);
 	return (
 		<Card
@@ -204,30 +212,43 @@ function Breakdown({
 					onChange={(next) => {
 						// A term for one tab's rows means nothing to another's.
 						setDraft(null);
-						set({ tab: next === "query" ? undefined : next, q: undefined });
+						set({ tab: next === "query" ? undefined : next, q: undefined, by: undefined });
 					}}
 				/>
 			}
 		>
 			<Stack gap="s">
 				<Row gap="m" alignItems="center" flexWrap>
-					<SubmitOnEnter search onSubmit={() => set({ q: draft?.trim() || undefined })}>
-						<Input
-							aria-label={`Search ${SEARCH_TABS.find((one) => one.value === tab)?.label.toLowerCase()}`}
-							placeholder={
-								tab === "page"
-									? "Search pages, then Enter"
-									: tab === "query"
-										? "Search queries, then Enter"
-										: "Search, then Enter"
-							}
-							size="sm"
-							maxLength={200}
-							className="w-72 max-w-full"
-							value={draft ?? search.q ?? ""}
-							onChange={(event) => setDraft(event.target.value)}
+					{!byDay && (
+						<SubmitOnEnter search onSubmit={() => set({ q: draft?.trim() || undefined })}>
+							<Input
+								aria-label={`Search ${tab === "ai" ? "pages" : SEARCH_TABS.find((one) => one.value === tab)?.label.toLowerCase()}`}
+								placeholder={
+									tab === "page" || tab === "ai"
+										? "Search pages, then Enter"
+										: tab === "query"
+											? "Search queries, then Enter"
+											: "Search, then Enter"
+								}
+								size="sm"
+								maxLength={200}
+								className="w-72 max-w-full"
+								value={draft ?? search.q ?? ""}
+								onChange={(event) => setDraft(event.target.value)}
+							/>
+						</SubmitOnEnter>
+					)}
+					{tab === "ai" && (
+						<Segmented
+							label="AI Overviews' rows"
+							value={byDay ? "day" : "page"}
+							options={[
+								{ value: "page", label: "By page" },
+								{ value: "day", label: "By day" },
+							]}
+							onChange={(next) => set({ by: next === "day" ? "day" : undefined })}
 						/>
-					</SubmitOnEnter>
+					)}
 					{tab === "page" && (
 						<Row gap="xs" alignItems="center">
 							<Text variant="small" tone="muted" wrap="nowrap">
@@ -243,19 +264,25 @@ function Breakdown({
 					)}
 				</Row>
 				<Asked fallback={<Placeholder height="list" />}>
-					<Rows
-						tab={tab}
-						term={search.q}
-						goal={tab === "page" ? search.goal : undefined}
-						property={property}
-						onOpen={(key) =>
-							set(
-								tab === "query" ? { query: key, page: undefined } : { page: key, query: undefined },
-							)
-						}
-					/>
+					{tab === "ai" ? (
+						<AiOverviews term={search.q} byDay={byDay} property={property} />
+					) : (
+						<Rows
+							tab={tab}
+							term={search.q}
+							goal={tab === "page" ? search.goal : undefined}
+							property={property}
+							onOpen={(key) =>
+								set(
+									tab === "query"
+										? { query: key, page: undefined }
+										: { page: key, query: undefined },
+								)
+							}
+						/>
+					)}
 				</Asked>
-				<Withheld>{WITHHELD}</Withheld>
+				<Withheld>{tab === "ai" ? AI_NOTE : WITHHELD}</Withheld>
 			</Stack>
 		</Card>
 	);
@@ -284,6 +311,74 @@ function GoalPicker({
 	);
 }
 
+/**
+ * AI Overviews and AI Mode's figures: clicks, impressions and CTR against
+ * the days before, each day's clicks, and the rows by page (kept to a term)
+ * or by day. No position, as Google gives none.
+ */
+function AiOverviews({
+	term,
+	byDay,
+	property,
+}: {
+	term: string | undefined;
+	byDay: boolean;
+	property: string | undefined;
+}) {
+	const project = useProject();
+	const { from } = useRange();
+	const { data } = useSuspenseQuery(
+		answer(
+			project.id,
+			searchQuestion(from, {
+				scope: "generative_ai",
+				dimension: "page",
+				...(property ? { property } : {}),
+				...(term && !byDay ? { search: term } : {}),
+			}),
+		),
+	);
+	const results = data.results;
+	if (!results) return null;
+	if (results.status !== "ok") {
+		return (
+			<Nothing
+				title={results.status === "not_read" ? "Not read yet" : "Nothing to show"}
+				description={results.detail ?? "AI Overviews' figures couldn't be read."}
+			/>
+		);
+	}
+	const rows = byDay ? dayRows(results) : results.rows;
+	return (
+		<Stack gap="m">
+			<Figures figures={headline(results)} against="the days before" />
+			<Row gap="s" alignItems="center">
+				<Sparkline counts={dailyClicks(results)} label="AI Overview clicks each day" />
+				<Text variant="small" tone="muted">
+					{`Clicks from AI Overviews and AI Mode each day, ${daysSaid(results.days)}`}
+				</Text>
+			</Row>
+			{rows.length === 0 ? (
+				<Nothing
+					title="None"
+					description={
+						term && !byDay
+							? `No page matching “${term}” was linked from an AI Overview in ${daysSaid(results.days)}.`
+							: `No AI Overview or AI Mode answer linked to the site in ${daysSaid(results.days)}.`
+					}
+				/>
+			) : (
+				<PerformanceTable
+					tab={byDay ? "date" : "ai"}
+					rows={rows}
+					compared={!byDay && results.previous_days !== null}
+					positioned={false}
+				/>
+			)}
+		</Stack>
+	);
+}
+
 /** The rows of a tab: a query's and a page's searched by the deployment, a country's and a device's here. */
 function Rows({
 	tab,
@@ -292,7 +387,7 @@ function Rows({
 	property,
 	onOpen,
 }: {
-	tab: SearchTab;
+	tab: Exclude<SearchTab, "ai">;
 	term: string | undefined;
 	/** On the Pages tab, the event credited to the pages Google's organic results landed visits on. */
 	goal: string | undefined;

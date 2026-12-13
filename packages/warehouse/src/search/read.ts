@@ -6,7 +6,9 @@
  * 2. **a step per table and day** (per 30 days for the small tables: by
  *    date, country and device), each asking Google one day at a time and
  *    writing what it read, the days it covers replaced; a step retried
- *    after its commit writes nothing again;
+ *    after its commit writes nothing again; AI Overviews and AI Mode's
+ *    window last, into the `search_ai_*` tables, asked with `scope:
+ *    "generativeAi"` and kept without a position, as Google sends none;
  * 3. **sitemaps**, once a UTC day, replaced whole for the property;
  * 4. **finish**: the outcome told to the object, with how far each search
  *    type was read through, so the next run starts there.
@@ -44,19 +46,22 @@ import {
 	suggestRegisteredProperty,
 } from "./property.ts";
 import {
+	SEARCH_AI_KINDS,
 	SEARCH_ANALYTICS_KINDS,
-	SEARCH_ANALYTICS_TABLES,
+	type SearchAiKind,
 	type SearchAnalyticsKind,
 	type SearchTableKind,
 	SITEMAPS_TABLE,
 	searchDayKey,
 	searchTableName,
+	searchTableSpec,
 } from "./tables.ts";
 import {
 	iterDays,
+	type ReadKey,
+	readKeyOf,
 	type SearchReadParams,
 	type SearchRunOutcome,
-	type SearchType,
 	type SearchWindow,
 } from "./types.ts";
 
@@ -95,10 +100,19 @@ type StepResult =
 /** The most times a rate-limited step is tried again in one run. */
 export const SEARCH_RATE_LIMIT_TRIES = 4;
 
+/** The tables a window's days are written to: AI Overviews and AI Mode's own, or the analytics tables. */
+export const kindsOf = (
+	window: Pick<SearchWindow, "scope">,
+): Array<SearchAnalyticsKind | SearchAiKind> =>
+	window.scope === "generative_ai" ? SEARCH_AI_KINDS : SEARCH_ANALYTICS_KINDS;
+
 /** A run's days of one table cut into steps: one day each, or up to the table's `days_per_step`. */
-export function stepsOf(window: SearchWindow, kind: SearchAnalyticsKind): string[][] {
+export function stepsOf(
+	window: SearchWindow,
+	kind: SearchAnalyticsKind | SearchAiKind,
+): string[][] {
 	const days = iterDays(window.from, window.to);
-	const size = Math.max(1, SEARCH_ANALYTICS_TABLES[kind].days_per_step);
+	const size = Math.max(1, searchTableSpec(kind).days_per_step);
 	const out: string[][] = [];
 	for (let i = 0; i < days.length; i += size) out.push(days.slice(i, i + size));
 	return out;
@@ -118,17 +132,16 @@ export async function runSearchRead(
 	const rows: Record<string, number> = {};
 	const made = new Set<SearchTableKind>();
 	let requests = 0;
-	// By search type and table, the last day written, each table's days in order.
+	// By search type (or AI Overviews) and table, the last day written, each table's days in order.
 	const written = new Map<string, string>();
 
-	const through = (): Partial<Record<SearchType, string>> => {
-		const out: Partial<Record<SearchType, string>> = {};
+	const through = (): Partial<Record<ReadKey, string>> => {
+		const out: Partial<Record<ReadKey, string>> = {};
 		for (const window of run.windows) {
-			const days = SEARCH_ANALYTICS_KINDS.map(
-				(kind) => written.get(`${window.search_type}:${kind}`) ?? "",
-			);
+			const key = readKeyOf(window);
+			const days = kindsOf(window).map((kind) => written.get(`${key}:${kind}`) ?? "");
 			const least = days.reduce((a, b) => (b < a ? b : a));
-			if (least) out[window.search_type] = least;
+			if (least) out[key] = least;
 		}
 		return out;
 	};
@@ -198,8 +211,10 @@ export async function runSearchRead(
 	const target = () => deps.target();
 	for (const window of run.windows) {
 		const type = window.search_type;
-		for (const kind of SEARCH_ANALYTICS_KINDS) {
-			const spec = SEARCH_ANALYTICS_TABLES[kind];
+		const key = readKeyOf(window);
+		const ai = window.scope === "generative_ai";
+		for (const kind of kindsOf(window)) {
+			const spec = searchTableSpec(kind);
 			for (const days of stepsOf(window, kind)) {
 				const first = days[0] as string;
 				const last = days[days.length - 1] as string;
@@ -210,13 +225,20 @@ export async function runSearchRead(
 						const got = await queryDay(
 							token,
 							who,
-							{ day, dimensions: spec.dimensions, searchType: type },
+							{
+								day,
+								dimensions: spec.dimensions,
+								searchType: type,
+								...(ai ? { scope: "generativeAi" as const } : {}),
+							},
 							deps,
 							throttle,
 							counted,
 						);
 						for (const row of got) {
 							const shaped = analyticsRowOf(row, spec.dimensions, day);
+							// Google sends no position for AI Overviews: none is kept.
+							if (ai) delete shaped.position;
 							read.push({
 								...shaped,
 								property,
@@ -242,7 +264,7 @@ export async function runSearchRead(
 				});
 				if (ended.end !== "done") return;
 				rows[kind] = (rows[kind] ?? 0) + ended.rows;
-				written.set(`${type}:${kind}`, last);
+				written.set(`${key}:${kind}`, last);
 				made.add(kind);
 			}
 		}

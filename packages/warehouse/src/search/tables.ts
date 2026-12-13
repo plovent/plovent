@@ -14,6 +14,10 @@
  *   new rows), so a day read twice holds what one read leaves. Sitemaps are
  *   replaced whole for the property (`property_key`).
  * - **Disconnecting keeps them**: the rows are the project's to drop by SQL.
+ * - **AI Overviews and AI Mode** (`search_ai_by_date`, `_by_page`,
+ *   `_by_country`, `_by_device`) are read with Google's `scope:
+ *   "generativeAi"`: clicks, impressions and CTR, no position (Google sends
+ *   none) and no query (Google keeps queries out of it), from 2026-05-18.
  * - **Rows are of pages and queries**, never of a visitor.
  */
 
@@ -32,12 +36,12 @@ export interface SearchTableSpec {
 	description: string;
 }
 
-const METRICS = [
+const COUNTS = [
 	["clicks", "long"],
 	["impressions", "long"],
 	["ctr", "double"],
-	["position", "double"],
 ] as const;
+const METRICS = [...COUNTS, ["position", "double"]] as const;
 const KEY = [
 	["property", "string"],
 	["search_type", "string"],
@@ -51,6 +55,7 @@ const analytics = (
 	dimensions: readonly string[],
 	daysPerStep: number,
 	description: string,
+	metrics: ReadonlyArray<readonly [string, ColumnType]> = METRICS,
 ): SearchTableSpec => ({
 	name,
 	version: 1,
@@ -59,7 +64,7 @@ const analytics = (
 	columns: [
 		...KEY,
 		...dimensions.map((dimension) => [dimension, "string"] as const),
-		...METRICS,
+		...metrics,
 		DAY_KEY,
 		READ_AT,
 	],
@@ -105,6 +110,42 @@ export const SEARCH_ANALYTICS_TABLES = {
 	),
 } as const satisfies Record<string, SearchTableSpec>;
 
+/**
+ * AI Overviews and AI Mode's figures, together as Google reports them
+ * (`scope: "generativeAi"`): no position column, as Google sends none, and
+ * no query table, as Google gives none.
+ */
+export const SEARCH_AI_TABLES = {
+	ai_by_date: analytics(
+		"search_ai_by_date",
+		[],
+		30,
+		"Each day's clicks, impressions and CTR from AI Overviews and AI Mode, together as Google reports them, from 2026-05-18: no position, no query",
+		COUNTS,
+	),
+	ai_by_page: analytics(
+		"search_ai_by_page",
+		["page"],
+		1,
+		"By day and the page an AI Overview or AI Mode linked to, its final address after redirects as Google reports it",
+		COUNTS,
+	),
+	ai_by_country: analytics(
+		"search_ai_by_country",
+		["country"],
+		30,
+		"AI Overviews and AI Mode by day and country, ISO 3166-1 alpha-3 as Google sends it",
+		COUNTS,
+	),
+	ai_by_device: analytics(
+		"search_ai_by_device",
+		["device"],
+		30,
+		"AI Overviews and AI Mode by day and device: `DESKTOP`, `MOBILE`, `TABLET`",
+		COUNTS,
+	),
+} as const satisfies Record<string, SearchTableSpec>;
+
 export const SITEMAPS_TABLE: SearchTableSpec = {
 	name: "search_sitemaps",
 	version: 1,
@@ -129,14 +170,24 @@ export const SITEMAPS_TABLE: SearchTableSpec = {
 };
 
 export type SearchAnalyticsKind = keyof typeof SEARCH_ANALYTICS_TABLES;
-export type SearchTableKind = SearchAnalyticsKind | "sitemaps";
+export type SearchAiKind = keyof typeof SEARCH_AI_TABLES;
+export type SearchTableKind = SearchAnalyticsKind | SearchAiKind | "sitemaps";
 
 /** The analytics tables a read writes, in the order it writes them. */
 export const SEARCH_ANALYTICS_KINDS = Object.keys(SEARCH_ANALYTICS_TABLES) as SearchAnalyticsKind[];
-export const SEARCH_TABLE_KINDS: SearchTableKind[] = [...SEARCH_ANALYTICS_KINDS, "sitemaps"];
+/** AI Overviews and AI Mode's tables, in the order a read writes them. */
+export const SEARCH_AI_KINDS = Object.keys(SEARCH_AI_TABLES) as SearchAiKind[];
+export const SEARCH_TABLE_KINDS: SearchTableKind[] = [
+	...SEARCH_ANALYTICS_KINDS,
+	...SEARCH_AI_KINDS,
+	"sitemaps",
+];
 
 export function searchTableSpec(kind: SearchTableKind): SearchTableSpec {
-	return kind === "sitemaps" ? SITEMAPS_TABLE : SEARCH_ANALYTICS_TABLES[kind];
+	if (kind === "sitemaps") return SITEMAPS_TABLE;
+	return kind in SEARCH_AI_TABLES
+		? SEARCH_AI_TABLES[kind as SearchAiKind]
+		: SEARCH_ANALYTICS_TABLES[kind as SearchAnalyticsKind];
 }
 
 /** A property's search type's day, as `day_key` holds it. */

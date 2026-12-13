@@ -2913,14 +2913,26 @@ export const WebServed = v.strictObject({
  * Search Console's clicks, impressions, CTR and position (§5.72), from the
  * `search_analytics_*` tables its daily read writes: one property's search
  * type, by day or by query, page, country or device, against the period
- * before. Of pages and queries, never visitors.
+ * before; or AI Overviews and AI Mode's (`scope: "generative_ai"`, the
+ * `search_ai_*` tables), without position or query. Of pages and queries,
+ * never visitors.
  */
 export const SearchPerformance = v.strictObject({
 	kind: v.literal("search_performance"),
+	scope: v.optional(
+		v.pipe(
+			v.picklist(["overall", "generative_ai"]),
+			v.description(
+				"`overall` unless said: every Google Search result, AI Overviews and AI Mode's included. `generative_ai`: AI Overviews and AI Mode alone, together as Google reports them, from May 18, 2026, `web` only: clicks, impressions and CTR with no position, by `page` (unless said), `date`, `country` or `device`, never by query.",
+			),
+		),
+	),
 	dimension: v.optional(
 		v.pipe(
 			v.picklist(["date", "query", "page", "country", "device"]),
-			v.description("What a row is: `query` unless said; `date`, each day's totals."),
+			v.description(
+				'What a row is: `query` unless said (`page` with `scope: "generative_ai"`); `date`, each day\'s totals.',
+			),
 		),
 	),
 	window: v.optional(
@@ -8573,7 +8585,7 @@ const SearchMetricsAnswer = v.object({
 	position: v.pipe(
 		v.nullable(v.number()),
 		v.description(
-			"Average position, weighted by impressions: `sum(position * impressions) / sum(impressions)`; null with none",
+			'Average position, weighted by impressions: `sum(position * impressions) / sum(impressions)`; null with none, and always with `scope: "generative_ai"`, which Google gives no position',
 		),
 	),
 });
@@ -8612,6 +8624,12 @@ export const SearchPerformanceAnswer = v.object({
 				v.description("Every property connected, as `property` may name them"),
 			),
 			search_type: v.string(),
+			scope: v.pipe(
+				v.picklist(["overall", "generative_ai"]),
+				v.description(
+					"`generative_ai`: AI Overviews and AI Mode's figures alone, every position null, as Google reports none",
+				),
+			),
 			dimension: v.picklist(["date", "query", "page", "country", "device"]),
 			days: v.pipe(
 				v.nullable(SearchDays),
@@ -8625,7 +8643,7 @@ export const SearchPerformanceAnswer = v.object({
 			totals: v.pipe(
 				v.nullable(SearchMetricsAnswer),
 				v.description(
-					"`search_analytics_by_date`'s: the only totals that count the queries Google withholds",
+					"`search_analytics_by_date`'s (`search_ai_by_date`'s with `scope: \"generative_ai\"`): the only totals that count the queries Google withholds",
 				),
 			),
 			previous_totals: v.nullable(SearchMetricsAnswer),

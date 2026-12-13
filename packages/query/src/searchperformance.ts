@@ -13,6 +13,9 @@
  *   plain average of positions is never taken.
  * - **Totals are `by_date`'s**, the only table that counts the queries
  *   Google withholds; a breakdown's rows add up to less.
+ * - **AI Overviews and AI Mode's tables** (`search_ai_*`) hold no
+ *   position, as Google sends none for them: read with `positioned:
+ *   false`, no position is summed and none is said.
  * - **A page is matched by its address**, or by its path where the site's
  *   own analytics names it so: the scheme and host cut, then the query
  *   string and fragment, as PostHog's search reports match one
@@ -31,6 +34,8 @@ export interface SearchScope {
 	searchType: string;
 	from: string;
 	to: string;
+	/** False for a table without a position (AI Overviews and AI Mode's): none is summed. */
+	positioned?: boolean;
 }
 
 /** A breakdown's rows: one table's, kept to a query, a page or a term, or to the rows named. */
@@ -53,13 +58,19 @@ export interface SearchRowsAsk extends SearchScope {
 const scopeSql = (scope: SearchScope) =>
 	`property = ${literal(scope.property)} AND search_type = ${literal(scope.searchType)} AND date >= ${literal(scope.from)} AND date <= ${literal(scope.to)}`;
 
-/** The sums every read takes: clicks, impressions, and position times impressions, to weigh it by. */
-const SUMS = `CAST(sum(clicks) AS DOUBLE) AS clicks, CAST(sum(impressions) AS DOUBLE) AS impressions,
+/**
+ * The sums every read takes: clicks, impressions, and position times
+ * impressions, to weigh it by; no position where the table holds none.
+ */
+const sumsSql = (scope: SearchScope) =>
+	scope.positioned === false
+		? "CAST(sum(clicks) AS DOUBLE) AS clicks, CAST(sum(impressions) AS DOUBLE) AS impressions"
+		: `CAST(sum(clicks) AS DOUBLE) AS clicks, CAST(sum(impressions) AS DOUBLE) AS impressions,
     CAST(sum(position * impressions) AS DOUBLE) AS position_weight`;
 
-/** Each day's totals, from `by_date`, the only table that counts the queries Google withholds. */
+/** Each day's totals, from `by_date` (or `search_ai_by_date`), the only table that counts the queries Google withholds. */
 export function searchDaysSql(location: string, scope: SearchScope): string {
-	return `SELECT date, ${SUMS}
+	return `SELECT date, ${sumsSql(scope)}
 FROM ${location}
 WHERE ${scopeSql(scope)}
 GROUP BY date
@@ -94,7 +105,7 @@ export function searchRowsSql(location: string, ask: SearchRowsAsk): string {
 			ask.keys.length === 0 ? "1 = 0" : `${column} IN (${ask.keys.map(literal).join(", ")})`,
 		);
 	}
-	return `SELECT ${column} AS key, ${SUMS}
+	return `SELECT ${column} AS key, ${sumsSql(ask)}
 FROM ${location}
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${column}
@@ -142,14 +153,17 @@ export const addSums = (rows: readonly SearchSums[]): SearchSums =>
 		{ clicks: 0, impressions: 0, position_weight: 0 },
 	);
 
-/** Sums said as metrics: CTR clicks over impressions, position weighted by impressions. */
-export function metricsOf(sums: SearchSums): SearchMetrics {
+/**
+ * Sums said as metrics: CTR clicks over impressions, position weighted by
+ * impressions; null where `positioned` is false, as AI Overviews' is.
+ */
+export function metricsOf(sums: SearchSums, positioned = true): SearchMetrics {
 	const seen = sums.impressions > 0;
 	return {
 		clicks: sums.clicks,
 		impressions: sums.impressions,
 		ctr: seen ? sums.clicks / sums.impressions : null,
-		position: seen ? sums.position_weight / sums.impressions : null,
+		position: seen && positioned ? sums.position_weight / sums.impressions : null,
 	};
 }
 
