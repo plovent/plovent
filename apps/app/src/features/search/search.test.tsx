@@ -14,7 +14,9 @@
  * findings by severity each opening its URLs, what a project naming no host
  * is told, and the tab shown with no property connected. And the Crawlers
  * tab: what search crawlers got and the pages people found missing, its
- * findings first.
+ * findings first. And the Bing tab: Bing Webmaster Tools' weekly figures by
+ * query or page, Bing's own position, the note on its weeks, and the tab
+ * shown with no property connected.
  */
 
 import { act } from "react";
@@ -366,7 +368,9 @@ function crawlsAnswer(status: "ok" | "not_configured" = "ok") {
 	};
 }
 
-function api(options: { connected?: boolean; hosts?: boolean; crawls?: boolean } = {}) {
+function api(
+	options: { connected?: boolean; hosts?: boolean; crawls?: boolean; bing?: boolean } = {},
+) {
 	const connected = options.connected ?? true;
 	return (sent: Sent) => {
 		if (sent.method === "POST" && sent.path === "/query") {
@@ -376,6 +380,9 @@ function api(options: { connected?: boolean; hosts?: boolean; crawls?: boolean }
 			}
 			if (asked.kind === "crawls") {
 				return Response.json(crawlsAnswer(options.crawls === false ? "not_configured" : "ok"));
+			}
+			if (asked.kind === "bing_performance") {
+				return Response.json(bingAnswer(sent.body as { dimension?: string }, options.bing));
 			}
 		}
 		if (sent.path === "/search_console") {
@@ -856,4 +863,92 @@ test("the Crawlers tab says why where none are counted, and is not offered where
 	expect(knownBy("none")).toBe("User agent only");
 	expect(canonicalSaid("self")).toBe("Itself");
 	expect(canonicalSaid(null)).toBe("–");
+});
+
+// ---- Bing ---------------------------------------------------------------------------------
+
+/** What `bing_performance` answers: Bing's figures by query or page, or no key connected. */
+function bingAnswer(asked: { dimension?: string }, connected = true) {
+	const row = (key: string, clicks: number, impressions: number, position: number | null) => ({
+		key,
+		clicks,
+		impressions,
+		ctr: impressions ? clicks / impressions : null,
+		position,
+	});
+	const byPage = asked.dimension === "page";
+	return {
+		kind: "bing_performance",
+		results: {
+			status: connected ? "ok" : "not_connected",
+			detail: connected ? null : "No Bing Webmaster Tools key is connected",
+			site: connected ? "https://example.com/" : null,
+			sites: connected ? ["https://example.com/"] : [],
+			dimension: byPage ? "page" : "query",
+			days: connected ? { from: "2026-11-15", to: "2026-12-12" } : null,
+			last_day: connected ? "2026-12-12" : null,
+			totals: connected ? row("", 15, 400, 8) : null,
+			daily: connected
+				? [
+						{ date: "2026-12-05", ...row("", 10, 100, 2) },
+						{ date: "2026-12-12", ...row("", 5, 300, 10) },
+					]
+				: [],
+			rows: !connected
+				? []
+				: byPage
+					? [row("https://example.com/shoes", 9, 120, 3.25)]
+					: [row("acme shoes", 10, 100, 2), row("acme boots", 5, 300, 10)],
+			table: connected ? (byPage ? "bing_page_stats" : "bing_query_stats") : null,
+		},
+		meta: { window: { from: "2026-11-15T00:00:00Z", to: "2026-12-13T00:00:00Z" }, timezone: "UTC" },
+	};
+}
+
+const BINGED = { ...HAS, features: { search_console: true, bing_webmaster: true } };
+
+test("the Bing tab shows Bing's weekly figures by query and by page, with Bing's own position", async () => {
+	const app = await renderApp("/search?tab=bing", api(), BINGED);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("acme boots") ?? false);
+	expect(app.sent.filter((one) => one.path === "/query").map((one) => one.body)).toContainEqual({
+		kind: "bing_performance",
+		window: { from: "-7d" },
+		dimension: "query",
+	});
+	// Search Console's totals are not Bing's: not asked on its tab.
+	expect(searchQuestions(app.sent)).toEqual([]);
+	const text = app.host.textContent ?? "";
+	expect(text).toContain("Avg. position");
+	expect(text).toContain("8.0");
+	expect(text).toContain("3.8%");
+	expect(text).toContain("updates these figures once a week");
+	expect(text).toContain("Read to Dec 12");
+	unmount();
+	// By page, kept in the address.
+	const pages = await renderApp("/search?tab=bing&by=page", api(), BINGED);
+	unmount = pages.unmount;
+	await until(() => pages.host.textContent?.includes("example.com/shoes") ?? false);
+	expect(pages.host.textContent).toContain("3.3");
+	expect(pages.sent.map((one) => one.body)).toContainEqual({
+		kind: "bing_performance",
+		window: { from: "-7d" },
+		dimension: "page",
+	});
+});
+
+test("the Bing tab is shown with no property connected, says where to connect a key, and is not offered where the deployment keeps none", async () => {
+	const app = await renderApp("/search", api({ connected: false, bing: false }), BINGED);
+	unmount = app.unmount;
+	await until(
+		() => app.host.textContent?.includes("No Bing Webmaster Tools key connected") ?? false,
+	);
+	expect([...app.host.querySelectorAll("a")].map((a) => a.textContent)).toContain(
+		"Connect Bing Webmaster Tools",
+	);
+	unmount();
+	const without = await renderApp("/search", api(), HAS);
+	unmount = without.unmount;
+	await until(() => without.host.textContent?.includes("Performance") ?? false);
+	expect(without.host.textContent).not.toContain("Bing");
 });

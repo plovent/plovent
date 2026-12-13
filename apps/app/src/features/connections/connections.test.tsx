@@ -6,7 +6,9 @@
  * again, with what connecting found; its search types changed, read now,
  * tested, and disconnected only once confirmed in place; ad accounts listed
  * with how to connect one; and, for a person who may not change the
- * project, how to connect one with the API.
+ * project, how to connect one with the API. Bing Webmaster Tools' keys the
+ * same: one connected with its key and sites, the key never shown again,
+ * its sites read now, tested, changed, and disconnected once confirmed.
  */
 
 import { act } from "react";
@@ -279,4 +281,142 @@ test("says how to connect one with the API where the person may not change the p
 	} finally {
 		meta.remove();
 	}
+});
+
+// ---- Bing Webmaster Tools ---------------------------------------------------------------
+
+const BING_KEY = "bing-api-key-0123456789abcdef";
+const BING_FIRST = "bwc_0192f3a0000070008000000000000001";
+
+const bingConnection = (id: string, more: object = {}) => ({
+	id,
+	sites: [] as string[],
+	credential: { kind: "api_key", hint: "…cdef" },
+	status: "active",
+	setup: null,
+	created_at: Date.parse("2026-12-01T09:00:00Z"),
+	created_by: "oauth:me",
+	updated_at: Date.parse("2026-12-01T09:00:00Z"),
+	next_read_at: null,
+	read_sites: ["https://example.com/"],
+	read_through: { "https://example.com/": "2026-12-12" },
+	last_success_at: Date.parse("2026-12-13T06:00:00Z"),
+	...more,
+});
+
+/** A stand-in that keeps Bing Webmaster Tools' keys alone: Search Console and ad accounts not set up. */
+function bingApi(start: Array<ReturnType<typeof bingConnection>> = []) {
+	let kept = start;
+	return (sent: Sent) => {
+		if (!sent.path.startsWith("/bing_webmaster")) return undefined;
+		if (sent.path === "/bing_webmaster") {
+			if (sent.method === "POST") {
+				const body = sent.body as { sites: string[] };
+				const made = bingConnection("bwc_0192f3a0000070008000000000000002", {
+					sites: body.sites,
+					read_sites: ["https://shop.example/"],
+					read_through: {},
+					last_success_at: null,
+				});
+				kept = [...kept, made];
+				return Response.json(
+					{ connection: made, test: { ok: true, sites: made.read_sites } },
+					{ status: 201 },
+				);
+			}
+			return Response.json({ results: kept, tables: [] });
+		}
+		const id = sent.path.split("/")[2] ?? "";
+		const one = kept.find((each) => each.id === id);
+		if (!one) return undefined;
+		if (sent.method === "PATCH") {
+			const change = sent.body as { sites?: string[]; paused?: boolean };
+			const changed = {
+				...one,
+				...(change.sites ? { sites: change.sites } : {}),
+				...(change.paused !== undefined ? { status: change.paused ? "paused" : "active" } : {}),
+			};
+			kept = kept.map((each) => (each.id === id ? changed : each));
+			return Response.json({ connection: changed, test: null });
+		}
+		if (sent.method === "DELETE") {
+			kept = kept.filter((each) => each.id !== id);
+			return Response.json({ connection: one, test: null });
+		}
+		if (sent.path.endsWith("/test"))
+			return Response.json({ connection: one, test: { ok: true, sites: one.read_sites } });
+		if (sent.path.endsWith("/sync"))
+			return Response.json({ run: { id: "bwr_1", status: "running" } }, { status: 202 });
+		return undefined;
+	};
+}
+
+test("connects a Bing Webmaster Tools key with its sites, sends the key once, and never shows it again", async () => {
+	const app = await renderApp("/connections", bingApi(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Connect a key") ?? false);
+	expect(app.host.textContent).toContain("No key connected");
+	expect(app.host.textContent).toContain("Generate API Key");
+	type(field("API key") as HTMLInputElement, "short");
+	expect(button("Connect").disabled).toBe(true);
+	type(field("API key") as HTMLInputElement, BING_KEY);
+	type(field("Sites") as HTMLTextAreaElement, "shop.example\n\n");
+	await click(button("Connect"));
+	await until(() => changes(app.sent).length > 0);
+	expect(changes(app.sent)).toEqual([
+		{
+			method: "POST",
+			path: "/bing_webmaster",
+			project: "shop",
+			body: { credentials: { api_key: BING_KEY }, sites: ["shop.example"] },
+		},
+	]);
+	await until(() => app.host.textContent?.includes("Connected: https://shop.example/") ?? false);
+	expect(document.body.innerHTML).not.toContain(BING_KEY);
+	expect((field("API key") as HTMLInputElement).value).toBe("");
+});
+
+test("lists a Bing key's sites, reads it now, tests it, changes its sites, and disconnects it only once confirmed", async () => {
+	const app = await renderApp(
+		"/connections",
+		bingApi([
+			bingConnection(BING_FIRST, {
+				status: "needs_setup",
+				setup: {
+					code: "no_verified_sites",
+					message: "The key's Bing Webmaster Tools account has no verified sites",
+					fix: "Add and verify the site in Bing Webmaster Tools",
+				},
+			}),
+		]),
+		HAS,
+	);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Read now") ?? false);
+	expect(app.host.textContent).toContain("https://example.com/");
+	expect(app.host.textContent).toContain("to Dec 12");
+	expect(app.host.textContent).toContain("Key …cdef, every verified site");
+	expect(app.host.textContent).toContain("Add and verify the site in Bing Webmaster Tools");
+	await click(button("Read now"));
+	await until(() => app.host.textContent?.includes("Reading now") ?? false);
+	await click(button("Test"));
+	await until(
+		() => app.host.textContent?.includes("It can be read: https://example.com/") ?? false,
+	);
+	await click(button("Sites"));
+	const edited = [...document.body.querySelectorAll("textarea")][0] as HTMLTextAreaElement;
+	type(edited, "https://example.com/");
+	await click(button("Save"));
+	await until(() => changes(app.sent).some((one) => one.method === "PATCH"));
+	await click(button("Disconnect"));
+	await click(button("Keep"));
+	await click(button("Disconnect"));
+	await click(button("Disconnect key …cdef"));
+	await until(() => changes(app.sent).some((one) => one.method === "DELETE"));
+	expect(changes(app.sent).map((one) => [one.method, one.path, one.body])).toEqual([
+		["POST", `/bing_webmaster/${BING_FIRST}/sync`, {}],
+		["POST", `/bing_webmaster/${BING_FIRST}/test`, {}],
+		["PATCH", `/bing_webmaster/${BING_FIRST}`, { sites: ["https://example.com/"] }],
+		["DELETE", `/bing_webmaster/${BING_FIRST}`, null],
+	]);
 });

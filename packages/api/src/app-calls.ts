@@ -58,6 +58,8 @@ const LINK_FIELDS = [
 ] as const;
 /** A Search Console connection's id (§5.72): `scc_` and a UUID's hex. */
 const SEARCH_CONNECTION = "scc_[0-9a-f]{32}";
+/** A Bing Webmaster Tools connection's id (§5.72): `bwc_` and a uuid's 32 hex digits. */
+const BING_CONNECTION = "bwc_[0-9a-f]{32}";
 /** An insight or a dashboard by its id, or an insight by its 8-character short id. */
 const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
@@ -113,8 +115,9 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: /^\/project\/settings$/ },
 	// The project's campaign links (§5.71).
 	{ method: "GET", path: new RegExp(`^/links(/${LINK})?$`) },
-	// The project's Search Console properties and its ad accounts, the Connections page's (§5.72, §5.64).
-	{ method: "GET", path: /^\/(search_console|ad_accounts)$/ },
+	// The project's Search Console properties, Bing Webmaster Tools keys and ad accounts, the
+	// Connections page's (§5.72, §5.64).
+	{ method: "GET", path: /^\/(search_console|bing_webmaster|ad_accounts)$/ },
 ];
 
 /**
@@ -212,6 +215,20 @@ export const APP_CHANGES: readonly AppChange[] = [
 		fields: [],
 	},
 	{ method: "DELETE", path: new RegExp(`^/search_console/${SEARCH_CONNECTION}$`), fields: [] },
+	// A Bing Webmaster Tools key connected, its sites changed, paused, given a new key, tested, read
+	// now or disconnected (§5.72), with `project:write`.
+	{ method: "POST", path: /^\/bing_webmaster$/, fields: ["credentials", "sites", "test"] },
+	{
+		method: "PATCH",
+		path: new RegExp(`^/bing_webmaster/${BING_CONNECTION}$`),
+		fields: ["sites", "paused", "credentials"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/bing_webmaster/${BING_CONNECTION}/(test|sync)$`),
+		fields: [],
+	},
+	{ method: "DELETE", path: new RegExp(`^/bing_webmaster/${BING_CONNECTION}$`), fields: [] },
 	// A campaign link made, changed, archived or brought back (§5.71): never deleted, its key never changed.
 	{ method: "POST", path: /^\/links$/, fields: ["key", ...LINK_FIELDS] },
 	{

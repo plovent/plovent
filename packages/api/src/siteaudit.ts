@@ -15,6 +15,9 @@
  * - **Google's own index status**, where the run asked Search Console's URL
  *   Inspection (`search_url_inspection`): each URL's latest inspection of
  *   the last 14 days, its findings beside the audit's.
+ * - **Bing's own crawl issues**, where a Bing Webmaster Tools connection
+ *   reads the site (`bing_crawl_issues`, now's): those on the project's
+ *   hosts, as findings beside Google's.
  * - **Of pages, never of visitors**: nothing here names a person.
  */
 
@@ -37,9 +40,12 @@ import {
 	auditSitemapRowOf,
 	type AuditTableKind,
 	auditTableRefs,
+	type BingIssueRow,
+	bingIssueRowOf,
 	RICH_RESULTS_READ,
 	type SiteAuditClient,
 } from "@plovent/warehouse/audit";
+import { BING_TABLES } from "@plovent/warehouse/bing";
 import { invalid } from "./errors.ts";
 import type { Answering } from "./question.ts";
 import type { SiteAuditPageQuestion, SiteAuditQuestion } from "./schema.ts";
@@ -173,6 +179,32 @@ FROM ${location}
 WHERE ${where.join(" AND ")}
 ORDER BY inspected_at DESC
 LIMIT ${PAGE_ROWS_READ}`;
+}
+
+/** Bing's crawl issues now, every site's: replaced whole for a site each read. */
+export function bingIssuesSql(location: string): string {
+	return `SELECT site_url, url, http_code, in_links, is_4xx, is_5xx, robots_blocked, malware, important_url_blocked, dns_error, timeout
+FROM ${location}
+ORDER BY url
+LIMIT ${PAGE_ROWS_READ}`;
+}
+
+/** Bing's crawl issues on the project's hosts (one of them where named), where its tables are read. */
+async function bingIssues(
+	answering: Answering,
+	hosts: readonly string[],
+	host?: string,
+): Promise<BingIssueRow[]> {
+	if (!answering.bing) return [];
+	const location = (await answering.bing.tables()).find(
+		(table) => table.name === BING_TABLES.crawl_issues.name,
+	)?.location;
+	if (!location) return [];
+	return (await runOf(answering)(bingIssuesSql(location)))
+		.map(bingIssueRowOf)
+		.filter((row) =>
+			host === undefined ? hosts.includes(hostOf(row.url)) : hostOf(row.url) === host,
+		);
 }
 
 /** A day's sitemaps' rows. */
@@ -332,12 +364,13 @@ async function readRows(
 ) {
 	const run = runOf(answering);
 	const sitemapDay = found.known.last_run?.read.length ? found.known.last_run.day : found.last.day;
-	const [pageRows, sitemapRows, inspectionRows] = await Promise.all([
+	const [pageRows, sitemapRows, inspectionRows, bing] = await Promise.all([
 		run(auditPagesSql(found.pages, found.days)),
 		found.sitemaps ? run(auditSitemapsSql(found.sitemaps, sitemapDay)) : Promise.resolve([]),
 		found.inspections
 			? run(auditInspectionsSql(found.inspections, inspectionDays(found.days.to)))
 			: Promise.resolve([]),
+		bingIssues(answering, found.known.hosts, host),
 	]);
 	const latest = new Map<string, AuditPageRow>();
 	for (const raw of pageRows) {
@@ -352,7 +385,7 @@ async function readRows(
 	const inspections = latestInspections(inspectionRows.map(inspectionRowFrom)).filter(
 		(row) => host === undefined || hostOf(row.url) === host,
 	);
-	return { pages: [...latest.values()], sitemaps, inspections };
+	return { pages: [...latest.values()], sitemaps, inspections, bing };
 }
 
 /** `site_audit`: the findings of the pages fetched these seven days and the latest sitemaps. */
@@ -370,6 +403,7 @@ export async function askSiteAudit(
 			pages: 0,
 			sitemaps: 0,
 			inspected: 0,
+			bing_issues: 0,
 			findings: [],
 			rich_results_read: RICH_RESULTS_READ,
 			...more,
@@ -387,8 +421,8 @@ export async function askSiteAudit(
 			"host",
 		);
 	}
-	const { pages, sitemaps, inspections } = await readRows(answering, found, host);
-	const findings = auditFindings(pages, sitemaps, inspections).filter(
+	const { pages, sitemaps, inspections, bing } = await readRows(answering, found, host);
+	const findings = auditFindings(pages, sitemaps, inspections, bing).filter(
 		(finding) => question.severity === undefined || finding.severity === question.severity,
 	);
 	return said("ok", null, found.known, {
@@ -396,6 +430,7 @@ export async function askSiteAudit(
 		pages: pages.length,
 		sitemaps: sitemaps.length,
 		inspected: inspections.length,
+		bing_issues: bing.length,
 		findings,
 	});
 }
@@ -463,13 +498,14 @@ export async function askSiteAuditPage(
 		: null;
 	const unfetched =
 		"The audit has not fetched this URL in the last 30 days: it fetches the URLs the site's sitemaps list, those never fetched first";
-	if (!latest && !inspection) return said("ok", unfetched, found.known);
-	// Found as the whole audit finds it, so a title another page shares is said.
-	const { pages, sitemaps, inspections } = await readRows(answering, found);
+	// Found as the whole audit finds it, so a title another page shares is said; Bing's crawl
+	// issues of a URL the audit never fetched are said too.
+	const { pages, sitemaps, inspections, bing } = await readRows(answering, found);
 	const findings = auditFindings(
 		[...pages.filter((one) => one.url !== url), ...(latest ? [latest] : [])],
 		sitemaps,
 		[...inspections.filter((one) => one.url !== url), ...(inspection ? [inspection] : [])],
+		bing,
 	).flatMap((finding) =>
 		finding.urls
 			.filter((one) => one.url === url)
@@ -481,6 +517,7 @@ export async function askSiteAuditPage(
 				detail: one.detail,
 			})),
 	);
+	if (!latest && !inspection) return said("ok", unfetched, found.known, { findings });
 	if (!latest)
 		return said("ok", unfetched, found.known, {
 			inspection: inspection ? inspectionView(inspection) : null,

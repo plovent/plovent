@@ -7,7 +7,8 @@
  * while they wait. A Search Console property's read (API.md §5.72,
  * `../search/read.ts`) runs in the same Workflow, its params' `source`
  * saying so, as does a project's daily site audit (§5.72,
- * `../audit/read.ts`).
+ * `../audit/read.ts`) and a Bing Webmaster Tools connection's weekly read
+ * (§5.72, `../bing/read.ts`).
  */
 
 import { secretBox } from "@plovent/secrets";
@@ -28,6 +29,9 @@ import {
 } from "./types.ts";
 import { objectSiteAudit } from "../audit/client.ts";
 import { runSiteAudit } from "../audit/read.ts";
+import { objectBingWebmaster } from "../bing/client.ts";
+import { runBingRead } from "../bing/read.ts";
+import { type BingCredential, bingSealedFor } from "../bing/types.ts";
 import { objectSearchConsole } from "../search/client.ts";
 import { runSearchRead } from "../search/read.ts";
 import { searchSealedFor } from "../search/types.ts";
@@ -100,6 +104,26 @@ export function adReadWorkflow<Env extends AdReadEnv>(
 							: {}),
 					},
 					{ ...params, source: "site_audit" },
+				);
+				return;
+			}
+			if (params.source === "bing_webmaster") {
+				await runBingRead(
+					workflowAdSteps(step),
+					{
+						object: objectBingWebmaster(ADS, params.project),
+						credential: (context) =>
+							opened<BingCredential>(
+								context.sealed,
+								bingSealedFor(params.project, context.connection.id),
+							),
+						fetch: fetcher(this.env),
+						now: Date.now,
+						wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+						target,
+						warn: (message) => console.warn(message),
+					},
+					{ ...params, source: "bing_webmaster" },
 				);
 				return;
 			}

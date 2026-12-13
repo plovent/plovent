@@ -86,6 +86,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"ad_accounts",
 	// Search Console (§5.72): kept in the ad accounts' object, read for the loop's pages.
 	"search_console",
+	// Bing Webmaster Tools (§5.72): kept in the same object, read for the loop's pages.
+	"bing_webmaster",
 	// Campaign links (§5.71): where the loop's pages' visitors come by, read in attribution.
 	"links",
 	// The brand pack slot variants are held to (§5.53): the slots' own.

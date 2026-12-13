@@ -4,7 +4,8 @@
 // check that fetches the site reads them, and a project naming none told
 // what to set; a page's latest fetch of the seven days kept; the findings
 // worked out as asked, Google's index status from URL Inspection beside
-// them; never saved; and the tables in SQL's schema. The audit's state is
+// them, and Bing's own crawl issues where Bing Webmaster Tools reads the
+// site; never saved; and the tables in SQL's schema. The audit's state is
 // the real one over `node:sqlite`.
 
 import { MemoryFlagStore } from "@plovent/flags";
@@ -15,7 +16,9 @@ import {
 	auditTableName,
 	SiteAudits,
 } from "@plovent/warehouse/audit";
+import { bingTableName } from "@plovent/warehouse/bing";
 import { describe, expect, it } from "vitest";
+import type { BingDeps } from "./bingwebmaster.ts";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { duckRows, hasDuckDb } from "../../query/src/engines.fixture.ts";
 import { type ApiEnv, handleApi } from "./api.ts";
@@ -208,7 +211,7 @@ const valuesOf = (rows: Rows) => {
 	return `(SELECT * FROM (VALUES ${rows.map((row) => `(${columns.map((c) => sqlValue(row[c])).join(", ")})`).join(", ")}) AS t(${columns.join(", ")}))`;
 };
 
-function duckEngine(tables: Partial<Record<AuditTableKind, Rows>>) {
+function duckEngine(tables: Partial<Record<AuditTableKind, Rows>>, bing?: Rows) {
 	const asked: string[] = [];
 	const engine: QueryEngine = {
 		run: async (plan: QueryPlan) => {
@@ -220,6 +223,8 @@ function duckEngine(tables: Partial<Record<AuditTableKind, Rows>>) {
 					valuesOf(rows as Rows),
 				);
 			}
+			if (bing)
+				sql = sql.replaceAll(`warehouse.${bingTableName("shop", "crawl_issues")}`, valuesOf(bing));
 			return { rows: duckRows(sql) };
 		},
 	};
@@ -235,6 +240,7 @@ async function setup(
 		bound?: boolean;
 		perDay?: number;
 		inspected?: boolean;
+		bing?: Rows;
 	} = {},
 ) {
 	const tokens = new MemoryTokenStore();
@@ -270,11 +276,23 @@ async function setup(
 		},
 		namespace: "warehouse",
 	};
-	const { engine, asked } = duckEngine({
-		pages: PAGES,
-		sitemaps: SITEMAPS,
-		...(options.inspected ? { inspection: INSPECTIONS } : {}),
-	});
+	const { engine, asked } = duckEngine(
+		{
+			pages: PAGES,
+			sitemaps: SITEMAPS,
+			...(options.inspected ? { inspection: INSPECTIONS } : {}),
+		},
+		options.bing,
+	);
+	// Bing's crawl issues, where a connection's read made its table.
+	const bingWebmaster = options.bing
+		? ({
+				store: { list: async () => [], tables: async () => ["crawl_issues"] },
+				box: null,
+				fetch: async () => new Response(null, { status: 404 }),
+				namespace: "warehouse",
+			} as unknown as BingDeps)
+		: undefined;
 	const call = async (method: string, path: string, token: string, body?: unknown) => {
 		const response = await handleApi(
 			new Request(`https://example.com${path}`, {
@@ -289,6 +307,7 @@ async function setup(
 				flags,
 				engine,
 				...(options.bound === false ? {} : { siteAudit }),
+				...(bingWebmaster ? { bingWebmaster } : {}),
 			},
 		);
 		if (!response) throw new Error("not an API path");
@@ -352,6 +371,43 @@ describe.skipIf(!hasDuckDb())("the site audit, asked", () => {
 				(one) => one.severity === "error",
 			),
 		).toBe(true);
+	});
+
+	it("says Bing's own crawl issues on the project's hosts beside the audit's", async () => {
+		const issue = (url: string, more: Json): Json => ({
+			site_url: "https://example.com/",
+			url,
+			http_code: 200,
+			in_links: 0,
+			is_4xx: false,
+			is_5xx: false,
+			robots_blocked: false,
+			malware: false,
+			important_url_blocked: false,
+			dns_error: false,
+			timeout: false,
+			...more,
+		});
+		const { ask } = await setup({
+			bing: [
+				issue("https://example.com/gone", { http_code: 404, is_4xx: true, in_links: 2 }),
+				issue("https://example.com/admin", { robots_blocked: true }),
+				// Another host's: not the project's to fix.
+				issue("https://other.example.org/x", { is_5xx: true, http_code: 500 }),
+			],
+		});
+		const results = (await ask({ kind: "site_audit" })).body.results as Json;
+		expect(results.bing_issues).toBe(2);
+		const findings = results.findings as Array<{ kind: string; urls: Array<Json> }>;
+		expect(findings.find((one) => one.kind === "bing_crawl_error")?.urls).toEqual([
+			{ url: "https://example.com/gone", detail: "answered 404, 2 links in" },
+		]);
+		expect(findings.find((one) => one.kind === "bing_robots_blocked")?.urls).toHaveLength(1);
+		const page = (await ask({ kind: "site_audit_page", url: "https://example.com/gone" })).body
+			.results as { findings: Array<Json> };
+		expect(page.findings.map((one) => one.kind)).toContain("bing_crawl_error");
+		const none = (await (await setup()).ask({ kind: "site_audit" })).body.results as Json;
+		expect(none.bing_issues).toBe(0);
 	});
 
 	it("refuses a host not the project's, and is never saved", async () => {

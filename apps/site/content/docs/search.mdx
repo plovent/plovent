@@ -3,7 +3,7 @@ title: Search Console
 description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
 ---
 
-Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, your site's Worker records [what crawlers got](#crawlers), and your build [checks each page's head](#build) before it ships.
+Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, your site's Worker records [what crawlers got](#crawlers), your build [checks each page's head](#build) before it ships, and [Bing Webmaster Tools](#bing) is read once a week beside Google.
 
 Search Console's data is about pages and searches, never about people. Nothing joins a search to a visitor, a session or an event, so it needs no line in your privacy notice.
 
@@ -202,6 +202,8 @@ What Google says adds four findings:
 
 If Google refuses (the service account isn't a user of the property, or the day's quota is spent), the tab says so and the next day's run tries again. Each answer is kept in a table SQL reads, `search_url_inspection`, a row per page asked about a day.
 
+Where you've [connected Bing Webmaster Tools](#bing), Bing's own crawl issues on your hosts are findings too: pages Bingbot got a 4xx or 5xx, a DNS failure or a timeout from, and pages with malware (errors), and pages `robots.txt` keeps Bingbot from (warnings).
+
 ## What crawlers got [#crawlers]
 
 The site audit fetches your pages as Plovent; your site's own Worker sees what Google and the other search engines actually got. With [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker) in front of your site (the Vite plugin and the Astro integration put it there), each request by a search engine's crawler is counted at your deployment, whatever the answer:
@@ -246,6 +248,29 @@ plovent({ seo: { strict: true } });
 
 TanStack Start's prerendered pages are checked once its prerender finishes, and Astro's as its build ends. Error pages (`404.html`, `500.html`), TanStack Start's single-page shell and redirect pages are left out. Pages rendered on each request are never seen at build time: the [daily audit](#audit) reads those from your live site.
 
+## Bing Webmaster Tools [#bing]
+
+Plovent reads Bing's figures for your site from Bing Webmaster Tools with an API key you make. Like Search Console's, they're about pages and searches, never people.
+
+1. **Verify your site** in [Bing Webmaster Tools](https://www.bing.com/webmasters), if you haven't. You can import it from Google Search Console there.
+2. **Make a key.** In Bing Webmaster Tools, open **Settings** (the gear, top right), then **API access**. Accept the terms, then under **API Key** choose **Generate API Key**, and copy it. One key belongs to your Bing user and reads every site you've verified.
+3. **Connect it.** In the app, open **Connections**, paste the key under **Bing Webmaster Tools**, list the sites to read (or leave them out for every verified site), and choose **Connect**.
+
+   Or with the API, with a credential that has `project:write`:
+
+   ```bash
+   curl https://plovent.example.com/v0/bing_webmaster \
+     -H "Authorization: Bearer $PLOVENT_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"credentials": {"api_key": "…"}, "sites": ["https://example.com/"]}'
+   ```
+
+Give a site as Bing lists it, `https://example.com/`, or as a bare host, `example.com`. The key is checked with Bing straight away: a key Bing refuses or a site you haven't verified there is turned away, saying what to do. The key is stored encrypted and never shown again, and it's left out of every error and log. Only a person can connect one.
+
+**What is read, and when.** Bing updates its search figures once a week and gives no date range, so Plovent reads each site once a week, starting right after you connect: its top queries and top pages by day (`bing_query_stats` and `bing_page_stats`), its crawl figures by day (`bing_crawl_stats`: pages crawled, crawl errors, pages in the index, status codes), and the URLs Bingbot had trouble with now (`bing_crawl_issues`). Each read takes the last six months Bing keeps and merges it in, so days Bing has since dropped stay in your tables. If Bing asks Plovent to slow down, the read waits an hour. **Read now** on Connections reads now, up to four times a day.
+
+**In the app.** The Search page's **Bing** tab shows clicks, impressions, click-through rate and Bing's average position over the range, clicks each day, and Bing's top queries or pages. The days end on the last one Bing has. Bing lists its top queries and pages alone, so they add up to less than your whole site's traffic. Bing's crawl issues show up in the [site audit](#audit). Agents ask with the `bing_performance` MCP tool, or `{ "kind": "bing_performance" }` on `POST /v0/query`; `bing_webmaster_connections` lists the keys connected, never a key.
+
 ## What Google leaves out
 
 - **Rare searches.** Google never sends queries that few people searched, to protect their privacy. So queries and pages add up to less than the daily totals in `search_analytics_by_date`, which do count them.
@@ -254,6 +279,6 @@ TanStack Start's prerendered pages are checked once its prerender finishes, and 
 
 ## Disconnecting
 
-`DELETE /v0/search_console/{id}` stops the reads. The tables keep the rows already read; drop them with SQL if you want them gone.
+`DELETE /v0/search_console/{id}` stops the reads, and `DELETE /v0/bing_webmaster/{id}` Bing's. The tables keep the rows already read; drop them with SQL if you want them gone.
 
 API.md §5.72 has every field, refusal and limit.

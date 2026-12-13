@@ -40,6 +40,7 @@ import * as findingsSchema from "./findingsschema.ts";
 import * as conversionSchema from "./conversionschema.ts";
 import * as formSchema from "./formschema.ts";
 import * as adSchema from "./adschema.ts";
+import * as bingSchema from "./bingwebmasterschema.ts";
 import * as searchConsoleSchema from "./searchconsoleschema.ts";
 import * as routerSchema from "./routerschema.ts";
 import * as adConversionSchema from "./adconversionschema.ts";
@@ -93,6 +94,7 @@ const COMPONENTS = {
 	SearchOpportunities: schema.SearchOpportunities,
 	SiteAudit: schema.SiteAudit,
 	SiteAuditPage: schema.SiteAuditPage,
+	BingPerformance: schema.BingPerformance,
 	Heatmap: schema.Heatmap,
 	ScrollDepth: schema.ScrollDepth,
 	HeatmapEvents: schema.HeatmapEvents,
@@ -154,6 +156,7 @@ const COMPONENTS = {
 	SearchOpportunitiesAnswer: schema.SearchOpportunitiesAnswer,
 	SiteAuditAnswer: schema.SiteAuditAnswer,
 	SiteAuditPageAnswer: schema.SiteAuditPageAnswer,
+	BingPerformanceAnswer: schema.BingPerformanceAnswer,
 	HeatmapAnswer: schema.HeatmapAnswer,
 	ScrollDepthAnswer: schema.ScrollDepthAnswer,
 	HeatmapEventsAnswer: schema.HeatmapEventsAnswer,
@@ -500,6 +503,7 @@ const COMPONENTS = {
 	...formSchema.COMPONENTS,
 	...adSchema.COMPONENTS,
 	...searchConsoleSchema.COMPONENTS,
+	...bingSchema.COMPONENTS,
 	...routerSchema.COMPONENTS,
 	...adConversionSchema.COMPONENTS,
 	Error: schema.ErrorBody,
@@ -3462,6 +3466,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...adSchema.adDocs({ answer, body, failures }),
 	// Search Console: its properties connected, tested and read (§5.72).
 	...searchConsoleSchema.searchDocs({ answer, body, failures }),
+	...bingSchema.bingDocs({ answer, body, failures }),
 	// Routers: made, changed, simulated, and their lift by route (§5.62).
 	...routerSchema.routerDocs({ answer, body, failures, query, id: ID }),
 	// Conversions to ad platforms: a conversions destination checked (§5.63).
@@ -3595,6 +3600,7 @@ export function openApi(): Record<string, unknown> {
 			search_opportunities: "#/components/schemas/SearchOpportunities",
 			site_audit: "#/components/schemas/SiteAudit",
 			site_audit_page: "#/components/schemas/SiteAuditPage",
+			bing_performance: "#/components/schemas/BingPerformance",
 			actors: "#/components/schemas/Actors",
 			ai_traces: "#/components/schemas/AiTraces",
 			ai_trace: "#/components/schemas/AiTrace",
@@ -3640,6 +3646,7 @@ export function openApi(): Record<string, unknown> {
 			search_opportunities: "#/components/schemas/SearchOpportunitiesAnswer",
 			site_audit: "#/components/schemas/SiteAuditAnswer",
 			site_audit_page: "#/components/schemas/SiteAuditPageAnswer",
+			bing_performance: "#/components/schemas/BingPerformanceAnswer",
 			actors: "#/components/schemas/ActorsAnswer",
 			ai_traces: "#/components/schemas/AiTracesAnswer",
 			ai_trace: "#/components/schemas/AiTraceAnswer",

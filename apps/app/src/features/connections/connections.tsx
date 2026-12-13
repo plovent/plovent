@@ -5,7 +5,8 @@
  * being read, connected here with the service account's JSON key, pasted or
  * picked as a file and never shown again; their search types changed, a read
  * started now, tested again, paused, or disconnected with their tables kept.
- * Ad accounts are listed: they are connected with the API.
+ * Bing Webmaster Tools' keys the same (`bing.tsx`). Ad accounts are listed:
+ * they are connected with the API.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -43,6 +44,7 @@ import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { adAccounts, searchConnections } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { formatSearchDay } from "../search/search.ts";
+import { BingWebmaster } from "./bing.tsx";
 
 const DOCS = "https://plovent.com/docs/search";
 
@@ -91,12 +93,17 @@ export function Connections() {
 		<>
 			<PageHeader
 				title="Connections"
-				description="Where Plovent reads your site's data from beyond its own visits: Google Search Console now, ad accounts through the API."
+				description="Where Plovent reads your site's data from beyond its own visits: Google Search Console and Bing Webmaster Tools, and ad accounts through the API."
 			/>
 			<PageBody>
 				<Card title="Google Search Console" wide>
 					<Asked fallback={<Placeholder height="list" />}>
 						<SearchConsole />
+					</Asked>
+				</Card>
+				<Card title="Bing Webmaster Tools" wide>
+					<Asked fallback={<Placeholder height="list" />}>
+						<BingWebmaster />
 					</Asked>
 				</Card>
 				<Card title="Ad accounts" wide>

@@ -41,6 +41,7 @@ export type Feature =
 	| "forms"
 	| "ad_accounts"
 	| "search_console"
+	| "bing_webmaster"
 	| "site_audit";
 
 /** One call of a tool made of several, asked of the API as the tool's own are: what it answered. */
@@ -3098,7 +3099,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "site_audit",
 		title: "Site audit: what Google would trip on",
 		description:
-			"The daily site audit's findings: Plovent fetches the project's own pages once a day (robots.txt, its sitemaps, up to `audit_pages_per_day` page URLs, those never fetched first) as `PloventAudit`, and finds, of each page's latest fetch in the last 7 days: pages not answering 200, redirects and chains, noindex (meta or `X-Robots-Tag`), a canonical elsewhere, robots.txt blocking Googlebot, missing or shared titles and descriptions, JSON-LD that isn't JSON or lacks what Google requires for its rich result, FAQ markup Google no longer shows, hreflang links with no way back, and sitemaps unreadable or over Google's 50,000 URLs or 50 MB; and, where a connected Search Console property covers the site, Google's own index status from URL Inspection (up to `inspect_per_day` URLs a day, most impressions first, then pages with findings, each URL's latest inspection of 14 days): `not_indexed` with Google's coverage reason, `unknown_to_google` (in the sitemap, never seen by Google), `google_canonical_elsewhere` and `rich_result_invalid`. `last_run.inspection` says how many URLs Google was asked about and any property it stopped at. Each finding has `severity`, `fix` and up to 100 `urls` with a `detail`. `status` says `no_site_hosts` (tell the owner to set `site_hosts`), `not_run` or `ok`; `last_run` says when it ran and what it read. Pages only, never visitors.",
+			"The daily site audit's findings: Plovent fetches the project's own pages once a day (robots.txt, its sitemaps, up to `audit_pages_per_day` page URLs, those never fetched first) as `PloventAudit`, and finds, of each page's latest fetch in the last 7 days: pages not answering 200, redirects and chains, noindex (meta or `X-Robots-Tag`), a canonical elsewhere, robots.txt blocking Googlebot, missing or shared titles and descriptions, JSON-LD that isn't JSON or lacks what Google requires for its rich result, FAQ markup Google no longer shows, hreflang links with no way back, and sitemaps unreadable or over Google's 50,000 URLs or 50 MB; and, where a connected Search Console property covers the site, Google's own index status from URL Inspection (up to `inspect_per_day` URLs a day, most impressions first, then pages with findings, each URL's latest inspection of 14 days): `not_indexed` with Google's coverage reason, `unknown_to_google` (in the sitemap, never seen by Google), `google_canonical_elsewhere` and `rich_result_invalid`; and, where a Bing Webmaster Tools connection reads the site, Bing's own crawl issues now: `bing_crawl_error` (4xx, 5xx, DNS, timeout), `bing_robots_blocked`, `bing_malware`. `last_run.inspection` says how many URLs Google was asked about and any property it stopped at. Each finding has `severity`, `fix` and up to 100 `urls` with a `detail`. `status` says `no_site_hosts` (tell the owner to set `site_hosts`), `not_run` or `ok`; `last_run` says when it ran and what it read. Pages only, never visitors.",
 		scopes: ["query:read"],
 		feature: "site_audit",
 		inputSchema: question("SiteAudit"),
@@ -3146,6 +3147,46 @@ const TOOLS_ALL: readonly Tool[] = [
 			query: [],
 		}),
 	},
+	{
+		name: "bing_performance",
+		title: "Bing Search: queries and pages",
+		description:
+			"From Bing Webmaster Tools' weekly read (`bing_webmaster_connections`): one site's impressions, clicks, CTR and Bing's own average position (of an impression, as Bing sends it, weighted by impressions over days) by `dimension` (`query` default; `page`, Bing's top pages; or `date`). Bing updates these weekly and lists its top queries and pages alone, so totals are less than the site's whole; the days end on `results.last_day`, the window's length kept: say which days, and that the figures are weekly. `site` as Bing lists it (`https://example.com/`), the first read unless said. Pages and queries only, never visitors. Raw rows: SQL's `bing_query_stats`, `bing_page_stats`, `bing_crawl_stats`, `bing_crawl_issues`; Bing's crawl issues are findings in `site_audit`.",
+		scopes: ["query:read"],
+		feature: ["bing_webmaster", "query"],
+		inputSchema: question("BingPerformance"),
+		outputSchema: answer("BingPerformanceAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "bing_performance" },
+		}),
+	},
+	{
+		name: "bing_webmaster_connections",
+		title: "Bing Webmaster Tools connections",
+		description:
+			"The project's Bing Webmaster Tools API keys, read weekly into SQL's `bing_query_stats`, `bing_page_stats`, `bing_crawl_stats` and `bing_crawl_issues`: each with the sites asked for (none: every verified site), `read_sites` (the verified sites read), status, `setup` (what a person must do, where a read can't happen), `read_through` (each site's latest day) and when it was last read; with `id`, one and its last runs. Connecting one takes the key, a person's to give on the Connections page or by `POST /v0/bing_webmaster`: never ask for it.",
+		scopes: ["project:read"],
+		feature: "bing_webmaster",
+		inputSchema: {
+			type: "object",
+			properties: { id: { type: "string", description: "A connection's id, `bwc_…`" } },
+			additionalProperties: false,
+		},
+		outputSchema: {
+			anyOf: [answer("BingWebmasterConnections"), answer("BingWebmasterDetail")],
+		},
+		request: (args) => ({
+			method: "GET",
+			path:
+				typeof args.id === "string"
+					? `/v0/bing_webmaster/${encodeURIComponent(args.id)}`
+					: "/v0/bing_webmaster",
+			query: [],
+		}),
+	},
+
 	{
 		name: "web_vitals",
 		title: "Core Web Vitals by page, beside conversion",

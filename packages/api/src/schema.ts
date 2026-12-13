@@ -3101,6 +3101,48 @@ export const SiteAuditPage = v.strictObject({
 	dry_run: v.optional(v.boolean()),
 });
 
+/**
+ * Bing Webmaster Tools' impressions, clicks, CTR and average position
+ * (§5.72), from the `bing_query_stats` and `bing_page_stats` tables its
+ * weekly read writes: one site, by query, page or day. Of pages and
+ * queries, never visitors.
+ */
+export const BingPerformance = v.strictObject({
+	kind: v.literal("bing_performance"),
+	dimension: v.optional(
+		v.pipe(
+			v.picklist(["query", "page", "date"]),
+			v.description(
+				"What a row is: `query` unless said (`bing_query_stats`); `page` (`bing_page_stats`, Bing's top pages); `date`, each day's sums of the top queries.",
+			),
+		),
+	),
+	window: v.optional(
+		v.pipe(
+			Window,
+			v.description(
+				"How many days, and the last one asked: Bing updates its figures weekly, so the days end on the last one read where the window ends later, the window's length kept. `-28d` unless said; `all`, every day kept.",
+			),
+		),
+	),
+	site: v.optional(
+		v.pipe(
+			name(2000),
+			v.description(
+				"A site read, as Bing Webmaster Tools lists it (`https://example.com/`): the first connection's first site unless said.",
+			),
+		),
+	),
+	search: v.optional(
+		v.pipe(name(200), v.description("Only the rows whose query or page holds this, any case.")),
+	),
+	limit: v.optional(
+		v.pipe(int(1, 1000), v.description("Rows answered, most clicks first: 100 unless said.")),
+	),
+	timezone: v.optional(name(64)),
+	dry_run: v.optional(v.boolean()),
+});
+
 export const Question = v.variant("kind", [
 	Trend,
 	Funnel,
@@ -3120,6 +3162,7 @@ export const Question = v.variant("kind", [
 	SearchOpportunities,
 	SiteAudit,
 	SiteAuditPage,
+	BingPerformance,
 	Attribution,
 	Heatmap,
 	ScrollDepth,
@@ -3226,6 +3269,7 @@ export type SearchPerformanceQuestion = v.InferOutput<typeof SearchPerformance>;
 export type SearchOpportunitiesQuestion = v.InferOutput<typeof SearchOpportunities>;
 export type SiteAuditQuestion = v.InferOutput<typeof SiteAudit>;
 export type SiteAuditPageQuestion = v.InferOutput<typeof SiteAuditPage>;
+export type BingPerformanceQuestion = v.InferOutput<typeof BingPerformance>;
 export type AttributionQuestion = v.InferOutput<typeof Attribution>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
@@ -9061,7 +9105,7 @@ const SiteAuditFinding = v.object({
 	kind: v.pipe(
 		v.string(),
 		v.description(
-			"One of `not_ok`, `redirected`, `redirect_chain`, `noindex`, `canonical_elsewhere`, `robots_blocked`, `not_audited`, `title_missing`, `description_missing`, `duplicate_title`, `duplicate_description`, `jsonld_invalid`, `rich_result_missing`, `rich_result_retired`, `hreflang_no_return`, `not_indexed`, `unknown_to_google`, `google_canonical_elsewhere`, `rich_result_invalid`, `sitemap_unreadable`, `sitemap_too_many_urls` or `sitemap_too_large`",
+			"One of `not_ok`, `redirected`, `redirect_chain`, `noindex`, `canonical_elsewhere`, `robots_blocked`, `not_audited`, `title_missing`, `description_missing`, `duplicate_title`, `duplicate_description`, `jsonld_invalid`, `rich_result_missing`, `rich_result_retired`, `hreflang_no_return`, `not_indexed`, `unknown_to_google`, `google_canonical_elsewhere`, `rich_result_invalid`, `bing_crawl_error`, `bing_robots_blocked`, `bing_malware`, `sitemap_unreadable`, `sitemap_too_many_urls` or `sitemap_too_large`",
 		),
 	),
 	severity: v.picklist(["error", "warning", "info"]),
@@ -9084,6 +9128,12 @@ export const SiteAuditAnswer = v.object({
 				v.number(),
 				v.description(
 					"URLs with an answer from Search Console's URL Inspection in the last 14 days, each URL's latest read",
+				),
+			),
+			bing_issues: v.pipe(
+				v.number(),
+				v.description(
+					"URLs on the project's hosts with a crawl issue Bing reports now (`bing_crawl_issues`), where a Bing Webmaster Tools connection reads the site",
 				),
 			),
 			rich_results_read: v.pipe(
@@ -9141,6 +9191,68 @@ export const SiteAuditPageAnswer = v.object({
 		}),
 	),
 	meta: v.object({}),
+});
+
+const BingMetricsAnswer = v.object({
+	clicks: v.number(),
+	impressions: v.number(),
+	ctr: v.pipe(
+		v.nullable(v.number()),
+		v.description("Clicks over impressions, 0 to 1; null with none"),
+	),
+	position: v.pipe(
+		v.nullable(v.number()),
+		v.description(
+			"Bing's own average position of an impression, as it sends it, weighted by impressions over the days; null where Bing gave none",
+		),
+	),
+});
+
+export const BingPerformanceAnswer = v.object({
+	kind: v.literal("bing_performance"),
+	results: v.nullable(
+		v.object({
+			status: v.pipe(
+				v.picklist(["ok", "not_read", "not_connected", "not_configured"]),
+				v.description(
+					"`not_read`: connected, nothing read yet; `not_connected`: no Bing Webmaster Tools key connected; `not_configured`: this deployment keeps none",
+				),
+			),
+			detail: v.nullable(v.string()),
+			site: v.nullable(v.string()),
+			sites: v.pipe(v.array(v.string()), v.description("Every site read, as `site` may name them")),
+			dimension: v.picklist(["query", "page", "date"]),
+			days: v.pipe(
+				v.nullable(v.object({ from: v.string(), to: v.string() })),
+				v.description("The days read, inclusive, as Bing dates them"),
+			),
+			last_day: v.pipe(
+				v.nullable(v.string()),
+				v.description("The latest day the site's query figures hold: Bing updates them weekly"),
+			),
+			totals: v.pipe(
+				v.nullable(BingMetricsAnswer),
+				v.description(
+					"The sums of Bing's top queries (or top pages) over the days: Bing lists its top ones alone, so less than the site's whole",
+				),
+			),
+			daily: v.array(v.object({ date: v.string(), ...BingMetricsAnswer.entries })),
+			rows: v.array(
+				v.object({
+					key: v.pipe(v.string(), v.description("The query, the page's address, or the date")),
+					...BingMetricsAnswer.entries,
+				}),
+			),
+			table: v.pipe(
+				v.nullable(v.string()),
+				v.description("The table the rows were read from, as SQL names it"),
+			),
+		}),
+	),
+	meta: v.object({
+		window: v.object({ from: v.string(), to: v.string() }),
+		timezone: v.string(),
+	}),
 });
 
 const AttributionCreditAnswer = v.object({

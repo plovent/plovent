@@ -15,8 +15,8 @@
  * The Site audit tab is the deployment's own daily fetch of the site's
  * pages (`site-audit.tsx`), and the Crawlers tab what search crawlers got
  * from the site's own Worker and the pages people found missing
- * (`crawlers.tsx`, §5.49), both shown whether or not a property is
- * connected.
+ * (`crawlers.tsx`, §5.49), and the Bing tab Bing Webmaster Tools' weekly
+ * figures (`bing.tsx`), each shown whether or not a property is connected.
  */
 
 import { Input } from "@cloudflare/kumo/components/input";
@@ -40,11 +40,13 @@ import { answer, discovery, eventNames, searchConnections } from "../../lib/quer
 import { useProject, useRange } from "../../lib/search.ts";
 import { MODELS } from "../attribution/question.ts";
 import { PerformanceTable, Withheld } from "./performance-table.tsx";
+import { Bing } from "./bing.tsx";
 import { Crawlers } from "./crawlers.tsx";
 import { SiteAudit } from "./site-audit.tsx";
 import {
 	AI_NOTE,
 	AUDIT_TAB,
+	BING_TAB,
 	CRAWLERS_TAB,
 	DOCS,
 	dailyClicks,
@@ -131,13 +133,24 @@ function Searched() {
 						</Asked>
 					</Card>
 				)}
+				{/* Bing's figures are read with its own key: no property needed. */}
+				{deployment.features.bing_webmaster && (
+					<Card title="Bing" wide>
+						<Asked fallback={<Placeholder height="list" />}>
+							<BingTab search={search} set={set} />
+						</Asked>
+					</Card>
+				)}
 			</>
 		);
 	}
 	const property =
 		connections.find((one) => one.property === search.property)?.property ??
 		[...connections].sort((a, b) => a.created_at - b.created_at)[0]?.property;
-	const ownTab = search.tab === AUDIT_TAB.value || search.tab === CRAWLERS_TAB.value;
+	const ownTab =
+		search.tab === AUDIT_TAB.value ||
+		search.tab === CRAWLERS_TAB.value ||
+		search.tab === BING_TAB.value;
 	return (
 		<>
 			{connections.length > 1 && !ownTab && (
@@ -171,6 +184,7 @@ function Searched() {
 				set={set}
 				audit={deployment.features.site_audit === true}
 				crawls={deployment.features.crawls === true}
+				bing={deployment.features.bing_webmaster === true}
 			/>
 			<Opened property={property} search={search} set={set} />
 		</>
@@ -233,6 +247,7 @@ function Breakdown({
 	set,
 	audit,
 	crawls,
+	bing,
 }: {
 	property: string | undefined;
 	search: SearchPageSearch;
@@ -241,6 +256,8 @@ function Breakdown({
 	audit: boolean;
 	/** Whether the deployment reads what crawlers got: its tab shown. */
 	crawls: boolean;
+	/** Whether the deployment keeps Bing Webmaster Tools connections: its tab shown. */
+	bing: boolean;
 }) {
 	const { stale } = useRange();
 	const chosen: SearchPageTab = search.tab ?? "query";
@@ -251,6 +268,7 @@ function Breakdown({
 				...SEARCH_TABS.map(({ value, label }) => ({ value, label })),
 				...(audit ? [AUDIT_TAB] : []),
 				...(crawls ? [CRAWLERS_TAB] : []),
+				...(bing ? [BING_TAB] : []),
 			]}
 			value={chosen}
 			onChange={(next) => {
@@ -287,6 +305,22 @@ function Breakdown({
 					<Nothing
 						title="Crawls aren't read here"
 						description="This deployment reads no question of what search crawlers got."
+					/>
+				)}
+			</Card>
+		);
+	}
+	if (chosen === BING_TAB.value) {
+		return (
+			<Card title="Bing" wide stale={stale} aside={tabs}>
+				{bing ? (
+					<Asked fallback={<Placeholder height="list" />}>
+						<BingTab search={search} set={set} />
+					</Asked>
+				) : (
+					<Nothing
+						title="Bing isn't read here"
+						description="This deployment keeps no Bing Webmaster Tools connection: it needs the ADS object and the AD_READS Workflow."
 					/>
 				)}
 			</Card>
@@ -364,6 +398,26 @@ function Breakdown({
 				<Withheld>{tab === "ai" ? AI_NOTE : WITHHELD}</Withheld>
 			</Stack>
 		</Card>
+	);
+}
+
+/** The Bing tab's rows, by query or page, kept in the address as the other tabs' are. */
+function BingTab({
+	search,
+	set,
+}: {
+	search: SearchPageSearch;
+	set: (change: Partial<SearchPageSearch>) => void;
+}) {
+	return (
+		<Bing
+			by={search.by === "page" ? "page" : "query"}
+			term={search.q}
+			site={search.site}
+			onBy={(by) => set({ by: by === "page" ? "page" : undefined, q: undefined })}
+			onTerm={(q) => set({ q })}
+			onSite={(site) => set({ site, q: undefined })}
+		/>
 	);
 }
 

@@ -6,8 +6,9 @@
  * (`scope: "generative_ai"`) come without a position or a query, as Google
  * gives neither. The Site audit tab (`site-audit.tsx`) is the deployment's
  * own fetch of the site, the Crawlers tab (`crawlers.tsx`) what search
- * crawlers got from the site's own Worker. Search Console's figures are of pages and queries,
- * never of visitors.
+ * crawlers got from the site's own Worker, the Bing tab (`bing.tsx`) Bing
+ * Webmaster Tools' weekly figures. Search Console's figures are of pages
+ * and queries, never of visitors.
  */
 
 import * as v from "valibot";
@@ -34,7 +35,13 @@ export type SearchTab = (typeof SEARCH_TABS)[number]["value"];
 export const AUDIT_TAB = { value: "audit", label: "Site audit" } as const;
 /** And the Crawlers tab: what search crawlers got from the site's own Worker, no Search Console needed. */
 export const CRAWLERS_TAB = { value: "crawlers", label: "Crawlers" } as const;
-export type SearchPageTab = SearchTab | typeof AUDIT_TAB.value | typeof CRAWLERS_TAB.value;
+/** And the Bing tab: Bing Webmaster Tools' weekly figures (`bing.tsx`), no Search Console needed. */
+export const BING_TAB = { value: "bing", label: "Bing" } as const;
+export type SearchPageTab =
+	| SearchTab
+	| typeof AUDIT_TAB.value
+	| typeof CRAWLERS_TAB.value
+	| typeof BING_TAB.value;
 
 const text = (max: number) =>
 	v.fallback(v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(max))), undefined);
@@ -42,11 +49,15 @@ const text = (max: number) =>
 /** What the Search page keeps in its address: the tab, the term searched, the property, and the row opened. */
 export const SearchPageSearch = v.object({
 	tab: v.fallback(
-		v.optional(v.picklist(["query", "page", "country", "device", "ai", "audit", "crawlers"])),
+		v.optional(
+			v.picklist(["query", "page", "country", "device", "ai", "audit", "crawlers", "bing"]),
+		),
 		undefined,
 	),
-	/** On the AI Overviews tab, its rows by day rather than by page. */
-	by: v.fallback(v.optional(v.picklist(["day"])), undefined),
+	/** On the AI Overviews tab, its rows by day rather than by page; on the Bing tab, by page rather than by query. */
+	by: v.fallback(v.optional(v.picklist(["day", "page"])), undefined),
+	/** On the Bing tab, the site read, where a key reads several. */
+	site: text(2000),
 	/** The term the rows are kept to. */
 	q: text(200),
 	/** The property read, where the project has several. */

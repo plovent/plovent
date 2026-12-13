@@ -152,6 +152,9 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/search_console`, `POST /v0/search_console` | `project:read`; `project:write` to connect, never the agent template | A project's Search Console properties, connected with the customer's own service account, tested with `GET /sites`, sealed and never said back, read daily into SQL's `search_analytics_*`, `search_ai_*` and `search_sitemaps` tables (§5.72) **[built]** |
 | | `GET /v0/search_console/{id}`, `PATCH /v0/search_console/{id}`, `DELETE /v0/search_console/{id}` | `project:read`; `project:write` to change or disconnect | A property and its runs; its search types, pause, a new key; disconnected with its tables kept (§5.72) **[built]** |
 | | `POST /v0/search_console/{id}/test`, `POST /v0/search_console/{id}/sync` | `project:write` | `GET /sites` again, each setup problem said as what to do; a read now (§5.72) **[built]** |
+| | `GET /v0/bing_webmaster`, `POST /v0/bing_webmaster` | `project:read`; `project:write` to connect, never the agent template | A project's Bing Webmaster Tools API keys, tested with `GetUserSites`, sealed and never said back, read weekly into SQL's `bing_*` tables (§5.72) **[built]** |
+| | `GET /v0/bing_webmaster/{id}`, `PATCH /v0/bing_webmaster/{id}`, `DELETE /v0/bing_webmaster/{id}` | `project:read`; `project:write` to change or disconnect | A key and its runs; its sites, pause, a new key; disconnected with its tables kept (§5.72) **[built]** |
+| | `POST /v0/bing_webmaster/{id}/test`, `POST /v0/bing_webmaster/{id}/sync` | `project:write` | `GetUserSites` again; a read now (§5.72) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
@@ -2451,7 +2454,8 @@ One question per request, as `{"kind": …}`.
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
   `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
   (§5.50), `web_served` (§5.46), `crawls` (§5.49), `search_performance`,
-  `search_opportunities`, `site_audit` and `site_audit_page` (§5.72),
+  `search_opportunities`, `site_audit`, `site_audit_page` and
+  `bing_performance` (§5.72),
   `attribution` (§5.70), the
   heatmaps', the experiments', `events`, `persons`, `recordings`,
   `actors`, and AI
@@ -18548,7 +18552,7 @@ and nothing more, a refusal and a waiting approval said, the path and the
 option a site pastes, the hosts, and no entry where the deployment keeps
 no links.
 
-### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP, the daily site audit, the build's head check]**
+### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP, the daily site audit, the build's head check, Bing Webmaster Tools]**
 
 Search Console's clicks, impressions, CTR and positions, read daily into
 tables beside the site's own analytics. The data is about pages and
@@ -18844,8 +18848,9 @@ then by crawler, by path (with each path's latest status, canonical and
 noindex, and whether the site audit found it in the sitemaps), and the
 pages not found with where the links to them were.
 
-**Not yet.** Bing's figures; AI Overviews in `webMultimodal` and
-`discover`; and a live read of a real property.
+**Not yet.** AI Overviews in `webMultimodal` and `discover`; and a live
+read of a real property. Bing's figures are read from Bing Webmaster Tools
+(below).
 
 **Tests.** `packages/warehouse/src/search/property.test.ts` for the
 property's name and the listed one a near miss meant (PostHog's cases);
@@ -18989,7 +18994,12 @@ of each URL's latest inspection of the last 14 days `not_indexed` (verdict
 "URL is unknown to Google"; one no sitemap lists is `not_indexed`),
 `google_canonical_elsewhere` (Google's canonical neither the page's
 `rel=canonical` nor, naming none, the URL itself) and `rich_result_invalid`
-(an item with an `ERROR` issue, or the rich results' verdict `FAIL`),
+(an item with an `ERROR` issue, or the rich results' verdict `FAIL`), of
+Bing's crawl issues now, where a Bing Webmaster Tools connection reads the
+site (below), `bing_crawl_error` (Bingbot got a 4xx or 5xx, a DNS failure
+or a timeout), `bing_robots_blocked` (robots.txt keeps Bingbot out, an
+important URL said so) and `bing_malware`, each of a URL on the project's
+own hosts, `site_audit` saying how many as `bing_issues`,
 `sitemap_unreadable`, `sitemap_too_many_urls` (over 50,000) and
 `sitemap_too_large` (over 50 MB), each with a severity, what to change, a
 count and its first 100 URLs with a detail. Google's rich results' required
@@ -19095,6 +19105,133 @@ closes, none where the framework checks itself or `seo: false`);
 prerendered page's, in real builds; `packages/astro/src/astro.test.ts`
 for an Astro build's prerendered pages, its page rendered on request not
 named.
+
+#### Bing Webmaster Tools **[built]**
+
+Since 2026-12-13 a project connects a Bing Webmaster Tools API key, and its
+verified sites' query, page and crawl figures and crawl issues are read
+each week into four tables beside Search Console's. Of pages and queries,
+never visitors. Read against Bing Webmaster Tools' API reference on
+2026-12-13 (its JSON API, `https://ssl.bing.com/webmaster/api.svc/json/<Method>?apikey=…`:
+`GetUserSites`, `GetQueryStats`, `GetPageStats`, `GetCrawlStats`,
+`GetCrawlIssues`; the SOAP and POX APIs were retired on 2026-08-31), with
+PostHog's Bing Webmaster Tools source (MIT) as the reference for its
+semantics.
+
+| Method and path | Needs | Does |
+| --- | --- | --- |
+| `GET /v0/bing_webmaster` | `project:read` | The connections, never a key, and the tables SQL reads now |
+| `POST /v0/bing_webmaster` | `project:write`, never the agent template | Connects one: `credentials.api_key`, and `sites` (up to 50, as Bing lists them or a bare host; none for every verified site); tested unless `test: false`, sealed, read at once where the test passed; 201 with the test, 409 for a site another connection reads |
+| `GET /v0/bing_webmaster/{id}` | `project:read` | The connection and its last ten runs |
+| `PATCH /v0/bing_webmaster/{id}` | `project:write` | `sites`, `paused`, or new `credentials`, sealed; sites or a key changed are tested |
+| `DELETE /v0/bing_webmaster/{id}` | `project:write` | Disconnected: read no more, a read running stopped at its next step; its tables' rows kept |
+| `POST /v0/bing_webmaster/{id}/test` | `project:write` | `GetUserSites` again; `needs_setup` set or cleared |
+| `POST /v0/bing_webmaster/{id}/sync` | `project:write` | A read now, 202; 409 `sync_running`, `sync_too_many` (four by hand a day) |
+
+**Connecting.** In Bing Webmaster Tools, Settings (top right), API access,
+accept the terms, then API Key, Generate API Key. One key is its user's
+and reads every site that user has verified. It is sealed with
+`ENCRYPTION_KEY` bound to the project and the connection
+(`bing-webmaster:<project>:<id>`), opened only inside a read's step or a
+test, and never said back: a connection shows the key's last four
+characters. It rides each call's query string, as Bing's JSON API takes
+it, so it is redacted (`apikey=REDACTED`, and the key itself wherever it
+appears) from every error, log line and run kept. Connecting is a
+person's: the routes that take or use a key need `project:write` and
+refuse the `agent` template (403 `agent_bing_webmaster`).
+
+**The sites.** The test asks `GetUserSites` (one call) and reads the
+verified ones. With no `sites`, every verified site is read, up to 50; a
+site given is matched by its scheme, host and path, case and trailing
+slashes aside, and a bare host is its verified site's (`example.com` is
+`https://example.com/`), so two spellings of one site are read once. A host
+verified under both schemes is never guessed between: the answer names
+both. A site given that the account has not verified is **refused** (400
+`site_not_verified`, `attr: "sites"`), naming the verified sites on its
+host or the near miss it meant; a key Bing calls invalid, blocked or of no
+user is refused (400 `api_key_invalid`, `attr: "credentials"`) with where
+to make a new one. An account with no verified site is kept needing setup
+(`no_verified_sites`: add and verify the site in Bing Webmaster Tools, then
+test again). One site is read by one connection.
+
+**The weekly read.** Bing updates its query and page figures weekly and
+takes no date range: each call answers what it keeps, about six months. A
+connection is read once a week at its own minute (the first right after
+connecting), by the ad reads' Workflow (`AD_READS`, `source:
+"bing_webmaster"`) from the ads object that keeps it: no Durable Object
+class or binding is added. A run's steps are `start`, `sites` (the test
+again, a site no longer verified failing the run as setup), then one per
+site and table, then `finish`. Each table is merged by key, so a read made
+twice writes the same rows and a day Bing no longer answers is **kept**:
+the dated tables replace the days Bing answered (`day_key`, the site and
+day), a dated table answered empty left as it is; crawl issues are now's,
+replaced whole for the site (`site_key`). Dates are WCF's
+(`/Date(1316156400000-0700)/`), read as the day they name with their
+offset applied; a row whose date does not parse, or with no query, page or
+URL, is dropped and counted in a warning. Bing's throttling faults
+(`ThrottleUser`, `ThrottleHost`, `ThrottleIP`) defer the run an hour and
+never send the call again at once; an internal fault, a network error or a
+body that is not JSON is tried twice more, then the run fails, and is read
+again the next day. A faultless 400, 401 or 403 is said as the key's
+problem. Four reads by hand a day.
+
+**The tables**, in `/v0/sql`'s schema once a read made them:
+`bing_query_stats` (`site_url`, `date`, `query`, `impressions`, `clicks`,
+`avg_click_position`, `avg_impression_position`), `bing_page_stats` (the
+same with `page`, which Bing names in its `Query` field), `bing_crawl_stats`
+(a day's `crawled_pages`, `crawl_errors`, `in_index`, `in_links`,
+`code_2xx`, `code_301`, `code_302`, `code_4xx`, `code_5xx`,
+`all_other_codes`, `blocked_by_robots_txt`, `contains_malware`,
+`dns_failures`, `connection_timeout`), and `bing_crawl_issues` (`url`,
+`http_code`, `in_links`, and Bing's issue bits as flags: `is_4xx`,
+`is_5xx`, `robots_blocked`, `malware`, `important_url_blocked`,
+`dns_error`, `timeout`; a URL whose only issues are 301 or 302 redirects is
+no issue, left out). Positions are kept as Bing sends them.
+
+**The question**, `bing_performance` (`POST /v0/query`, asked, never
+saved): one site's clicks, impressions, CTR and position by `dimension`
+(`query` unless said, `page`, or `date`, the top queries' days), over
+`window` (`-28d` unless said, `all` for every day kept), the days ending on
+the last day the site's figures hold, the window's length kept; `site`, the
+first connection's first site unless said; `search`, any case; `limit`, 100
+unless said. Position is Bing's average position of an impression,
+weighted by impressions over the days. Totals are the sums of Bing's top
+rows, less than the site's whole. It answers `ok`, `not_read`,
+`not_connected` or `not_configured`.
+
+**In the app.** The Connections page has a Bing Webmaster Tools section:
+each key with its sites, the last day read, and what stops it being read;
+one connected with the key and optional sites, never shown again; read
+now, tested, its sites changed, paused, or disconnected once confirmed. The
+Search page has a Bing tab (`tab: "bing"`), shown with no Search Console
+property connected too where `features.bing_webmaster`: the figures, each
+day's clicks, the rows by query or page (`by: "page"`), and a note that
+Bing updates them weekly. Bing's crawl issues are the site audit's findings
+(above). **MCP:** `bing_performance` asks the question;
+`bing_webmaster_connections` lists the connections, never a key.
+
+**Not yet.** OAuth in place of an API key; URL submission; Bing's keyword
+research and backlinks.
+
+**Tests.** `packages/warehouse/src/bing/webmaster.test.ts` (PostHog's cases
+by behaviour: WCF dates, a bare host resolved to the verified site, two
+spellings of one site read once, a throttle deferred and never sent again,
+a faultless refusal's key redacted, crawl issues without a URL skipped,
+rows whose dates do not parse dropped, an invalid key's guidance, no
+verified sites said as what to do; and the bits decoded, redirects left
+out); `read.test.ts` for a read end to end into an in-memory catalog read
+back by DuckDB (each table, Bing's days replaced and the days it dropped
+kept, crawl issues replaced, a throttle deferred an hour, a key refused, a
+disconnect, reads by hand); `packages/warehouse/src/audit/findings.test.ts`
+for the findings; `packages/api/src/bingwebmaster.node.test.ts` through the
+API (sealed, never said back, refused, setup, a site read once, a person's,
+read now, the schema) and the question over DuckDB (position weighted, the
+days ending on Bing's last, by page and day, a site refused, never saved);
+`siteaudit.node.test.ts` for Bing's issues in the audit;
+`packages/query/src/bingperformance-dialect.test.ts` for its SQL;
+`packages/mcp/src/mcp.test.ts` for the tools;
+`apps/app/src/features/connections/connections.test.tsx` and
+`features/search/search.test.tsx` for the pages.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -20754,6 +20891,8 @@ the extension.
 | `site_audit`, `site_audit_page` | `POST /v0/query`, `site_audit` and `site_audit_page` (§5.72) | `query:read` |
 | `crawler_view` | `POST /v0/query`, `crawls` (§5.49) | `query:read` |
 | `search_console_connections` | `GET /v0/search_console`; with `id`, `/{id}` (§5.72): read only, connecting is a person's | `project:read` |
+| `bing_performance` | `POST /v0/query`, `bing_performance` (§5.72) | `query:read` |
+| `bing_webmaster_connections` | `GET /v0/bing_webmaster`; with `id`, `/{id}` (§5.72): read only, connecting is a person's | `project:read` |
 | `batch_exports`, `batch_export_runs`, `batch_export_logs` | `GET /v0/batch_exports`, `/{id}/runs`, `/{id}/logs` | `batch_export:read` |
 | `warehouse_sources`, `warehouse_tables`, `warehouse_syncs`, `warehouse_table_logs` | `GET /v0/external_data_sources`, `/v0/external_data_schemas`, `/v0/external_data_sources/{id}/jobs`, `/v0/external_data_schemas/{id}/logs` | `external_data_source:read` |
 | `views`, `view_lineage` | `GET /v0/warehouse_saved_queries`, `GET /v0/data_modeling_nodes/lineage` | `warehouse_view:read` |

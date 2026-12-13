@@ -612,6 +612,8 @@ import { type Health, healthJson } from "./health.ts";
 import { type CrawlerDeps, crawlerReaderOf, type Fetcher } from "./crawlers.ts";
 import { type AiBotsExtras, askWebAiBots } from "./aibots.ts";
 import * as adsApi from "./ads.ts";
+import * as bingApi from "./bingwebmaster.ts";
+import { askBingPerformance } from "./bingperformance.ts";
 import * as searchConsoleApi from "./searchconsole.ts";
 import * as siteAuditApi from "./siteaudit.ts";
 import {
@@ -1022,6 +1024,12 @@ export interface ApiOptions {
 	 * reaches Google. Without it, `/v0/search_console` says it is not set up.
 	 */
 	searchConsole?: searchConsoleApi.SearchDeps;
+	/**
+	 * Bing Webmaster Tools (§5.72, `bingwebmaster.ts`): the project's keys, kept
+	 * in its ad accounts object, the box they are sealed with, and what reaches
+	 * Bing. Without it, `/v0/bing_webmaster` says it is not set up.
+	 */
+	bingWebmaster?: bingApi.BingDeps;
 	/**
 	 * The daily site audit (§5.72, `siteaudit.ts`): its runs and tables, kept in
 	 * the project's ad accounts object and run by the same Workflow. Without
@@ -1766,6 +1774,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			if (question.kind === "site_audit_page") {
 				return json(await siteAuditApi.askSiteAuditPage(question, asking));
 			}
+			// Bing Webmaster Tools' figures (§5.72): read from the tables its weekly read writes.
+			if (question.kind === "bing_performance") {
+				return json(await askBingPerformance(question, asking));
+			}
 			return json(await ask(question, asking));
 		},
 	}),
@@ -2322,6 +2334,16 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	removeSearchConsole: async (a) => searchConsoleApi.removeSearchConsole(searchAsked(a), a.id),
 	testSearchConsole: async (a) => searchConsoleApi.testSearchConsoleRoute(searchAsked(a), a.id),
 	syncSearchConsole: async (a) => searchConsoleApi.syncSearchConsole(searchAsked(a), a.id),
+	// Bing Webmaster Tools (§5.72): connected, changed, tested and read again by a person, never the agent template.
+	listBingWebmaster: async (a) => bingApi.listBingWebmaster(bingAsked(a)),
+	connectBingWebmaster: async (a) =>
+		bingApi.connectBingWebmaster(bingAsked(a), await readBody(a.request)),
+	bingWebmasterConnection: async (a) => bingApi.bingWebmasterConnection(bingAsked(a), a.id),
+	updateBingWebmaster: async (a) =>
+		bingApi.updateBingWebmaster(bingAsked(a), a.id, await readBody(a.request)),
+	removeBingWebmaster: async (a) => bingApi.removeBingWebmaster(bingAsked(a), a.id),
+	testBingWebmaster: async (a) => bingApi.testBingWebmasterRoute(bingAsked(a), a.id),
+	syncBingWebmaster: async (a) => bingApi.syncBingWebmaster(bingAsked(a), a.id),
 	// Spend against the sessions it sent (§5.64): a question, priced and metered as one.
 	adPerformance: async (a) =>
 		json(
@@ -5179,6 +5201,10 @@ export async function askSaved(
 	if (question.kind === "site_audit" || question.kind === "site_audit_page") {
 		throw invalid("invalid_value", `\`${question.kind}\` is asked, never saved`, "kind");
 	}
+	// Its rows are Bing's tables', read as they are now (§5.72).
+	if (question.kind === "bing_performance") {
+		throw invalid("invalid_value", "`bing_performance` is asked, never saved", "kind");
+	}
 	const now = options.now ?? Date.now;
 	const meter = checkMeter(checking);
 	return heldToBudget(checking, async () =>
@@ -5438,6 +5464,9 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		crawls: crawlsReaderOf(env, options.crawlers ?? {}, now, projectOf(env)),
 		...(options.searchConsole
 			? { search: searchConsoleApi.searchReaderOf(options.searchConsole, projectOf(env)) }
+			: {}),
+		...(options.bingWebmaster
+			? { bing: bingApi.bingReaderOf(options.bingWebmaster, projectOf(env)) }
 			: {}),
 		...(options.siteAudit
 			? {
@@ -5781,6 +5810,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			ad_accounts: options.ads !== undefined,
 			// Search Console (§5.72): kept in the same object, read by the same Workflow.
 			search_console: options.searchConsole !== undefined,
+			// Bing Webmaster Tools (§5.72): the same object and Workflow.
+			bing_webmaster: options.bingWebmaster !== undefined,
 			// The daily site audit (§5.72): the same object and Workflow, wherever questions are.
 			site_audit: query && options.siteAudit !== undefined,
 			// Forms (§5.65): the FORMS object bound.
@@ -6631,18 +6662,19 @@ function viewsAsked(a: Asked): ViewsAsked {
 /**
  * The synced tables SQL may read: none of imports' where they are parked
  * (§3.12); the ad accounts' tables always, as the loop's (§5.64), and
- * Search Console's and the site audit's (§5.72).
+ * Search Console's, the site audit's and Bing Webmaster Tools' (§5.72).
  */
 async function syncedTablesOf(a: Asked): Promise<WarehouseTableRef[]> {
-	const [synced, ads, search, audit] = await Promise.all([
+	const [synced, ads, search, audit, bing] = await Promise.all([
 		offers(a.options.products, "warehouse")
 			? warehouse.sqlTables(a.options.warehouse)
 			: Promise.resolve([]),
 		adsApi.adSqlTables(a.options.ads, projectOf(a.env)),
 		searchConsoleApi.searchSqlTables(a.options.searchConsole, projectOf(a.env)),
 		siteAuditApi.auditSqlTables(a.options.siteAudit, projectOf(a.env)),
+		bingApi.bingSqlTables(a.options.bingWebmaster, projectOf(a.env)),
 	]);
-	return [...synced, ...ads, ...search, ...audit];
+	return [...synced, ...ads, ...search, ...audit, ...bing];
 }
 
 /** `exchange_rate` and the revenue views SQL may read: none where revenue analytics is parked (§3.12). */
@@ -7166,6 +7198,17 @@ function searchAsked(a: Asked): searchConsoleApi.SearchAsked {
 		now: a.now(),
 		newId: () => uuidT(a.now()),
 		hosts: async () => [...(await siteHosts(a))],
+	};
+}
+
+/** What Bing Webmaster Tools' routes are given (§5.72): as Search Console's are. */
+function bingAsked(a: Asked): bingApi.BingAsked {
+	return {
+		deps: a.options.bingWebmaster,
+		project: projectOf(a.env),
+		caller: { id: a.caller.id, ...(a.caller.template ? { template: a.caller.template } : {}) },
+		now: a.now(),
+		newId: () => uuidT(a.now()),
 	};
 }
 

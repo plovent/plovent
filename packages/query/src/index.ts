@@ -713,6 +713,19 @@ export {
 	sumsOf,
 } from "./searchperformance.ts";
 export {
+	addBingSums,
+	BING_DIMENSIONS,
+	type BingDimension,
+	bingDaysSql,
+	type BingMetrics,
+	bingMetricsOf,
+	type BingRowsAsk,
+	bingRowsSql,
+	type BingScope,
+	type BingSums,
+	bingSumsOf,
+} from "./bingperformance.ts";
+export {
 	fallingPagesSql,
 	lowCtrSql,
 	SEARCH_OPPORTUNITIES_MAX,

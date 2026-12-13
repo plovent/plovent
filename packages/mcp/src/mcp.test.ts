@@ -652,6 +652,8 @@ describe("what the server may answer from", () => {
 			"site_audit",
 			"site_audit_page",
 			"search_console_connections",
+			"bing_performance",
+			"bing_webmaster_connections",
 			"web_vitals",
 			"attribution",
 			"heatmap",
@@ -722,6 +724,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		warehouse: {} as never,
 		ads: {} as never,
 		searchConsole: {} as never,
+		bingWebmaster: {} as never,
 		siteAudit: {} as never,
 		forms: {} as never,
 		batchExports: {} as never,
@@ -773,7 +776,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 101;
+	const NONPARKED = 103;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -817,7 +820,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// global holdout's lift (§5.55); the evidence pack its hypotheses cite (§5.56); its
 		// variants' triage (§5.57); the week's findings, and muting a type of them (§5.58); and
 		// routers, made, changed and simulated (§5.62); Search Console's performance, its findings
-		// and its connections (§5.72); what search crawlers got (§5.49). 121
+		// and its connections (§5.72); what search crawlers got (§5.49); Bing Webmaster Tools'
+		// performance and connections (§5.72). 121
 		// until 2026-11-14, when related tools were folded into one each (an `action`, a `view`,
 		// or one by its `id`), their old names still answered (`RETIRED`).
 		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);
@@ -1954,5 +1958,24 @@ describe("Google Search's tools (API.md §5.72)", () => {
 		});
 		expect(tool("site_audit")?.feature).toBe("site_audit");
 		expect(tool("site_audit_page")?.scopes).toEqual(["query:read"]);
+	});
+
+	it("asks the deployment for Bing's figures and its Bing connections", () => {
+		const tool = (name: string) => TOOLS.find((one) => one.name === name);
+		expect(tool("bing_performance")?.request({ dimension: "page" })).toEqual({
+			method: "POST",
+			path: "/v0/query",
+			body: { dimension: "page", kind: "bing_performance" },
+		});
+		expect(tool("bing_performance")?.feature).toEqual(["bing_webmaster", "query"]);
+		expect(tool("bing_webmaster_connections")?.request({})).toEqual({
+			method: "GET",
+			path: "/v0/bing_webmaster",
+			query: [],
+		});
+		expect(tool("bing_webmaster_connections")?.request({ id: "bwc_1" })).toMatchObject({
+			path: "/v0/bing_webmaster/bwc_1",
+		});
+		expect(tool("bing_webmaster_connections")?.scopes).toEqual(["project:read"]);
 	});
 });

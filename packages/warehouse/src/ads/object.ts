@@ -7,7 +7,8 @@
  * connections (API.md §5.72, `../search/`) are kept here too, a kind of
  * their own in the same SQLite, read by the same Workflow and alarm; and
  * its daily site audit (§5.72, `../audit/`), started by the hourly cron's
- * call and run by the same Workflow.
+ * call and run by the same Workflow; and its Bing Webmaster Tools
+ * connections (§5.72, `../bing/`), read weekly by the same Workflow and alarm.
  */
 
 import { objectSql, uuidT } from "@plovent/schema";
@@ -15,6 +16,14 @@ import { DurableObject } from "cloudflare:workers";
 import { type AuditListed, SiteAudits } from "../audit/object.ts";
 import type { AuditTableKind } from "../audit/tables.ts";
 import type { AuditConfig, AuditRunOutcome } from "../audit/types.ts";
+import {
+	type BingConnectionChange,
+	type BingTest,
+	BingWebmasters,
+	type NewBingConnection,
+} from "../bing/object.ts";
+import type { BingTableKind } from "../bing/tables.ts";
+import type { BingRunOutcome } from "../bing/types.ts";
 import type { Sql } from "../store.ts";
 import {
 	type NewSearchConnection,
@@ -447,6 +456,7 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	private work: AdAccounts | null = null;
 	private searchWork: SearchConsoles | null = null;
 	private auditWork: SiteAudits | null = null;
+	private bingWork: BingWebmasters | null = null;
 
 	private accounts(project?: string): AdAccounts {
 		if (this.work) return this.work;
@@ -475,6 +485,7 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 		this.work = new AdAccounts(sql as unknown as Sql, name, starter);
 		this.searchWork = new SearchConsoles(sql as unknown as Sql, name, starter);
 		this.auditWork = new SiteAudits(sql as unknown as Sql, name, starter);
+		this.bingWork = new BingWebmasters(sql as unknown as Sql, name, starter);
 		return this.work;
 	}
 
@@ -490,11 +501,19 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 		return this.searchWork as SearchConsoles;
 	}
 
-	/** The soonest either kind is due. */
+	/** The project's Bing Webmaster Tools connections, over the same SQLite (§5.72). */
+	private bings(project?: string): BingWebmasters {
+		this.accounts(project);
+		return this.bingWork as BingWebmasters;
+	}
+
+	/** The soonest any kind is due. */
 	private nextDue(): number | null {
-		const times = [this.accounts().state.nextDue(), this.searches().state.nextDue()].filter(
-			(one): one is number => one !== null,
-		);
+		const times = [
+			this.accounts().state.nextDue(),
+			this.searches().state.nextDue(),
+			this.bings().state.nextDue(),
+		].filter((one): one is number => one !== null);
 		return times.length > 0 ? Math.min(...times) : null;
 	}
 
@@ -508,6 +527,7 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	override async alarm(): Promise<void> {
 		await this.accounts().startDue();
 		await this.searches().startDue();
+		await this.bings().startDue();
 		const next = this.nextDue();
 		if (next !== null) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 60_000));
 	}
@@ -515,6 +535,15 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	private async armed<T>(project: string, run: (work: AdAccounts) => T | Promise<T>): Promise<T> {
 		const work = this.accounts(project);
 		const out = await run(work);
+		await this.arm();
+		return out;
+	}
+
+	private async bingArmed<T>(
+		project: string,
+		run: (work: BingWebmasters) => T | Promise<T>,
+	): Promise<T> {
+		const out = await run(this.bings(project));
 		await this.arm();
 		return out;
 	}
@@ -628,6 +657,56 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	}
 	async searchPageImpressions(project: string, runId: string, days: SearchPageDay[]) {
 		this.searches(project).pageImpressions(runId, days);
+	}
+
+	// ---- Bing Webmaster Tools (§5.72) ---------------------------------------------
+
+	async bingList(project: string) {
+		return this.bings(project).state.connections();
+	}
+	async bingGet(project: string, id: string) {
+		return this.bings(project).state.connection(id);
+	}
+	async bingSealed(project: string, id: string) {
+		return this.bings(project).state.sealed(id);
+	}
+	async bingRuns(project: string, id: string, limit?: number) {
+		return this.bings(project).state.runs(id, limit);
+	}
+	async bingTables(project: string) {
+		return [...this.bings(project).state.tablesMade()];
+	}
+	async bingConnect(
+		project: string,
+		input: NewBingConnection,
+		sealed: string,
+		test: BingTest | null,
+	) {
+		return this.bingArmed(project, (work) => work.connect(input, sealed, test));
+	}
+	async bingRecordTest(project: string, id: string, test: BingTest) {
+		return this.bingArmed(project, (work) => work.recordTest(id, test));
+	}
+	async bingUpdate(project: string, id: string, change: BingConnectionChange, sealed?: string) {
+		return this.bingArmed(project, (work) => work.update(id, change, sealed));
+	}
+	async bingRemove(project: string, id: string) {
+		return this.bingArmed(project, (work) => work.remove(id));
+	}
+	async bingSyncNow(project: string, id: string, by: string | null) {
+		return this.bingArmed(project, (work) => work.syncNow(id, by));
+	}
+	async bingStartRun(project: string, runId: string) {
+		return this.bings(project).startRun(runId);
+	}
+	async bingActive(project: string, runId: string) {
+		return this.bings(project).active(runId);
+	}
+	async bingFinishRun(project: string, runId: string, outcome: BingRunOutcome) {
+		return this.bingArmed(project, (work) => work.finishRun(runId, outcome));
+	}
+	async bingTablesMade(project: string, kinds: BingTableKind[]) {
+		this.bings(project).tablesMade(kinds);
 	}
 
 	// ---- The site audit (§5.72) ---------------------------------------------------

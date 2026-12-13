@@ -47,6 +47,7 @@ import {
 	listLinks,
 	listAdAccounts,
 	listSearchConnections,
+	listBingConnections,
 	getSlotForm,
 	listSlotCatalogue,
 	listSlotDrafts,
@@ -514,6 +515,14 @@ export const searchConnections = (project: string) =>
 	queryOptions({
 		queryKey: ["search-console", project],
 		queryFn: ({ signal }) => listSearchConnections(project, signal),
+		staleTime: 60_000,
+	});
+
+/** The project's Bing Webmaster Tools keys, or null where the deployment keeps none. */
+export const bingConnections = (project: string) =>
+	queryOptions({
+		queryKey: ["bing-webmaster", project],
+		queryFn: ({ signal }) => listBingConnections(project, signal),
 		staleTime: 60_000,
 	});
 

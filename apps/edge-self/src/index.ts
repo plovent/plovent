@@ -181,6 +181,7 @@ import {
 	objectAds,
 } from "@plovent/warehouse/ads";
 import { objectSiteAudit } from "@plovent/warehouse/audit";
+import { objectBingWebmaster } from "@plovent/warehouse/bing";
 import { objectSearchConsole } from "@plovent/warehouse/search";
 import {
 	type CapturedEvent,
@@ -3503,6 +3504,13 @@ const worker = {
 							},
 							searchConsole: {
 								store: objectSearchConsole(env.ADS, project.id),
+								box: sealed,
+								fetch: (url: string, init?: RequestInit) => fetch(url, init),
+								namespace: WAREHOUSE_NAMESPACE,
+							},
+							// Bing Webmaster Tools (§5.72): its keys in the same object, read by the same Workflow.
+							bingWebmaster: {
+								store: objectBingWebmaster(env.ADS, project.id),
 								box: sealed,
 								fetch: (url: string, init?: RequestInit) => fetch(url, init),
 								namespace: WAREHOUSE_NAMESPACE,

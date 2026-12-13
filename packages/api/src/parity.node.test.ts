@@ -128,6 +128,12 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"a Search Console property tested at Google (§5.72): reads no event",
 	"/v0/search_console/{id}/sync":
 		"a Search Console property's read started (§5.72): reads no event",
+	"/v0/bing_webmaster": "Bing Webmaster Tools keys connected (§5.72): read from Bing, no event",
+	"/v0/bing_webmaster/{id}": "a Bing Webmaster Tools key (§5.72): read from Bing, no event",
+	"/v0/bing_webmaster/{id}/test":
+		"a Bing Webmaster Tools key tested at Bing (§5.72): reads no event",
+	"/v0/bing_webmaster/{id}/sync":
+		"a Bing Webmaster Tools key's read started (§5.72): reads no event",
 	"/v0/events": "event names: reads no property",
 	"/v0/events/{name}":
 		"one event as /v0/events lists it, and what people wrote about it (§4.6): reads no property",

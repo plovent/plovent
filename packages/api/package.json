@@ -10,6 +10,7 @@
     "./scopes": "./src/scopes.ts",
     "./app-calls": "./src/app-calls.ts",
     "./search-console": "./src/searchconsoleschema.ts",
+    "./bing-webmaster": "./src/bingwebmasterschema.ts",
     "./ad-accounts": "./src/adaccountschema.ts",
     "./test-accounts": "./src/test-accounts.ts"
   },

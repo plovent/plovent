@@ -370,6 +370,26 @@ refused (`problems`, each with what a person must do); `inspected: 0` with
 no `inspection` means no property covers the site, so say Google's view is
 unknown, not fine. SQL reads the answers as `search_url_inspection`.
 
+Where a Bing Webmaster Tools key reads the site, Bing's own crawl issues
+now sit among them too: `bing_crawl_error` (Bingbot got a 4xx, a 5xx, a DNS
+failure or a timeout), `bing_robots_blocked` and `bing_malware`, of URLs on
+the project's hosts; `bing_issues` counts them. Bing's word is as of its
+last weekly read.
+
+### Bing
+
+`bing_performance` reads Bing Webmaster Tools' figures for one `site` (the
+first read unless said; `sites` lists them): clicks, impressions, CTR and
+`position` by `query` (unless said), `page` or `date`, over a window
+(`-28d` unless said). Check `status` first: `not_connected` means no key is
+connected, which a person does; `not_read` means its first read has not
+finished. Bing updates these weekly and gives its top queries and pages
+alone, so the days end on `last_day` and the totals are less than the
+site's whole: say which days, and that they are weekly. `position` is
+Bing's own average position of an impression, weighted by impressions;
+never add it to Google's. SQL reads `bing_query_stats`, `bing_page_stats`,
+`bing_crawl_stats` and `bing_crawl_issues`.
+
 ### What crawlers got
 
 `crawls` answers what search engines' crawlers were answered by the site's

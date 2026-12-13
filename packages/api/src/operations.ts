@@ -1248,6 +1248,45 @@ export const OPERATIONS = [
 		path: "/v0/search_console/{id}/sync",
 		needs: "project:write",
 	},
+	// Bing Webmaster Tools (§5.72): an API key is a project secret, `project:write` to give, never an
+	// agent's (its handlers refuse the agent template whatever it holds).
+	{ id: "listBingWebmaster", method: "GET", path: "/v0/bing_webmaster", needs: "project:read" },
+	{
+		id: "connectBingWebmaster",
+		method: "POST",
+		path: "/v0/bing_webmaster",
+		needs: "project:write",
+	},
+	{
+		id: "bingWebmasterConnection",
+		method: "GET",
+		path: "/v0/bing_webmaster/{id}",
+		needs: "project:read",
+	},
+	{
+		id: "updateBingWebmaster",
+		method: "PATCH",
+		path: "/v0/bing_webmaster/{id}",
+		needs: "project:write",
+	},
+	{
+		id: "removeBingWebmaster",
+		method: "DELETE",
+		path: "/v0/bing_webmaster/{id}",
+		needs: "project:write",
+	},
+	{
+		id: "testBingWebmaster",
+		method: "POST",
+		path: "/v0/bing_webmaster/{id}/test",
+		needs: "project:write",
+	},
+	{
+		id: "syncBingWebmaster",
+		method: "POST",
+		path: "/v0/bing_webmaster/{id}/sync",
+		needs: "project:write",
+	},
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },

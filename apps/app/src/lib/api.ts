@@ -100,6 +100,8 @@ import type {
 	WebAiBotsAnswer,
 	Attribution,
 	AttributionAnswer,
+	BingPerformance,
+	BingPerformanceAnswer,
 	WebServed,
 	Crawls,
 	CrawlsAnswer,
@@ -120,6 +122,7 @@ import type {
 	SiteAuditPageAnswer,
 } from "@plovent/api/schema";
 import type { AdAccount } from "@plovent/api/ad-accounts";
+import type { COMPONENTS as BingSchemas } from "@plovent/api/bing-webmaster";
 import type { COMPONENTS as SearchConsoleSchemas } from "@plovent/api/search-console";
 import type * as v from "valibot";
 
@@ -196,6 +199,10 @@ interface Questions {
 	];
 	site_audit: [v.InferInput<typeof SiteAudit>, v.InferOutput<typeof SiteAuditAnswer>];
 	site_audit_page: [v.InferInput<typeof SiteAuditPage>, v.InferOutput<typeof SiteAuditPageAnswer>];
+	bing_performance: [
+		v.InferInput<typeof BingPerformance>,
+		v.InferOutput<typeof BingPerformanceAnswer>,
+	];
 	attribution: [v.InferInput<typeof Attribution>, v.InferOutput<typeof AttributionAnswer>];
 	events: [v.InferInput<typeof Events>, v.InferOutput<typeof EventsAnswer>];
 	persons: [v.InferInput<typeof Persons>, v.InferOutput<typeof PersonsAnswer>];
@@ -846,6 +853,50 @@ export const syncSearchConsole = (project: string, connection: string) =>
 /** Disconnects a property: read no more, its tables' rows kept. */
 export const removeSearchConsole = (project: string, connection: string) =>
 	call<SearchConnected>(`/search_console/${encodeURIComponent(connection)}`, {
+		project,
+		method: "DELETE",
+	});
+
+export type BingConnection = v.InferOutput<typeof BingSchemas.BingWebmasterConnection>;
+export type BingConnections = v.InferOutput<typeof BingSchemas.BingWebmasterConnections>;
+export type BingConnected = v.InferOutput<typeof BingSchemas.BingWebmasterConnected>;
+export type BingConnect = v.InferInput<typeof BingSchemas.ConnectBingWebmaster>;
+export type BingChange = v.InferInput<typeof BingSchemas.ChangeBingWebmaster>;
+export type BingRunStarted = v.InferOutput<typeof BingSchemas.BingWebmasterRunStarted>;
+
+/** The project's Bing Webmaster Tools keys (API.md §5.72); null where the deployment keeps none. */
+export const listBingConnections = (project: string, signal?: AbortSignal) =>
+	unlessMissing(call<BingConnections>("/bing_webmaster", { project, signal }));
+
+/** Connects a Bing Webmaster Tools key: tested, sealed, never said back. */
+export const connectBingWebmaster = (project: string, connect: BingConnect) =>
+	call<BingConnected>("/bing_webmaster", { project, body: connect });
+
+/** Changes a key's sites, pauses it, or gives it a new key. */
+export const changeBingWebmaster = (project: string, bing: string, change: BingChange) =>
+	call<BingConnected>(`/bing_webmaster/${encodeURIComponent(bing)}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
+
+/** Tests a key again: its setup problem set or cleared. */
+export const testBingWebmaster = (project: string, bing: string) =>
+	call<BingConnected>(`/bing_webmaster/${encodeURIComponent(bing)}/test`, {
+		project,
+		body: {},
+	});
+
+/** Reads a key's sites now: four by hand a day. */
+export const syncBingWebmaster = (project: string, bing: string) =>
+	call<BingRunStarted>(`/bing_webmaster/${encodeURIComponent(bing)}/sync`, {
+		project,
+		body: {},
+	});
+
+/** Disconnects a key: read no more, its tables' rows kept. */
+export const removeBingWebmaster = (project: string, bing: string) =>
+	call<BingConnected>(`/bing_webmaster/${encodeURIComponent(bing)}`, {
 		project,
 		method: "DELETE",
 	});

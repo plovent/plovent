@@ -25,6 +25,11 @@
  *   Google has never seen; `google_canonical_elsewhere`, Google choosing
  *   another canonical than the page names (or than itself, naming none);
  *   `rich_result_invalid`, a rich result Google reports an error in;
+ * - of Bing's own crawl, where a Bing Webmaster Tools connection reads the
+ *   site (`bing_crawl_issues`, now's issues): `bing_crawl_error`, a URL
+ *   Bingbot got a 4xx or 5xx, a DNS failure or a timeout from;
+ *   `bing_robots_blocked`, one robots.txt keeps Bingbot from (an important
+ *   one said so); `bing_malware`, one Bing found malware on;
  * - `sitemap_unreadable`, `sitemap_too_many_urls`, `sitemap_too_large`.
  */
 
@@ -92,6 +97,21 @@ export interface InspectionRow {
 	error: string | null;
 }
 
+/** A row of `bing_crawl_issues`, as read: its issues as flags, redirects left out. */
+export interface BingIssueRow {
+	site_url: string;
+	url: string;
+	http_code: number | null;
+	in_links: number;
+	is_4xx: boolean;
+	is_5xx: boolean;
+	robots_blocked: boolean;
+	malware: boolean;
+	important_url_blocked: boolean;
+	dns_error: boolean;
+	timeout: boolean;
+}
+
 /** A row of `site_audit_sitemaps`, as read. */
 export interface AuditSitemapRow {
 	date: string;
@@ -127,6 +147,9 @@ export const AUDIT_FINDING_KINDS = [
 	"unknown_to_google",
 	"google_canonical_elsewhere",
 	"rich_result_invalid",
+	"bing_crawl_error",
+	"bing_robots_blocked",
+	"bing_malware",
 	"sitemap_unreadable",
 	"sitemap_too_many_urls",
 	"sitemap_too_large",
@@ -246,6 +269,21 @@ const SAID: Record<AuditFindingKind, { severity: AuditSeverity; title: string; f
 		title: "Rich results Google reports invalid",
 		fix: "Fix the errors Google names in the page's structured data: an item with an error can't show as a rich result.",
 	},
+	bing_crawl_error: {
+		severity: "error",
+		title: "URLs Bingbot couldn't crawl",
+		fix: "Make the URL answer 200 (or take it out of the sitemap and the links to it); for DNS failures and timeouts, check the host answers Bingbot. Bing drops a fixed issue within days.",
+	},
+	bing_robots_blocked: {
+		severity: "warning",
+		title: "URLs robots.txt keeps Bingbot from",
+		fix: "Allow the path in robots.txt if Bing should index it: Bing marks the ones it judges important.",
+	},
+	bing_malware: {
+		severity: "error",
+		title: "URLs Bing found malware on",
+		fix: "Clean the page and what it loads, then ask for a review in Bing Webmaster Tools (Security).",
+	},
 	sitemap_unreadable: {
 		severity: "error",
 		title: "Sitemaps that couldn't be read",
@@ -308,6 +346,7 @@ export function auditFindings(
 	pages: readonly AuditPageRow[],
 	sitemaps: readonly AuditSitemapRow[],
 	inspections: readonly InspectionRow[] = [],
+	bing: readonly BingIssueRow[] = [],
 ): AuditFinding[] {
 	const found = new Map<AuditFindingKind, Array<{ url: string; detail: string | null }>>();
 	const add = (kind: AuditFindingKind, url: string, detail: string | null = null) => {
@@ -423,6 +462,24 @@ export function auditFindings(
 				row.url,
 				row.rich_results.map((rich) => rich.type).join(", ") || "Google's verdict: invalid",
 			);
+	}
+
+	// Bing's own crawl, as its crawl issues say it now.
+	for (const row of bing) {
+		const said = [
+			row.is_4xx || row.is_5xx ? `answered ${row.http_code ?? (row.is_5xx ? "5xx" : "4xx")}` : null,
+			row.dns_error ? "DNS failure" : null,
+			row.timeout ? "timed out" : null,
+		].filter((one): one is string => one !== null);
+		const links = row.in_links > 0 ? `, ${row.in_links} links in` : "";
+		if (said.length > 0) add("bing_crawl_error", row.url, `${said.join(", ")}${links}`);
+		if (row.robots_blocked || row.important_url_blocked)
+			add(
+				"bing_robots_blocked",
+				row.url,
+				row.important_url_blocked ? "an important URL, Bing says" : null,
+			);
+		if (row.malware) add("bing_malware", row.url);
 	}
 
 	for (const sitemap of sitemaps) {
@@ -564,5 +621,22 @@ export function auditSitemapRowOf(row: Record<string, unknown>): AuditSitemapRow
 		truncated: flag(row.truncated),
 		parse_error: text(row.parse_error),
 		in_robots: flag(row.in_robots),
+	};
+}
+
+/** A `bing_crawl_issues` row as read, whatever types the engine answered it in. */
+export function bingIssueRowOf(raw: Record<string, unknown>): BingIssueRow {
+	return {
+		site_url: text(raw.site_url) ?? "",
+		url: text(raw.url) ?? "",
+		http_code: number(raw.http_code),
+		in_links: number(raw.in_links) ?? 0,
+		is_4xx: flag(raw.is_4xx),
+		is_5xx: flag(raw.is_5xx),
+		robots_blocked: flag(raw.robots_blocked),
+		malware: flag(raw.malware),
+		important_url_blocked: flag(raw.important_url_blocked),
+		dns_error: flag(raw.dns_error),
+		timeout: flag(raw.timeout),
 	};
 }

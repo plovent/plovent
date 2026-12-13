@@ -850,6 +850,19 @@ PostHog's Google Search Console source — https://github.com/PostHog/posthog
     searchconsole.node.test.ts
       their tests' cases, from that directory's tests/
       (test_google_search_console.py, test_google_search_console_source.py)
+    packages/warehouse/src/bing/ (webmaster.ts, tables.ts, read.ts)
+      Bing Webmaster Tools' JSON API as a weekly read: WCF dates and their
+      offsets, a bare host resolved to the verified site and two spellings
+      of one site read once, throttle faults deferred rather than sent
+      again, the key redacted from faultless errors, an invalid key's and
+      an account with no verified site's guidance, crawl issues without a
+      URL skipped and their bits decoded with redirects left out, and the
+      tables' names, from products/warehouse_sources/sources/
+      bing_webmaster_tools/ (bing_webmaster_tools.py, settings.py,
+      source.py) at 91bf421c
+    packages/warehouse/src/bing/*.test.ts
+      their tests' cases, by behaviour, from that directory's tests/
+      (test_bing_webmaster_tools.py, test_bing_webmaster_tools_source.py)
 
 stripe-python — https://github.com/stripe/stripe-python
   MIT License, Copyright (c) 2010-2018 Stripe; its text is packages/
