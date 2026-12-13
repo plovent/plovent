@@ -141,6 +141,8 @@ export interface AdReadParams {
 	run: string;
 	/** Whether this run removes the account's rows and reads nothing. */
 	purge?: boolean;
+	/** A Search Console property's read (API.md §5.72), `account` its connection's id: the same Workflow. */
+	source?: "search_console";
 }
 
 /**

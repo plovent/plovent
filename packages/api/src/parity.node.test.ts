@@ -122,6 +122,12 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"each platform's tracking suffix (§5.66): text, reads no event",
 	"/v0/ad_accounts/match":
 		"an ad group's words against its page (§5.66): its visits landed off a router's pages held to both engines in `adrouting-dialect.test.ts`",
+	"/v0/search_console": "Search Console properties connected (§5.72): read from Google, no event",
+	"/v0/search_console/{id}": "a Search Console property (§5.72): read from Google, no event",
+	"/v0/search_console/{id}/test":
+		"a Search Console property tested at Google (§5.72): reads no event",
+	"/v0/search_console/{id}/sync":
+		"a Search Console property's read started (§5.72): reads no event",
 	"/v0/events": "event names: reads no property",
 	"/v0/events/{name}":
 		"one event as /v0/events lists it, and what people wrote about it (§4.6): reads no property",

@@ -149,6 +149,9 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/ad_accounts/{id}/test`, `POST /v0/ad_accounts/{id}/sync` | `project:write` | The cheapest read, each setup problem said as what to do; a read now (§5.64) **[built]** |
 | | `POST /v0/ad_accounts/performance` | `query:read` | Each ad group's or campaign's spend beside the sessions its ads sent, their conversions and revenue, cost per conversion and ROAS (§5.64) **[built]** |
 | | `GET /v0/ad_accounts/tracking_suffix`, `POST /v0/ad_accounts/match` | `query:read` | Each platform's tracking suffix, for a person to set; the match report of an ad group's words against its landing page, beside Google's ratings and its visits landed off a router's pages, a diagnostic (§5.66) **[built]** |
+| | `GET /v0/search_console`, `POST /v0/search_console` | `project:read`; `project:write` to connect, never the agent template | A project's Search Console properties, connected with the customer's own service account, tested with `GET /sites`, sealed and never said back, read daily into SQL's `search_analytics_*` and `search_sitemaps` tables (§5.72) **[built]** |
+| | `GET /v0/search_console/{id}`, `PATCH /v0/search_console/{id}`, `DELETE /v0/search_console/{id}` | `project:read`; `project:write` to change or disconnect | A property and its runs; its search types, pause, a new key; disconnected with its tables kept (§5.72) **[built]** |
+| | `POST /v0/search_console/{id}/test`, `POST /v0/search_console/{id}/sync` | `project:write` | `GET /sites` again, each setup problem said as what to do; a read now (§5.72) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
@@ -18446,6 +18449,147 @@ goal is picked, a link made, changed and archived with what the API takes
 and nothing more, a refusal and a waiting approval said, the path and the
 option a site pastes, the hosts, and no entry where the deployment keeps
 no links.
+
+### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables]**
+
+Search Console's clicks, impressions, CTR and positions, read daily into
+tables beside the site's own analytics. The data is about pages and
+queries, never visitors: no keyword is joined to a person, a session or an
+event, and nothing here needs a line in the privacy notice. Read against
+Google's Search Console API reference on 2026-12-13 (`sites.list`,
+`sitemaps.list`, `searchAnalytics.query`), with PostHog's Search Console
+source (MIT) as the reference for its semantics.
+
+| Method and path | Needs | Does |
+| --- | --- | --- |
+| `GET /v0/search_console` | `project:read` | The connections, never a key, and the tables SQL reads now |
+| `POST /v0/search_console` | `project:write`, never the agent template | Connects one: `property`, `credentials.service_account` (the JSON key file, as text or object), `search_types` (beside `web`: `image`, `video`, `news`); tested unless `test: false`, sealed, read at once where the test passed; 201 with the test, 409 for a property connected already |
+| `GET /v0/search_console/{id}` | `project:read` | The connection and its last ten runs |
+| `PATCH /v0/search_console/{id}` | `project:write` | `search_types`, `paused`, or new `credentials`, sealed and tested |
+| `DELETE /v0/search_console/{id}` | `project:write` | Disconnected: read no more, a read running stopped at its next step; its tables' rows kept, the project's to drop by SQL |
+| `POST /v0/search_console/{id}/test` | `project:write` | `GET /sites` again; `needs_setup` set or cleared |
+| `POST /v0/search_console/{id}/sync` | `project:write` | A read now, 202; 409 `sync_running`, `sync_too_many` (four by hand a day), `sync_nothing` |
+
+**Connecting.** A service account in any Google Cloud project (no billing
+needed), the Google Search Console API enabled there, a JSON key made for
+it, and in Search Console the service account's email added as a
+**Restricted** user of the property (Settings, Users and permissions). Its
+token is asked of `https://oauth2.googleapis.com/token` by the ad reads'
+JWT bearer grant (§5.64) for `https://www.googleapis.com/auth/webmasters.readonly`
+alone. The key is sealed with `ENCRYPTION_KEY` bound to the project and the
+connection (`search-console:<project>:<id>`), opened only inside a read's
+step, and never said back: a connection shows the service account's email.
+Connecting is a person's: the routes that take or use a key need
+`project:write` and refuse the `agent` template whatever was added to it
+(403 `agent_search_console`).
+
+**The property's name.** Google matches a property byte for byte: a
+URL-prefix property is `https://example.com/`, a domain property
+`sc-domain:example.com`. A pasted name is brought to that form first: a
+percent-encoded value decoded, Search Console's own address read for its
+`resource_id`, quotes it was copied with dropped, `SC-DOMAIN:` and the
+domain lower-cased, a URL's scheme and host lower-cased and its trailing
+slash added, its path's case kept. A bare host is left as it is, as it
+could mean either. The test then lists the properties the service account
+is a user of (`GET /sites`, one call), and **refuses** (400, `attr:
+"property"`) Search Console's own address (`search_console_url`, before any
+call), a name not listed where a listed one is what it meant
+(`property_not_listed`, naming it: a bare host's `https://host/`, then
+`http://host/`, then `sc-domain:host` or a `www.` host's bare domain; a
+site's root URL's domain property, never a URL with a path, which the
+domain would widen; a domain property's root URL-prefix property), a bare
+host that matches none (`property_form`), and a property the service
+account is an unverified user of (`property_unverified`). A property not
+listed at all is kept, `needs_setup`: `property_not_shared`, or
+`no_properties` where the service account is a user of none, each saying to
+add its email as a Restricted user. A property none of whose hosts is one of
+the project's `site_hosts` is a note on the test, not a refusal.
+
+**Setup problems**, each `{code, message, fix}` on the test and kept on the
+connection until a test passes: `credential_invalid` (the key refused at
+the token endpoint, a 401, `ACCESS_TOKEN_SCOPE_INSUFFICIENT`: make a new
+key), `api_not_enabled` (`accessNotConfigured`, `SERVICE_DISABLED`: enable
+the API in the key's Cloud project, linked; Google marks it `usageLimits`,
+yet no wait mends it, so it is never waited out as a quota),
+`permission_denied` (a 403 that is no quota: add the service account as a
+Restricted user), `property_not_found` (a 404), and the test's own above.
+
+**The daily read** (`@plovent/warehouse/search`): connections are kept in
+the project's `ADS` object beside its ad accounts, a kind of their own in
+its SQLite, and read by the same `AD_READS` Workflow (its params'
+`source: "search_console"`), so no Durable Object class or Workflow is
+added. Each property is read at the ad reads' minute of its own between
+05:00 and 07:00 UTC, each search type from the last Pacific day every
+table holds, read again, to three days before today in Pacific time (final
+data, `dataState: "final"`; Google's lag is two to three days). A first read
+reaches back 480 days (Google keeps 16 months), 60 days a run summed over
+the search types, the next run ten minutes after the last, so no Workflow
+runs for hours; a type added later is read back the same way. One step per
+table and day (per 30 days for by date, country and device), each asking
+one day at a time, 25,000 rows a page (`rowLimit`'s most), `startRow` on
+until a short page, the property percent-encoded as one path segment, and
+writing what it read; sitemaps once a UTC day. Each step first asks whether
+the connection is still kept. What a run read is kept whatever its end:
+the next run starts where it stopped.
+
+**Quotas.** Calls to one property at least 200 ms apart (five a second,
+inside Google's 1,200 a minute per site). A 429, or a 403 whose error's
+`domain` is `usageLimits` or whose reason is `quotaExceeded`,
+`rateLimitExceeded` or `userRateLimitExceeded`, is waited out in place
+(`Retry-After`, else 2, 4, 8, 16 and 32 seconds), then the step sleeps a
+minute and is tried again four times, then the run is `deferred` an hour;
+`dailyLimitExceeded` defers it to tomorrow's minute at once. A 5xx or a
+dropped connection is tried again in place the same way, then thrown for
+the Workflow to retry. Reads by hand are four a UTC day at most.
+
+**The tables**, one Iceberg table of each kind a project in the `warehouse`
+namespace (`search_<kind>_v1_<project>_<tag>`, as the ad tables are
+named), read by SQL (`/v0/sql`, `sql_schema`) under PostHog's names once a
+read made them, so its documented recipes read them too:
+`search_analytics_by_date`, `search_analytics_by_query`,
+`search_analytics_by_page`, `search_analytics_by_query_page`,
+`search_analytics_by_country` and `search_analytics_by_device`, each with
+`property`, `search_type`, `date` (Pacific, `YYYY-MM-DD`), its dimensions
+(`query`, `page` as Google reports it, `country` ISO 3166-1 alpha-3 as Google
+sends it, `device` `DESKTOP`, `MOBILE` or `TABLET`), `clicks` and
+`impressions` (longs), `ctr` and `position` (doubles, forced so: Google
+sends an exact zero as `0`), `day_key` and `read_at`; and `search_sitemaps`
+(`property`, `path`, `type`, `last_submitted`, `last_downloaded`, `errors`,
+`warnings`, `is_pending`, `is_sitemaps_index`, `submitted` summed over its
+contents, never the deprecated `indexed`), replaced whole for the property
+each day (`property_key`). Each read replaces the days it read (an equality
+delete on `day_key`, `sc-domain:example.com|web|2026-12-09`, committed with
+the new rows), so a day read twice holds what one read leaves and a day
+now empty is emptied. Average position is weighted by impressions wherever
+it is summed: `sum(position * impressions) / sum(impressions)`.
+
+**What Google withholds.** Rare queries are never sent (a privacy filter of
+Google's), so the rows of `search_analytics_by_query` and
+`by_query_page` add up to less than `by_date`, the only table whose totals
+count them. Google keeps about 50,000 rows a day per set of dimensions, top
+by clicks, and drops the tail without saying: `by_query_page` reaches it
+first on a large site. Hourly data, `searchAppearance`, `discover`,
+`googleNews` (which refuse aggregating by property and report no position)
+and dimension pairs other than query and page are not read.
+
+**Deploying.** No new binding: `ADS`, `AD_READS`, `ENCRYPTION_KEY` and the
+tables' `TABLES`, `R2_CATALOG_TOKEN`, `R2_SQL_ACCOUNT_ID` and `R2_SQL_BUCKET`
+as for ad accounts (§5.64). A Worker deploy brings it. `GET /v0`'s
+`features.search_console` says whether the deployment has it.
+
+**Not yet.** Reports over the tables, a Connections page and MCP tools;
+AI Overviews' own figures; Bing's; and a live read of a real property.
+
+**Tests.** `packages/warehouse/src/search/property.test.ts` for the
+property's name and the listed one a near miss meant (PostHog's cases);
+`google.test.ts` for a quota told from a permission refusal, the waits, the
+day's quota and a permission refusal never tried again, the API not enabled,
+the pacing, the property as one path segment, the token's scope, paging,
+and the rows' types; `types.test.ts` for the windows; `read.test.ts` for a
+read end to end into an in-memory catalog read back by DuckDB, a first read
+spread over runs, a read taken up where it stopped, a rate limit slept
+through, a setup problem, a disconnect, and the test.
+`packages/api/src/searchconsole.node.test.ts` through the API.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

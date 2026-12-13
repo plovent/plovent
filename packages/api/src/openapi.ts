@@ -40,6 +40,7 @@ import * as findingsSchema from "./findingsschema.ts";
 import * as conversionSchema from "./conversionschema.ts";
 import * as formSchema from "./formschema.ts";
 import * as adSchema from "./adschema.ts";
+import * as searchConsoleSchema from "./searchconsoleschema.ts";
 import * as routerSchema from "./routerschema.ts";
 import * as adConversionSchema from "./adconversionschema.ts";
 import * as assetSchema from "./assetschema.ts";
@@ -488,6 +489,7 @@ const COMPONENTS = {
 	...conversionSchema.COMPONENTS,
 	...formSchema.COMPONENTS,
 	...adSchema.COMPONENTS,
+	...searchConsoleSchema.COMPONENTS,
 	...routerSchema.COMPONENTS,
 	...adConversionSchema.COMPONENTS,
 	Error: schema.ErrorBody,
@@ -3448,6 +3450,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	// Forms: their definitions, submissions, destinations and addresses (§5.65).
 	...formSchema.formDocs({ answer, body, failures, query, id: ID }),
 	...adSchema.adDocs({ answer, body, failures }),
+	// Search Console: its properties connected, tested and read (§5.72).
+	...searchConsoleSchema.searchDocs({ answer, body, failures }),
 	// Routers: made, changed, simulated, and their lift by route (§5.62).
 	...routerSchema.routerDocs({ answer, body, failures, query, id: ID }),
 	// Conversions to ad platforms: a conversions destination checked (§5.63).

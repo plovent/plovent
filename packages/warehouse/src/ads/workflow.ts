@@ -4,7 +4,9 @@
  * 5xx, a network failure, the catalog's conflict — is retried five times
  * with an exponential backoff from 30 seconds; a platform's refusal never
  * throws (`read.ts`). Its sleeps are the Workflow's own, costing nothing
- * while they wait.
+ * while they wait. A Search Console property's read (API.md §5.72,
+ * `../search/read.ts`) runs in the same Workflow, its params' `source`
+ * saying so.
  */
 
 import { secretBox } from "@plovent/secrets";
@@ -17,7 +19,15 @@ import {
 import type { ObjectStore, RestCatalog } from "@plovent/iceberg";
 import { type AdsDO, objectAds } from "./object.ts";
 import { type AdReadDeps, type AdSteps, runAdRead } from "./read.ts";
-import { type AdCredential, type AdReadParams, adSealedFor } from "./types.ts";
+import {
+	type AdCredential,
+	type AdReadParams,
+	adSealedFor,
+	type GoogleServiceAccount,
+} from "./types.ts";
+import { objectSearchConsole } from "../search/client.ts";
+import { runSearchRead } from "../search/read.ts";
+import { searchSealedFor } from "../search/types.ts";
 
 export const AD_STEP_CONFIG: WorkflowStepConfig = {
 	retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
@@ -48,30 +58,49 @@ export function adReadWorkflow<Env extends AdReadEnv>(
 			const params = event.payload;
 			const { ADS, ENCRYPTION_KEY } = this.env;
 			if (!ADS) throw new Error("an ad read needs the ADS object");
-			const object = objectAds(ADS, params.project);
 			const where = tables(this.env);
+			const target = () => {
+				if (!where)
+					throw new Error(
+						"ad reads write Iceberg tables: set TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID and R2_SQL_BUCKET",
+					);
+				return { ...where, project: params.project };
+			};
+			const opened = async <T>(sealed: string, owner: string): Promise<T> => {
+				if (!ENCRYPTION_KEY)
+					throw new Error(
+						"the account's credential cannot be read: the ENCRYPTION_KEY secret is not set",
+					);
+				return (await secretBox(ENCRYPTION_KEY)).open<T>(sealed, owner);
+			};
+			if (params.source === "search_console") {
+				await runSearchRead(
+					workflowAdSteps(step),
+					{
+						object: objectSearchConsole(ADS, params.project),
+						credential: (context) =>
+							opened<GoogleServiceAccount>(
+								context.sealed,
+								searchSealedFor(params.project, context.connection.id),
+							),
+						fetch: fetcher(this.env),
+						now: Date.now,
+						wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+						target,
+					},
+					{ ...params, source: "search_console" },
+				);
+				return;
+			}
+			const object = objectAds(ADS, params.project);
 			const deps: AdReadDeps = {
 				object,
-				credential: async (context) => {
-					if (!ENCRYPTION_KEY)
-						throw new Error(
-							"the account's credential cannot be read: the ENCRYPTION_KEY secret is not set",
-						);
-					return (await secretBox(ENCRYPTION_KEY)).open<AdCredential>(
-						context.sealed,
-						adSealedFor(params.project, context.account.id),
-					);
-				},
+				credential: (context) =>
+					opened<AdCredential>(context.sealed, adSealedFor(params.project, context.account.id)),
 				fetch: fetcher(this.env),
 				now: Date.now,
 				wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-				target: () => {
-					if (!where)
-						throw new Error(
-							"ad reads write Iceberg tables: set TABLES, R2_CATALOG_TOKEN, R2_SQL_ACCOUNT_ID and R2_SQL_BUCKET",
-						);
-					return { ...where, project: params.project };
-				},
+				target,
 			};
 			await runAdRead(workflowAdSteps(step), deps, params);
 		}

@@ -1209,6 +1209,45 @@ export const OPERATIONS = [
 		path: "/v0/ad_accounts/{id}/sync",
 		needs: "project:write",
 	},
+	// Search Console (§5.72): a service account's key is a project secret, `project:write` to give,
+	// never an agent's (its handlers refuse the agent template whatever it holds).
+	{ id: "listSearchConsole", method: "GET", path: "/v0/search_console", needs: "project:read" },
+	{
+		id: "connectSearchConsole",
+		method: "POST",
+		path: "/v0/search_console",
+		needs: "project:write",
+	},
+	{
+		id: "searchConsoleConnection",
+		method: "GET",
+		path: "/v0/search_console/{id}",
+		needs: "project:read",
+	},
+	{
+		id: "updateSearchConsole",
+		method: "PATCH",
+		path: "/v0/search_console/{id}",
+		needs: "project:write",
+	},
+	{
+		id: "removeSearchConsole",
+		method: "DELETE",
+		path: "/v0/search_console/{id}",
+		needs: "project:write",
+	},
+	{
+		id: "testSearchConsole",
+		method: "POST",
+		path: "/v0/search_console/{id}/test",
+		needs: "project:write",
+	},
+	{
+		id: "syncSearchConsole",
+		method: "POST",
+		path: "/v0/search_console/{id}/sync",
+		needs: "project:write",
+	},
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },

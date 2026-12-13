@@ -228,12 +228,26 @@ function fnv(text: string): string {
  * hash, so `a-b` and `a_b` are two tables.
  */
 export function adTableName(project: string, kind: AdTableKind): string {
+	return projectTableName("ads", kind, AD_TABLES[kind].version, project);
+}
+
+/**
+ * A project's table, `<prefix>_<kind>_v<version>_<project>_<tag>`: the
+ * project's id lower-cased to what an identifier holds and tagged by its
+ * hash. The ad tables' scheme, and Search Console's (`search_…`, §5.72).
+ */
+export function projectTableName(
+	prefix: string,
+	kind: string,
+	version: number,
+	project: string,
+): string {
 	const safe = project
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, "_")
 		.replace(/^_+|_+$/g, "")
 		.slice(0, 40);
-	return `ads_${kind}_v${AD_TABLES[kind].version}_${safe || "project"}_${fnv(project)}`;
+	return `${prefix}_${kind}_v${version}_${safe || "project"}_${fnv(project)}`;
 }
 
 /** A table SQL may read, as `@plovent/sql` takes one (`WarehouseTableRef`). */

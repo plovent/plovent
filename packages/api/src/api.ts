@@ -612,6 +612,7 @@ import { type Health, healthJson } from "./health.ts";
 import { type CrawlerDeps, crawlerReaderOf, type Fetcher } from "./crawlers.ts";
 import { type AiBotsExtras, askWebAiBots } from "./aibots.ts";
 import * as adsApi from "./ads.ts";
+import * as searchConsoleApi from "./searchconsole.ts";
 import {
 	agentRequestsReaderOf,
 	servedReaderOf,
@@ -1011,6 +1012,12 @@ export interface ApiOptions {
 	 * Without it, `/v0/ad_accounts` says it is not set up.
 	 */
 	ads?: adsApi.AdsDeps;
+	/**
+	 * Search Console (§5.72, `searchconsole.ts`): the project's connections, kept in
+	 * its ad accounts object, the box their keys are sealed with, and what
+	 * reaches Google. Without it, `/v0/search_console` says it is not set up.
+	 */
+	searchConsole?: searchConsoleApi.SearchDeps;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -2278,6 +2285,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	removeAdAccount: async (a) => adsApi.removeAdAccount(adsAsked(a), a.id),
 	testAdAccount: async (a) => adsApi.testAdAccountRoute(adsAsked(a), a.id),
 	syncAdAccount: async (a) => adsApi.syncAdAccount(adsAsked(a), a.id),
+	// Search Console (§5.72): connected, changed, tested and read again by a person, never the agent template.
+	listSearchConsole: async (a) => searchConsoleApi.listSearchConsole(searchAsked(a)),
+	connectSearchConsole: async (a) =>
+		searchConsoleApi.connectSearchConsole(searchAsked(a), await readBody(a.request)),
+	searchConsoleConnection: async (a) =>
+		searchConsoleApi.searchConsoleConnection(searchAsked(a), a.id),
+	updateSearchConsole: async (a) =>
+		searchConsoleApi.updateSearchConsole(searchAsked(a), a.id, await readBody(a.request)),
+	removeSearchConsole: async (a) => searchConsoleApi.removeSearchConsole(searchAsked(a), a.id),
+	testSearchConsole: async (a) => searchConsoleApi.testSearchConsoleRoute(searchAsked(a), a.id),
+	syncSearchConsole: async (a) => searchConsoleApi.syncSearchConsole(searchAsked(a), a.id),
 	// Spend against the sessions it sent (§5.64): a question, priced and metered as one.
 	adPerformance: async (a) =>
 		json(
@@ -5708,6 +5726,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			bots: options.bots !== undefined,
 			// Ad accounts (§5.64): the ADS object and AD_READS Workflow bound. The loop's.
 			ad_accounts: options.ads !== undefined,
+			// Search Console (§5.72): kept in the same object, read by the same Workflow.
+			search_console: options.searchConsole !== undefined,
 			// Forms (§5.65): the FORMS object bound.
 			forms: options.forms !== undefined,
 			exports: query && hasParser() && options.exports !== undefined,
@@ -6555,16 +6575,18 @@ function viewsAsked(a: Asked): ViewsAsked {
 
 /**
  * The synced tables SQL may read: none of imports' where they are parked
- * (§3.12); the ad accounts' tables always, as the loop's (§5.64).
+ * (§3.12); the ad accounts' tables always, as the loop's (§5.64), and
+ * Search Console's (§5.72).
  */
 async function syncedTablesOf(a: Asked): Promise<WarehouseTableRef[]> {
-	const [synced, ads] = await Promise.all([
+	const [synced, ads, search] = await Promise.all([
 		offers(a.options.products, "warehouse")
 			? warehouse.sqlTables(a.options.warehouse)
 			: Promise.resolve([]),
 		adsApi.adSqlTables(a.options.ads, projectOf(a.env)),
+		searchConsoleApi.searchSqlTables(a.options.searchConsole, projectOf(a.env)),
 	]);
-	return [...synced, ...ads];
+	return [...synced, ...ads, ...search];
 }
 
 /** `exchange_rate` and the revenue views SQL may read: none where revenue analytics is parked (§3.12). */
@@ -7076,6 +7098,18 @@ function formsAsked(a: Asked): formsApi.FormsAsked {
 		project: projectOf(a.env),
 		caller: { id: a.caller.id },
 		now: a.now(),
+	};
+}
+
+/** What Search Console's routes are given (§5.72): as the ad accounts' are, and the project's site hosts. */
+function searchAsked(a: Asked): searchConsoleApi.SearchAsked {
+	return {
+		deps: a.options.searchConsole,
+		project: projectOf(a.env),
+		caller: { id: a.caller.id, ...(a.caller.template ? { template: a.caller.template } : {}) },
+		now: a.now(),
+		newId: () => uuidT(a.now()),
+		hosts: async () => [...(await siteHosts(a))],
 	};
 }
 

@@ -178,6 +178,7 @@ import {
 	adReadWorkflow,
 	objectAds,
 } from "@plovent/warehouse/ads";
+import { objectSearchConsole } from "@plovent/warehouse/search";
 import {
 	type CapturedEvent,
 	consume,
@@ -593,7 +594,8 @@ const alarmName = (ctx: DurableObjectState) => `alarm:${ctx.id.name ?? ctx.id.to
 /**
  * A project's ad accounts (`@plovent/warehouse/ads`, API.md §5.64): their
  * sealed credentials, runs and Google's operations a day; its alarm starts
- * each account's daily read. The loop's, so never parked.
+ * each account's daily read. Its Search Console connections (§5.72) are
+ * kept and read here too. The loop's, so never parked.
  */
 export class AdsDO extends placed(AdsObject)<Env> {
 	/** Its daily reads' alarm, watched by the health check (§4.8). */
@@ -3484,11 +3486,18 @@ const worker = {
 				...(env.WAREHOUSE
 					? { warehouse: warehouseApi(env, env.WAREHOUSE, project.id, sealed) }
 					: {}),
-				// Ad accounts (§5.64): the project's object, its credentials sealed, the platforms fetched.
+				// Ad accounts (§5.64): the project's object, its credentials sealed, the platforms fetched;
+				// its Search Console connections (§5.72) kept in the same object.
 				...(env.ADS
 					? {
 							ads: {
 								store: objectAds(env.ADS, project.id),
+								box: sealed,
+								fetch: (url: string, init?: RequestInit) => fetch(url, init),
+								namespace: WAREHOUSE_NAMESPACE,
+							},
+							searchConsole: {
+								store: objectSearchConsole(env.ADS, project.id),
 								box: sealed,
 								fetch: (url: string, init?: RequestInit) => fetch(url, init),
 								namespace: WAREHOUSE_NAMESPACE,

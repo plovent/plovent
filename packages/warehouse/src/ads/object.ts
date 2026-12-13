@@ -3,12 +3,22 @@
  * sealed credentials, their runs and Google's operations a day
  * (`state.ts`), its alarm the next account due. Each run is a Workflow
  * (`AD_READS`, `workflow.ts`) the object starts, with the run's id as the
- * instance's, which reports back here.
+ * instance's, which reports back here. The project's Search Console
+ * connections (API.md §5.72, `../search/`) are kept here too, a kind of
+ * their own in the same SQLite, read by the same Workflow and alarm.
  */
 
 import { objectSql, uuidT } from "@plovent/schema";
 import { DurableObject } from "cloudflare:workers";
 import type { Sql } from "../store.ts";
+import {
+	type NewSearchConnection,
+	type SearchConnectionChange,
+	SearchConsoles,
+	type SearchTest,
+} from "../search/object.ts";
+import type { SearchTableKind } from "../search/tables.ts";
+import type { SearchRunOutcome } from "../search/types.ts";
 import type { AccountRead, AdTest } from "./read.ts";
 import {
 	AdsState,
@@ -429,6 +439,7 @@ export interface AdsEnv {
 /** The Durable Object: the accounts over its own SQLite, its alarm the next due. */
 export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	private work: AdAccounts | null = null;
+	private searchWork: SearchConsoles | null = null;
 
 	private accounts(project?: string): AdAccounts {
 		if (this.work) return this.work;
@@ -445,36 +456,61 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 			(sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'project'").toArray()[0]
 				?.value as string);
 		const workflows = this.env.AD_READS;
-		this.work = new AdAccounts(sql as unknown as Sql, name, {
-			start: async (params) => {
+		const starter = {
+			start: async (params: AdReadParams) => {
 				if (!workflows)
 					throw new Error(
 						"ad reads need the AD_READS Workflow, which this deployment has not bound",
 					);
 				await workflows.create({ id: params.run, params });
 			},
-		});
+		};
+		this.work = new AdAccounts(sql as unknown as Sql, name, starter);
+		this.searchWork = new SearchConsoles(sql as unknown as Sql, name, starter);
 		return this.work;
 	}
 
-	private async arm(work: AdAccounts): Promise<void> {
-		const next = work.state.nextDue();
+	/** The project's Search Console connections, over the same SQLite (§5.72). */
+	private searches(project?: string): SearchConsoles {
+		this.accounts(project);
+		return this.searchWork as SearchConsoles;
+	}
+
+	/** The soonest either kind is due. */
+	private nextDue(): number | null {
+		const times = [this.accounts().state.nextDue(), this.searches().state.nextDue()].filter(
+			(one): one is number => one !== null,
+		);
+		return times.length > 0 ? Math.min(...times) : null;
+	}
+
+	private async arm(): Promise<void> {
+		const next = this.nextDue();
 		if (next === null) return;
 		const set = await this.ctx.storage.getAlarm();
 		if (set === null || set > next) await this.ctx.storage.setAlarm(next);
 	}
 
 	override async alarm(): Promise<void> {
-		const work = this.accounts();
-		await work.startDue();
-		const next = work.state.nextDue();
+		await this.accounts().startDue();
+		await this.searches().startDue();
+		const next = this.nextDue();
 		if (next !== null) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 60_000));
 	}
 
 	private async armed<T>(project: string, run: (work: AdAccounts) => T | Promise<T>): Promise<T> {
 		const work = this.accounts(project);
 		const out = await run(work);
-		await this.arm(work);
+		await this.arm();
+		return out;
+	}
+
+	private async searchArmed<T>(
+		project: string,
+		run: (work: SearchConsoles) => T | Promise<T>,
+	): Promise<T> {
+		const out = await run(this.searches(project));
+		await this.arm();
 		return out;
 	}
 
@@ -522,6 +558,59 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	}
 	async tablesMade(project: string, kinds: AdTableKind[]) {
 		this.accounts(project).tablesMade(kinds);
+	}
+
+	// ---- Search Console (§5.72) ---------------------------------------------------
+
+	async searchList(project: string) {
+		return this.searches(project).state.connections();
+	}
+	async searchGet(project: string, id: string) {
+		return this.searches(project).state.connection(id);
+	}
+	async searchByProperty(project: string, property: string) {
+		return this.searches(project).state.byProperty(property);
+	}
+	async searchSealed(project: string, id: string) {
+		return this.searches(project).state.sealed(id);
+	}
+	async searchRuns(project: string, id: string, limit?: number) {
+		return this.searches(project).state.runs(id, limit);
+	}
+	async searchTables(project: string) {
+		return [...this.searches(project).state.tablesMade()];
+	}
+	async searchConnect(
+		project: string,
+		input: NewSearchConnection,
+		sealed: string,
+		test: SearchTest | null,
+	) {
+		return this.searchArmed(project, (work) => work.connect(input, sealed, test));
+	}
+	async searchRecordTest(project: string, id: string, test: SearchTest) {
+		return this.searchArmed(project, (work) => work.recordTest(id, test));
+	}
+	async searchUpdate(project: string, id: string, change: SearchConnectionChange, sealed?: string) {
+		return this.searchArmed(project, (work) => work.update(id, change, sealed));
+	}
+	async searchRemove(project: string, id: string) {
+		return this.searchArmed(project, (work) => work.remove(id));
+	}
+	async searchSyncNow(project: string, id: string, by: string | null) {
+		return this.searchArmed(project, (work) => work.syncNow(id, by));
+	}
+	async searchStartRun(project: string, runId: string) {
+		return this.searches(project).startRun(runId);
+	}
+	async searchActive(project: string, runId: string) {
+		return this.searches(project).active(runId);
+	}
+	async searchFinishRun(project: string, runId: string, outcome: SearchRunOutcome) {
+		return this.searchArmed(project, (work) => work.finishRun(runId, outcome));
+	}
+	async searchTablesMade(project: string, kinds: SearchTableKind[]) {
+		this.searches(project).tablesMade(kinds);
 	}
 }
 

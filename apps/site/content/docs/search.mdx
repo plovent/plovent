@@ -1,0 +1,79 @@
+---
+title: Search Console
+description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
+---
+
+Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You can query it with [SQL](/docs/sql) next to your own events.
+
+Search Console's data is about pages and searches, never about people. Nothing joins a search to a visitor, a session or an event, so it needs no line in your privacy notice.
+
+## Connecting a property
+
+Plovent reads Search Console with a Google service account that you own. No Plovent app sits between you and Google.
+
+1. **Make a service account.** In the [Google Cloud console](https://console.cloud.google.com/), pick or create any project (it needs no billing), then go to **IAM & Admin → Service accounts → Create service account**. Give it a name. It needs no roles.
+2. **Turn on the API.** In the same project, open **APIs & Services → Library**, find **Google Search Console API**, and choose **Enable**.
+3. **Make a key.** On the service account, open **Keys → Add key → Create new key → JSON**. Your browser downloads a key file. Treat it like a password.
+4. **Let it read the property.** In [Search Console](https://search.google.com/search-console), open your property, then **Settings → Users and permissions → Add user**. Enter the service account's email (it ends in `iam.gserviceaccount.com`) and choose **Restricted**. Restricted is enough to read every report.
+5. **Connect it to your project** with a credential that has `project:write`:
+
+   ```bash
+   curl https://plovent.example.com/v0/search_console \
+     -H "Authorization: Bearer $PLOVENT_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d "$(jq -n --rawfile key key.json \
+       '{property: "sc-domain:example.com", credentials: {service_account: $key}}')"
+   ```
+
+Give the property as Search Console lists it: `sc-domain:example.com` for a domain property, or `https://www.example.com/` for a URL-prefix property. Plovent tidies a pasted name (quotes, capitals, a missing trailing slash). If you give a bare host such as `example.com`, it tells you which listed property you meant.
+
+The connection is checked with Google straight away. If the service account can't see the property yet, the connection is kept and the answer says exactly what to do. When you've done it, `POST /v0/search_console/{id}/test` checks again.
+
+The key is stored encrypted and is never shown again. Only a person can connect a property: an agent's credential is refused, even one with `project:write`.
+
+## What is read, and when
+
+- **Every day**, between 05:00 and 07:00 UTC, Plovent reads the days Google has finished. Google's data runs two to three days behind, so the newest day read is three days ago (in Pacific time, as Google counts days).
+- **The first read** goes back 16 months, as far as Google keeps. It is spread over runs a few minutes apart, so it may take an hour or two to fill in.
+- **Web search** is always read. Add `"search_types": ["image", "video", "news"]` (any of them) to read those too. Each is read back 16 months on its own.
+- **Sitemaps** are read once a day.
+
+`POST /v0/search_console/{id}/sync` reads now, up to four times a day.
+
+## The tables
+
+| Table                            | What it holds                                           |
+| -------------------------------- | ------------------------------------------------------- |
+| `search_analytics_by_date`       | Each day's totals                                       |
+| `search_analytics_by_query`      | By day and search query                                 |
+| `search_analytics_by_page`       | By day and landing page                                 |
+| `search_analytics_by_query_page` | By day, query and page                                  |
+| `search_analytics_by_country`    | By day and country (three-letter codes, such as `USA`)  |
+| `search_analytics_by_device`     | By day and device: `DESKTOP`, `MOBILE`, `TABLET`        |
+| `search_sitemaps`                | Each sitemap Google knows, with its errors and warnings |
+
+The table names are PostHog's, so its Search Console recipes work here too. Average position should be weighted by impressions when you add rows up:
+
+```sql
+SELECT query,
+  sum(clicks) AS clicks,
+  sum(impressions) AS impressions,
+  sum(position * impressions) / sum(impressions) AS position
+FROM search_analytics_by_query
+WHERE date >= '2026-11-01'
+GROUP BY query
+ORDER BY clicks DESC
+LIMIT 20
+```
+
+## What Google leaves out
+
+- **Rare searches.** Google never sends queries that few people searched, to protect their privacy. So queries and pages add up to less than the daily totals in `search_analytics_by_date`, which do count them.
+- **The long tail on big sites.** Google keeps about 50,000 rows a day for each table, the ones with the most clicks. `search_analytics_by_query_page` reaches that first.
+- **Recent days.** The last two to three days aren't final yet, so they aren't read until they are.
+
+## Disconnecting
+
+`DELETE /v0/search_console/{id}` stops the reads. The tables keep the rows already read; drop them with SQL if you want them gone.
+
+API.md §5.72 has every field, refusal and limit.

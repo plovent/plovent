@@ -69,12 +69,20 @@ function pemBytes(pem: string): Uint8Array {
 	return Uint8Array.from(atob(body), (char) => char.charCodeAt(0));
 }
 
-/** The JWT the token endpoint takes, signed RS256 with the key's private key. */
-export async function signedAssertion(key: GoogleServiceAccount, nowMs: number): Promise<string> {
+/**
+ * The JWT the token endpoint takes, signed RS256 with the key's private key,
+ * for a scope: Google Ads' unless another is named (Search Console's
+ * `webmasters.readonly`, API.md §5.72).
+ */
+export async function signedAssertion(
+	key: GoogleServiceAccount,
+	nowMs: number,
+	scope: string = ADWORDS_SCOPE,
+): Promise<string> {
 	const iat = Math.floor(nowMs / 1000);
 	const unsigned = `${encoded({ alg: "RS256", typ: "JWT" })}.${encoded({
 		iss: key.client_email,
-		scope: ADWORDS_SCOPE,
+		scope,
 		aud: GOOGLE_TOKEN_URL,
 		iat,
 		exp: iat + 3600,
@@ -100,14 +108,15 @@ const keyProblem = (key: GoogleServiceAccount, said: string): SetupProblem => ({
 	fix: "Make a new JSON key for the service account in the Cloud console (IAM & Admin → Service accounts → Keys → Add key), then replace the account's credential with it.",
 });
 
-/** An access token for the key: never kept past the read that asked for it. */
+/** An access token for the key and a scope (Google Ads' unless named): never kept past the read that asked for it. */
 export async function googleToken(
 	key: GoogleServiceAccount,
 	deps: { fetch: Fetch; now: () => number },
+	scope: string = ADWORDS_SCOPE,
 ): Promise<string> {
 	let assertion: string;
 	try {
-		assertion = await signedAssertion(key, deps.now());
+		assertion = await signedAssertion(key, deps.now(), scope);
 	} catch (error) {
 		throw new AdReadError(
 			"setup",

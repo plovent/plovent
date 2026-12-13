@@ -815,6 +815,27 @@ PostHog's Stripe webhooks for data warehouse imports — https://github.com/Post
       (consumers/cdp-dwh-source-webhooks.consumer.test.ts,
       services/warehouse/warehouse-webhooks.service.test.ts)
 
+PostHog's Google Search Console source — https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
+  PostHog Inc.; its text is packages/warehouse/LICENSES/posthog. From commit
+  91bf421c3, read 2026-12-13 (API.md §5.72):
+
+    packages/warehouse/src/search/ (property.ts, google.ts, types.ts,
+    tables.ts)
+      property names brought to Search Console's form and the listed
+      property a near miss meant (normalize_site_url,
+      suggest_registered_site), Search Console's own address refused, quota
+      and daily-quota refusals told by their bodies, the backoff and its
+      Retry-After, the pacing by property, the window's history and lag,
+      the row cap's note, the metrics' and sitemaps' types and the table
+      names, from products/warehouse_sources/backend/temporal/
+      data_imports/sources/google_search_console/ (google_search_console.py,
+      settings.py, source.py)
+    packages/warehouse/src/search/*.test.ts and packages/api/src/
+    searchconsole.node.test.ts
+      their tests' cases, from that directory's tests/
+      (test_google_search_console.py, test_google_search_console_source.py)
+
 stripe-python — https://github.com/stripe/stripe-python
   MIT License, Copyright (c) 2010-2018 Stripe; its text is packages/
   warehouse/LICENSES/stripe-python. Version 12.2.0, PostHog's pin:
