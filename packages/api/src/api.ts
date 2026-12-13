@@ -2340,7 +2340,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	indexNow: async (a) =>
 		indexNowApi.indexNowRoute({
 			settings: async () => settingsOf(await flagsOf(a).projectSettings()),
-			setting: async () => siteAuditApi.siteAuditSetting(flagsOf(a), a.env.CLOUDFLARE_HOSTS, a.now()),
+			setting: async () =>
+				siteAuditApi.siteAuditSetting(flagsOf(a), a.env.CLOUDFLARE_HOSTS, a.now()),
 			state: a.options.siteAudit?.store.indexNow
 				? (a.options.siteAudit.store.indexNow as () => Promise<IndexNowState>)
 				: undefined,
