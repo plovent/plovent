@@ -71,13 +71,13 @@ TanStack Start's `src/routeTree.gen.ts` is left out; its router writes it.
 `@plovent/astro` adds that plugin to Astro's build. In a production build of
 the client, they:
 
-1. turn on hidden source maps, give each chunk a chunk id, upload each chunk
-   and its map to the deployment as a symbol set, and delete the maps, so
-   they are never served;
-2. work out the release from git (the repository's name, the commit) and make
-   it on the deployment, then pin it in the entry chunks, so each exception
-   names the release it came from;
-3. start Plovent's browser client, `@plovent/browser`, in every page.
+1. turn on hidden source maps, give each chunk a chunk id, upload each chunk and its map to the
+   deployment as a symbol set, and delete the maps, so they are never served;
+2. work out the release from git (the repository's name, the commit) and make it on the
+   deployment, then pin it in the entry chunks, so each exception names the release it came from;
+3. start Plovent's browser client, `@plovent/browser`, in every page;
+4. read each prerendered page's head and warn, in one block, of what a search engine would trip on
+   (`seo: { strict: true }` fails the build on it, `seo: false` turns it off).
 
 Server code, the Worker's among it, gets the release and Plovent's
 middleware (`@plovent/worker`), not the client. Cloudflare keeps the Worker's

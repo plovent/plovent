@@ -97,6 +97,7 @@ import { type Env, ploventEnv, proxySecretSet } from "./env.ts";
 import type { SiteForm } from "@plovent/browser/tools";
 import { type LlmsTxtOptions, writeLlmsTxt } from "./llms-txt.ts";
 import { PRERENDER_HEADER } from "./prerender.ts";
+import { finishHeadCheck, pendingHeads, reportHeads, type SeoOptions } from "./seo.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
 import {
 	buildCatalogue,
@@ -418,6 +419,17 @@ export interface PloventOptions {
 	 */
 	llmsTxt?: false | LlmsTxtOptions;
 	/**
+	 * The build's check of its prerendered pages' heads (`seo.ts`, API.md
+	 * §5.72): once the pages are written, each `.html` in the client's output
+	 * is read, and one block warns of a missing or empty title, no meta
+	 * description, no canonical or one to another host, `noindex` in a
+	 * production build, no `<h1>` or more than one, JSON-LD that does not
+	 * parse, and titles pages share. A page rendered only on request is never
+	 * seen. It never fails the build unless `strict`. Default on; `false` to
+	 * leave it out.
+	 */
+	seo?: false | SeoOptions;
+	/**
 	 * The site's tools for AI agents: `list_pages`, `get_page`, and a tool for
 	 * each of `forms`, defined once (`@plovent/browser/tools`) and offered two
 	 * ways. `mcp`: an MCP endpoint at the first-party path's `/mcp` (`/_p/mcp`),
@@ -482,8 +494,12 @@ export interface IntegrationHints {
 	inlinesScripts?: boolean;
 	/** The framework writes `llms.txt` itself, once its pages are all written, as Astro's integration does. */
 	writesLlmsTxt?: boolean;
+	/** The framework checks its pages' heads itself, once they are all written, as Astro's integration does. */
+	checksHeads?: boolean;
 }
 
+/** TanStack Start's plugin that prerenders the site's pages once the build is done (read in 1.173.0). */
+const TANSTACK_POST_BUILD = "tanstack-start-core:post-build";
 const PLACEHOLDER = "/*plovent-chunk-id-snippet*/";
 /** Vite's own test for a stylesheet's module id, `CSS_LANGS_RE`. */
 const CSS_ID = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/u;
@@ -571,6 +587,8 @@ const sha512 = (...parts: string[]) => {
 export function plovent(options: PloventOptions = {}, hints: IntegrationHints = {}): Plugin {
 	let root = process.cwd();
 	let command: "build" | "serve" = "build";
+	/** The build's mode: `noindex` is a problem in a production build's pages alone. */
+	let mode = "production";
 	let env: Env = {};
 	let release: ReleaseInfo | undefined;
 	let logger: Pick<Logger, "info" | "warn"> = {
@@ -642,6 +660,23 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			llmsDone = true;
 			logger.warn(`Plovent: llms.txt not written: ${(error as Error).message}`);
 		}
+	};
+	/**
+	 * The prerendered pages' heads checked, once a build: where the framework
+	 * prerenders on a preview of the build after this plugin's last step
+	 * (TanStack Start's), as that preview closes, else at once.
+	 */
+	let headsDone = false;
+	const heads = async (): Promise<void> => {
+		if (headsDone || command !== "build" || options.seo === false || hints.checksHeads) return;
+		const dir = staticDir;
+		if (!dir) return;
+		headsDone = true;
+		await reportHeads(dir, options.seo ?? {}, {
+			production: mode === "production",
+			info: (message) => logger.info(message),
+			warn: (message) => logger.warn(message),
+		});
 	};
 	let catalogued = false;
 	const slotOptions = options.slots === false ? undefined : (options.slots ?? {});
@@ -1007,6 +1042,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		config(userConfig, configEnv) {
 			root = resolve(userConfig.root ?? process.cwd());
 			command = configEnv.command;
+			mode = configEnv.mode;
 			const envDir =
 				typeof userConfig.envDir === "string" ? resolve(root, userConfig.envDir) : root;
 			env = ploventEnv(envDir, configEnv.mode);
@@ -1198,16 +1234,21 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			// TanStack Start's prerender, run on a preview of the build just made: its requests carry
 			// the build's id, so the site's server renders each slot's live variants beside the page
 			// (`PRERENDER_HEADER`), and the fragments are taken out once it has written the pages.
+			// The pages' heads are checked as it closes too, once their fragments are out.
 			const pending = pendingSlots.get(root);
-			if (!pending || process.env.TSS_PRERENDERING !== "true") return;
-			server.middlewares.use((request, _response, next) => {
-				request.headers[PRERENDER_HEADER] = pending.data.build;
-				next();
-			});
+			if (process.env.TSS_PRERENDERING !== "true") return;
+			if (!pending && !pendingHeads.has(root)) return;
+			if (pending) {
+				server.middlewares.use((request, _response, next) => {
+					request.headers[PRERENDER_HEADER] = pending.data.build;
+					next();
+				});
+			}
 			const close = server.close.bind(server);
 			server.close = async () => {
 				await close();
 				await finishSlotFragments(root);
+				await finishHeadCheck(root);
 			};
 		},
 
@@ -1426,6 +1467,20 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				await catalogue();
 				await references();
 				await llms();
+				// TanStack Start prerenders after this, on a preview of the build: checked as it closes,
+				// else as the process ends, where it never runs one.
+				if (builder.config.plugins.some((one) => one.name === TANSTACK_POST_BUILD)) {
+					if (headsDone || options.seo === false || hints.checksHeads) return;
+					pendingHeads.set(root, heads);
+					process.once("beforeExit", () => {
+						finishHeadCheck(root).catch((error: unknown) => {
+							logger.warn((error as Error).message);
+							process.exitCode = 1;
+						});
+					});
+					return;
+				}
+				await heads();
 			},
 		},
 
@@ -1435,6 +1490,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				await catalogue();
 				await references();
 				await llms();
+				await heads();
 			}
 			if (!noticeCheck || (this.environment && !isClient(this.environment))) return;
 			const message = await noticeCheck.catch(() => undefined);

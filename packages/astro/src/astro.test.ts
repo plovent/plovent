@@ -145,6 +145,17 @@ describe("an Astro site on Cloudflare", () => {
 		]);
 	});
 
+	it("checks its prerendered pages' heads in the client's output as the build ends, and never a page rendered on request", () => {
+		expect(run.code, run.output).toBe(0);
+		expect(run.output).toContain(
+			"Plovent: the head check found something to fix on 2 of 2 prerendered pages",
+		);
+		expect(run.output).toContain("no meta description (2): /, /small");
+		const named = run.output.split("\n").filter((line) => /\(\d+\): \//u.test(line));
+		expect(named.length).toBeGreaterThan(0);
+		expect(named.join("\n")).not.toContain("/live");
+	});
+
 	it("gives every client chunk with a map a chunk id, uploads it with its map, and leaves no map behind", async () => {
 		expect(chunks.length).toBeGreaterThan(0);
 		expect(clientFiles.filter((file) => file.endsWith(".map"))).toEqual([]);

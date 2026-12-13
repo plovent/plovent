@@ -21,5 +21,6 @@ export {
 export type { ReleaseOptions } from "./release.ts";
 export { finishSlotFragments } from "./slot-fragments.ts";
 export { type LlmsTxtOptions, llmsTxtOf, writeLlmsTxt } from "./llms-txt.ts";
+export { checkHeads, type HeadReport, reportHeads, type SeoOptions } from "./seo.ts";
 
 export default plovent;

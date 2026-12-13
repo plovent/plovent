@@ -3,7 +3,7 @@ title: Search Console
 description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
 ---
 
-Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, and your site's Worker records [what crawlers got](#crawlers).
+Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, your site's Worker records [what crawlers got](#crawlers), and your build [checks each page's head](#build) before it ships.
 
 Search Console's data is about pages and searches, never about people. Nothing joins a search to a visitor, a session or an event, so it needs no line in your privacy notice.
 
@@ -219,6 +219,32 @@ The Worker also counts **pages not found** that people navigated to (404 or 410)
 The Search page's **Crawlers** tab shows, over the range: findings first ("Googlebot got 404 on /old-pricing 37 times", noindex served to a crawler on a page your sitemap lists, broken links on your own pages), then each crawler with its requests, errors, redirects and noindex, then each path with its latest status, canonical and noindex, marked when the site audit found it in your sitemaps, then the pages not found and where they were linked from. Agents ask with the `crawler_view` MCP tool, or `{ "kind": "crawls" }` on `POST /v0/query`.
 
 To count neither, set `crawls: false` in the Worker's options; `servedPages: false` turns it off too. Only requests that reach the Worker are counted: a file served from your static assets first never does, unless `run_worker_first` names it.
+
+## At build time [#build]
+
+The Vite plugin and the Astro integration check your prerendered pages before they ship. Once the build has written its pages, each `.html` in the build's output is read, and one block at the end of the build says what a search engine would trip on:
+
+- no `<title>`, or an empty one
+- no meta description
+- no canonical, or a canonical to another host (Astro's `site`, or else the host most of your pages' canonicals name)
+- `noindex` in a production build (a staging build may say it on purpose, so only `production` mode counts)
+- no `<h1>`, or more than one
+- JSON-LD that doesn't parse
+- a title another page has
+
+```
+Plovent: the head check found something to fix on 3 of 12 prerendered pages (seo: false to stop looking, seo: { strict: true } to fail the build on it):
+  no meta description (2): /about, /blog
+  a title another page has (2): / ("Shop"), /pricing ("Shop")
+```
+
+Each kind shows its count and its first five pages. It only warns. To fail the build instead, set `seo: { strict: true }`; to turn it off, `seo: false`:
+
+```ts
+plovent({ seo: { strict: true } });
+```
+
+TanStack Start's prerendered pages are checked once its prerender finishes, and Astro's as its build ends. Error pages (`404.html`, `500.html`), TanStack Start's single-page shell and redirect pages are left out. Pages rendered on each request are never seen at build time: the [daily audit](#audit) reads those from your live site.
 
 ## What Google leaves out
 

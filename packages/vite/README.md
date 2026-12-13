@@ -158,6 +158,9 @@ Other options:
 - `sourcemaps.failOnError: true`: fail the build when the upload fails. By
   default it warns; either way the maps are deleted as above, and that
   build's frames do not resolve to their source.
+- `seo: false`: no check of the prerendered pages' heads;
+  `seo: { strict: true }`: fail the build on what it finds. See
+  [The head check](#the-head-check).
 
 ## Page views alone
 
@@ -367,6 +370,45 @@ address the sitemap lists, `/landing`, where `landing/index.html` would
 redirect it to `/landing/`. It is cheap, and read by coding agents and SEO tools; it is no
 answer-engine optimization: Ahrefs found 97% of valid `llms.txt` files
 never requested.
+
+## The head check
+
+Once a build has written its pages, the plugin reads each `.html` in the
+client's output (TanStack Start's prerendered pages as its prerender ends,
+a plain Vite site's `index.html` and other pages, Astro's through
+`@plovent/astro`) and says, in one block as the build ends, what a search
+engine would trip on:
+
+- no `<title>`, or an empty one;
+- no meta description;
+- no canonical (`<link rel="canonical">`), or one to another host: the
+  host most pages' canonicals name, or Astro's `site` where it is set;
+- `noindex` (a `robots` or `googlebot` meta tag) in a production build
+  (`vite build`'s default mode), never in another mode, as a staging
+  build's often is;
+- no `<h1>`, or more than one;
+- JSON-LD (`<script type="application/ld+json">`) that does not parse;
+- a title another page has.
+
+Each kind is counted, and its first five pages named:
+
+```
+Plovent: the head check found something to fix on 3 of 12 prerendered pages (seo: false to stop looking, seo: { strict: true } to fail the build on it):
+  no meta description (2): /about, /blog
+  a title another page has (2): / ("Shop"), /pricing ("Shop")
+```
+
+It warns and never fails the build unless `seo: { strict: true }`;
+`seo: false` turns it off. Error pages (`404.html`, `500.html`), TanStack
+Start's single-page shell (`_shell.html`) and a redirect's page (a
+`<meta http-equiv="refresh">`, as Astro writes one) are left out.
+
+**Only what the build wrote is read.** A page rendered on each request (a
+TanStack Start route that is not prerendered, an Astro page with
+`prerender = false`) is never seen here. The deployment's daily site audit
+fetches those from the site itself, as Google does ([API.md
+§5.72][api]), and the site's Worker counts what search engines' crawlers
+were answered (`@plovent/worker`'s `crawls`).
 
 ## Flags and experiments in React
 
@@ -990,7 +1032,10 @@ with its Ray ID. `src/react.test.ts` renders an experiment on the server
 from a view and hydrates it in jsdom with no mismatch, a page kept for one
 visitor and hydrated by the next included, and checks that the exposure is
 the visitor's own decision, their head's; `src/flag-types.test.ts` type-checks a site
-against `plovent types`' file. The sites build against
+against `plovent types`' file. `src/seo.test.ts` reads pages' heads as
+data and checks fixture outputs, each problem, the summary, `strict` and
+`seo: false`; the builds check the plain page's head as it is written and a
+TanStack Start site's prerendered page's as its prerender ends. The sites build against
 `@plovent/browser`'s `dist/`, rebuilt first whenever its source is newer.
 
 In the repository, this package, `@plovent/astro` and `@plovent/worker` run

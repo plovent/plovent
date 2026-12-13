@@ -18546,7 +18546,7 @@ and nothing more, a refusal and a waiting approval said, the path and the
 option a site pastes, the hosts, and no entry where the deployment keeps
 no links.
 
-### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP, the daily site audit]**
+### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP, the daily site audit, the build's head check]**
 
 Search Console's clicks, impressions, CTR and positions, read daily into
 tables beside the site's own analytics. The data is about pages and
@@ -19051,6 +19051,48 @@ inspection, one inspected but never fetched, a host kept to);
 `packages/edge/test/bots.test.ts` and `served.test.ts` for the audit's
 requests told as a bot and never served; `packages/mcp/src/mcp.test.ts`
 for the tools; `apps/app/src/features/search/search.test.tsx` for the tab.
+
+#### At build time: the head check **[built]**
+
+Since 2026-12-13 `@plovent/vite` reads the pages a build prerendered and
+says, as the build ends, what a search engine would trip on, before the
+site ships: the daily audit's checks of a page's head, on the build's own
+output, with no deployment asked.
+
+**When.** Once the pages are written: a plain Vite build's as its client
+is (`closeBundle`, or the builder's `buildApp`); TanStack Start's
+prerender writes its pages after the plugin's last step, on a preview of
+the build, so they are read as that preview closes, else as the process
+ends; Astro writes its pages after Vite's build, so `@plovent/astro` runs
+the check in `astro:build:done`, over the client's output (Astro's
+`build.client`, `dist/client/`, with Cloudflare's adapter or server
+output; else its `outDir`). Each `.html` under it is read, but for error
+pages (`404`, `500`), a name starting `_` (TanStack Start's
+`_shell.html`), a `<meta http-equiv="refresh">` page, and hidden folders.
+A page rendered on each request is never seen: the audit above reads
+those from the site.
+
+**What it says**, a page named once a kind: no `<title>` or an empty one;
+no meta description; no `rel=canonical`, or one on another host than the
+site's (Astro's `site`, else the host most pages' canonicals name; a path
+is the page's own host); `noindex` or `none` in a `robots` or `googlebot`
+meta tag in a production build (`mode` `production`) alone; no `<h1>` or
+more than one; a JSON-LD block that does not parse; and a title another
+page has. One block, each kind counted with its first five pages (a shared
+title with each page's). It warns, and fails the build only with `seo: {
+strict: true }`; `seo: false` turns it off. The HTML is read by a small tag
+reader of the package's own, as data, so the published package carries no
+parser: a tag in `<svg>`, `<math>` or `<template>`, a comment, and a
+script's, style's or `<noscript>`'s text are none of the page's.
+
+**Tests.** `packages/vite/src/seo.test.ts` for a head read as data, each
+problem on fixture outputs, the pages left out, the summary, `strict`, and
+the plugin's hooks (a plain build at once, TanStack Start's as its preview
+closes, none where the framework checks itself or `seo: false`);
+`builds.test.ts` for a plain Vite page's head and a TanStack Start site's
+prerendered page's, in real builds; `packages/astro/src/astro.test.ts`
+for an Astro build's prerendered pages, its page rendered on request not
+named.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

@@ -42,7 +42,7 @@ const ENTITIES: Readonly<Record<string, string>> = {
 };
 
 /** XML or HTML text with its references decoded and its whitespace collapsed. */
-function textOf(raw: string): string {
+export function textOf(raw: string): string {
 	return raw
 		.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,8});/giu, (whole, name: string) => {
 			if (name.startsWith("#")) {

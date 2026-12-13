@@ -1,5 +1,14 @@
 # @plovent/astro
 
+## Unreleased
+
+- **The head check:** as the build ends (`astro:build:done`), each prerendered page in the
+  client's output is read and `@plovent/vite`'s head check says what a search engine would
+  trip on, a canonical held to the host of Astro's `site` where it is set; `noindex` is said
+  in a production build alone. It warns and never fails the build unless
+  `seo: { strict: true }`; `seo: false` turns it off. Pages with `prerender = false` are not
+  seen.
+
 ## 0.2.1
 
 - **Events past blockers:** through `@plovent/vite` 0.2.1, the client sends its events to

@@ -61,7 +61,10 @@ const EXPLODE = `export function explode(reason: string): never {
 }
 `;
 
-function tanstackStartSite(plugin = "plovent()"): Record<string, string> {
+function tanstackStartSite(
+	plugin = "plovent()",
+	start = "tanstackStart()",
+): Record<string, string> {
 	return {
 		".gitignore": "node_modules\ndist\n.wrangler\n",
 		"package.json": JSON.stringify({
@@ -85,7 +88,7 @@ import { defineConfig } from "vite";
 import { plovent } from ${JSON.stringify(PLUGIN_ENTRY)};
 
 export default defineConfig({
-	plugins: [${plugin}, cloudflare({ viteEnvironment: { name: "ssr" } }), tanstackStart(), react()],
+	plugins: [${plugin}, cloudflare({ viteEnvironment: { name: "ssr" } }), ${start}, react()],
 });
 `,
 		"src/router.tsx": `import { createRouter } from "@tanstack/react-router";
@@ -657,6 +660,36 @@ describe("builds that do not upload", () => {
 	);
 
 	it(
+		"checks the pages TanStack Start prerenders once it has written them, after the plugin's last step",
+		async () => {
+			const dir = await writeProject(
+				tanstackStartSite("plovent()", "tanstackStart({ prerender: { enabled: true } })"),
+				NODE_MODULES,
+			);
+			dirs.push(dir);
+			const run = await build(dir, {
+				PLOVENT_HOST: deployment.url,
+				PLOVENT_PROJECT_TOKEN: PROJECT_TOKEN,
+			});
+			expect(run.code, run.output).toBe(0);
+			expect(await readFile(join(dir, "dist", "client", "index.html"), "utf8")).toContain(
+				"<title>Fixture</title>",
+			);
+			expect(run.output).toContain(
+				"Plovent: the head check found something to fix on 1 of 1 prerendered page",
+			);
+			expect(run.output).toContain("no meta description (1): /");
+			expect(run.output).toContain("no canonical (1): /");
+			expect(run.output).toContain("no <h1> (1): /");
+			// As the prerender's preview closed, not as the process ended, where llms.txt is looked for.
+			expect(run.output.indexOf("the head check")).toBeLessThan(
+				run.output.indexOf("no llms.txt was written"),
+			);
+		},
+		BUILD_TIMEOUT,
+	);
+
+	it(
 		"with failOnError, the refused upload fails the build",
 		async () => {
 			const dir = await writeProject(
@@ -722,6 +755,15 @@ describe("a plain Vite page", () => {
 		const frame = firstFrame(processed.properties);
 		expect(frame).toMatchObject({ resolved: true, line: 1 });
 		expect(String(frame.source)).toMatch(/\/src\/explode\.ts$/u);
+	});
+
+	it("checks the page's head once it is written, and warns without failing the build", () => {
+		expect(run.code, run.output).toBe(0);
+		expect(run.output).toContain(
+			"Plovent: the head check found something to fix on 1 of 1 prerendered page",
+		);
+		expect(run.output).toContain("no meta description (1): /");
+		expect(run.output).toContain("no <h1> (1): /");
 	});
 });
 

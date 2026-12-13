@@ -18,6 +18,7 @@ import {
 	finishSlotFragments,
 	type PloventOptions,
 	plovent as vitePlugin,
+	reportHeads,
 	writeLlmsTxt,
 } from "@plovent/vite";
 import type { AstroIntegration } from "astro";
@@ -34,26 +35,41 @@ export type {
 export default function plovent(options: PloventOptions = {}): AstroIntegration {
 	let root: string | undefined;
 	let site: string | undefined;
+	/** The build's mode: `noindex` is a problem in a production build's pages alone. */
+	let mode = "production";
 	return {
 		name: "@plovent/astro",
 		hooks: {
-			// The prerendered pages written: their slots' fragments taken out of them, for the Worker;
-			// and `llms.txt` from the sitemap, else the pages built, where the site has none of its own.
+			"astro:build:setup": ({ vite }) => {
+				mode = vite.mode ?? mode;
+			},
+			// The prerendered pages written, in the client's output, static or not: their slots'
+			// fragments taken out of them, for the Worker; `llms.txt` from the sitemap, else the
+			// pages built, where the site has none of its own; and their heads checked.
 			"astro:build:done": async ({ dir, pages, logger }) => {
 				if (root) await finishSlotFragments(root);
-				if (options.llmsTxt === false) return;
-				const built = site
-					? pages.map((page) => new URL(`/${page.pathname}`.replace(/\/+/gu, "/"), site).href)
-					: [];
-				try {
-					const done = await writeLlmsTxt(
-						fileURLToPath(dir.href),
-						typeof options.llmsTxt === "object" ? options.llmsTxt : {},
-						built,
-					);
-					if (done.written) logger.info(done.message);
-				} catch (error) {
-					logger.warn(`llms.txt not written: ${(error as Error).message}`);
+				if (options.llmsTxt !== false) {
+					const built = site
+						? pages.map((page) => new URL(`/${page.pathname}`.replace(/\/+/gu, "/"), site).href)
+						: [];
+					try {
+						const done = await writeLlmsTxt(
+							fileURLToPath(dir.href),
+							typeof options.llmsTxt === "object" ? options.llmsTxt : {},
+							built,
+						);
+						if (done.written) logger.info(done.message);
+					} catch (error) {
+						logger.warn(`llms.txt not written: ${(error as Error).message}`);
+					}
+				}
+				if (options.seo !== false) {
+					await reportHeads(fileURLToPath(dir.href), options.seo ?? {}, {
+						production: mode === "production",
+						site,
+						info: (message) => logger.info(message),
+						warn: (message) => logger.warn(message),
+					});
 				}
 			},
 			"astro:config:setup": ({ config, updateConfig, injectScript, addMiddleware, logger }) => {
@@ -83,8 +99,10 @@ export default function plovent(options: PloventOptions = {}): AstroIntegration 
 								appSourcemap: { value: config.vite?.build?.sourcemap },
 								// Astro inlines small scripts into its pages.
 								inlinesScripts: true,
-								// Astro's pages are written after Vite's build: llms.txt is written here, then.
+								// Astro's pages are written after Vite's build: llms.txt is written here, then,
+								// and their heads checked.
 								writesLlmsTxt: true,
+								checksHeads: true,
 							}),
 						],
 					},

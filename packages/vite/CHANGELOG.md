@@ -1,5 +1,15 @@
 # @plovent/vite
 
+## Unreleased
+
+- **The head check:** once a build has written its pages (TanStack Start's prerendered pages as
+  its prerender ends), each `.html` in the client's output is read, and one block says each
+  page with no title or an empty one, no meta description, no canonical or one to another
+  host, `noindex` in a production build, no `<h1>` or more than one, JSON-LD that does not
+  parse, or a title another page has, each kind counted with its first five pages. It warns
+  and never fails the build unless `seo: { strict: true }`; `seo: false` turns it off. Pages
+  rendered on each request are not seen.
+
 ## 0.2.1
 
 - **Events past blockers:** the client of `@plovent/browser` 0.2.1 sends its events to

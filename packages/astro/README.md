@@ -89,6 +89,14 @@ uncounted.
   never over the site's own; `llmsTxt: false` leaves it out. It is cheap, and
   no answer-engine optimization: Ahrefs found 97% of valid ones never
   requested.
+- **The head check** runs as the build ends (`astro:build:done`), over the
+  prerendered pages Astro writes to the client's output (`dist/client/`
+  with Cloudflare's adapter, static or not; `dist/` for a static site with
+  none), not when
+  Vite's build does, which is before Astro writes its pages. A canonical is
+  held to the host of `site` where it is set. Pages with `prerender =
+  false` are not seen. See the Vite plugin's README, "The head check":
+  `seo: false` turns it off, `seo: { strict: true }` fails the build on it.
 - **Server environments** (`ssr`, `prerender`) get the release
   (`virtual:plovent/release`) and the site's server's options
   (`virtual:plovent/server`), and none of the client.
