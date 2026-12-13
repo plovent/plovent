@@ -169,6 +169,7 @@ import { askJourneys } from "./journeys.ts";
 import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts";
 import type { CrawlerReader } from "./crawlers.ts";
 import type { CrawlsReader, ServedReader, VitalsReader } from "./account-analytics.ts";
+import type { AiVisibilityReader } from "./aivisibility.ts";
 import type { BingReader } from "./bingwebmaster.ts";
 import type { SearchReader } from "./searchperformance.ts";
 import type { AuditReader } from "./siteaudit.ts";
@@ -317,6 +318,11 @@ export interface Answering {
 	 * (§5.72): absent where the deployment keeps none.
 	 */
 	bing?: BingReader;
+	/**
+	 * The project's AI visibility and the table its runs write, for
+	 * `ai_visibility` (§5.72): absent where the deployment runs none.
+	 */
+	aiVisibility?: AiVisibilityReader;
 }
 
 /**
@@ -362,6 +368,7 @@ const KINDS = new Set([
 	"site_audit",
 	"site_audit_page",
 	"bing_performance",
+	"ai_visibility",
 	"attribution",
 	"heatmap",
 	"scroll_depth",
@@ -477,7 +484,8 @@ export type WholeQuestion = Exclude<
 			| "search_opportunities"
 			| "site_audit"
 			| "site_audit_page"
-			| "bing_performance";
+			| "bing_performance"
+			| "ai_visibility";
 	}
 >;
 

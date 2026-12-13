@@ -670,7 +670,9 @@ export {
 	type AiConversionsQuery,
 	aiConversionsQuery,
 	type AiPurpose,
+	AI_REFERRAL_PAGES,
 	type AiReferral,
+	type AiReferralPage,
 	type AiReferrals,
 	type AiReferralsQuery,
 	aiReferralsQuery,
@@ -682,6 +684,7 @@ export {
 	joinAiBots,
 	purposeOf,
 	readAiConversions,
+	readAiReferralPages,
 	readAiReferrals,
 } from "./aibots.ts";
 export {
@@ -725,6 +728,19 @@ export {
 	type BingSums,
 	bingSumsOf,
 } from "./bingperformance.ts";
+export {
+	AI_VISIBILITY_ROWS,
+	type AiCitedPage,
+	type AiDayRate,
+	type AiDomainCount,
+	type AiEngineRate,
+	type AiPromptRate,
+	type AiRate,
+	type AiVisibilitySummary,
+	aiVisibilityRowsSql,
+	checkRowsOf,
+	summarizeAiVisibility,
+} from "./aivisibility.ts";
 export {
 	fallingPagesSql,
 	lowCtrSql,

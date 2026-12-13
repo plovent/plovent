@@ -35,6 +35,9 @@ import { type BingCredential, bingSealedFor } from "../bing/types.ts";
 import { objectSearchConsole } from "../search/client.ts";
 import { runSearchRead } from "../search/read.ts";
 import { searchSealedFor } from "../search/types.ts";
+import { objectAiVisibility } from "../visibility/client.ts";
+import { runAiVisibility } from "../visibility/read.ts";
+import { type AiCredential, aiSealedFor } from "../visibility/types.ts";
 
 export const AD_STEP_CONFIG: WorkflowStepConfig = {
 	retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
@@ -124,6 +127,22 @@ export function adReadWorkflow<Env extends AdReadEnv>(
 						warn: (message) => console.warn(message),
 					},
 					{ ...params, source: "bing_webmaster" },
+				);
+				return;
+			}
+			if (params.source === "ai_visibility") {
+				await runAiVisibility(
+					workflowAdSteps(step),
+					{
+						object: objectAiVisibility(ADS, params.project),
+						credential: (provider, sealed) =>
+							opened<AiCredential>(sealed, aiSealedFor(params.project, provider)),
+						fetch: fetcher(this.env),
+						now: Date.now,
+						wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+						target,
+					},
+					{ ...params, account: "ai_visibility", source: "ai_visibility" },
 				);
 				return;
 			}

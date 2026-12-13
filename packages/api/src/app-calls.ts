@@ -60,6 +60,8 @@ const LINK_FIELDS = [
 const SEARCH_CONNECTION = "scc_[0-9a-f]{32}";
 /** A Bing Webmaster Tools connection's id (§5.72): `bwc_` and a uuid's 32 hex digits. */
 const BING_CONNECTION = "bwc_[0-9a-f]{32}";
+/** An answer engine's provider, as AI visibility's routes name it (§5.72). */
+const AI_PROVIDER = "(anthropic|openai|perplexity|dataforseo)";
 /** An insight or a dashboard by its id, or an insight by its 8-character short id. */
 const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
@@ -120,6 +122,8 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: /^\/(search_console|bing_webmaster|ad_accounts)$/ },
 	// The project's IndexNow: its key files and the site audit's posts, the Connections page's (§5.72).
 	{ method: "GET", path: /^\/indexnow$/ },
+	// AI visibility's engines, runs and prompts, the Connections and Search pages' (§5.72).
+	{ method: "GET", path: /^\/ai_visibility(\/prompts)?$/ },
 ];
 
 /**
@@ -232,6 +236,26 @@ export const APP_CHANGES: readonly AppChange[] = [
 		fields: [],
 	},
 	{ method: "DELETE", path: new RegExp(`^/bing_webmaster/${BING_CONNECTION}$`), fields: [] },
+	// An answer engine's key given, changed, paused or removed, a run now, and prompts added, changed,
+	// archived or brought back (§5.72), with `project:write`.
+	{
+		method: "POST",
+		path: new RegExp(`^/ai_visibility/engines/${AI_PROVIDER}$`),
+		fields: ["credentials", "engines", "model"],
+	},
+	{
+		method: "PATCH",
+		path: new RegExp(`^/ai_visibility/engines/${AI_PROVIDER}$`),
+		fields: ["credentials", "engines", "model", "paused"],
+	},
+	{ method: "DELETE", path: new RegExp(`^/ai_visibility/engines/${AI_PROVIDER}$`), fields: [] },
+	{ method: "POST", path: /^\/ai_visibility\/run$/, fields: [] },
+	{ method: "POST", path: /^\/ai_visibility\/prompts$/, fields: ["text"] },
+	{
+		method: "PATCH",
+		path: new RegExp(`^/ai_visibility/prompts/${LINK}$`),
+		fields: ["text", "archived"],
+	},
 	// A campaign link made, changed, archived or brought back (§5.71): never deleted, its key never changed.
 	{ method: "POST", path: /^\/links$/, fields: ["key", ...LINK_FIELDS] },
 	{

@@ -59,9 +59,11 @@ type Json = Record<string, unknown>;
  * 1,955 to 6 and 1,528; the whole list from 153 and 53,474 to 109 and
  * 45,039. The budget stays, the room under it the next tools'. A tool's by
  * 100, to 1,450, for `experiment`, which took its exposures' `view` (1,307
- * and 627 apart; 1,417 together).
+ * and 627 apart; 1,417 together). The agent template's by 400, 2026-12-14,
+ * to 45,400, for `ai_visibility` (about 310), whether answer engines cite
+ * the site: the list was at 44,935, with no tool left to fold it into.
  */
-const BUDGET = { agent: 45_000, projectRead: 2_000, tool: 1_450 } as const;
+const BUDGET = { agent: 45_400, projectRead: 2_000, tool: 1_450 } as const;
 
 /**
  * claude.ai drops a tool whose `inputSchema` reaches this many characters,

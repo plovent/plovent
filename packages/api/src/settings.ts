@@ -38,6 +38,7 @@ import {
 } from "@plovent/query";
 import { type CurrencyCode, DEFAULT_BASE_CURRENCY, isCurrencyCode } from "@plovent/schema";
 import { inspectPerDayOf, isIndexNowKey, pagesPerDayOf } from "@plovent/warehouse/audit";
+import { aiDailyUsdOf, aiPromptsCapOf } from "@plovent/warehouse/visibility";
 import type * as v from "valibot";
 import { invalid } from "./errors.ts";
 import { checkFilters } from "./filters.ts";
@@ -92,6 +93,16 @@ export interface ProjectSettings {
 	indexnow: boolean;
 	/** The project's IndexNow key, made the first time `indexnow` is set: read only, public by design; null before. */
 	indexnow_key: string | null;
+	/** The AI visibility prompts asked a day, active at once (§5.72): 25 unless set, 1 to 100. */
+	ai_visibility_prompts: number;
+	/** What AI visibility's calls may cost a UTC day, in US dollars (§5.72): 1 unless set, 0 to 1,000. */
+	ai_visibility_daily_usd: number;
+	/** The name an answer naming the brand is looked for by, beside the project's hosts' (§5.72): none unless set. */
+	ai_visibility_brand: string | null;
+	/** The country answer engines are asked from, ISO 3166-1 alpha-2 (§5.72): `US` unless set. */
+	ai_visibility_country: string;
+	/** The language answers are asked in, ISO 639-1 (§5.72): `en` unless set. */
+	ai_visibility_language: string;
 	/** Whether remote config turns click autocapture off, so no SDK loads or runs it (§5.16). */
 	autocapture_opt_out: boolean;
 	/** The currency revenue is converted to (§5.35). */
@@ -352,6 +363,22 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		inspect_per_day: inspectPerDayOf(stored.inspect_per_day),
 		indexnow: stored.indexnow === true,
 		indexnow_key: isIndexNowKey(stored.indexnow_key) ? stored.indexnow_key : null,
+		ai_visibility_prompts: aiPromptsCapOf(stored.ai_visibility_prompts),
+		ai_visibility_daily_usd: aiDailyUsdOf(stored.ai_visibility_daily_usd),
+		ai_visibility_brand:
+			typeof stored.ai_visibility_brand === "string" && stored.ai_visibility_brand.trim()
+				? stored.ai_visibility_brand
+				: null,
+		ai_visibility_country:
+			typeof stored.ai_visibility_country === "string" &&
+			/^[A-Z]{2}$/.test(stored.ai_visibility_country)
+				? stored.ai_visibility_country
+				: "US",
+		ai_visibility_language:
+			typeof stored.ai_visibility_language === "string" &&
+			/^[a-z]{2}$/.test(stored.ai_visibility_language)
+				? stored.ai_visibility_language
+				: "en",
 		autocapture_opt_out: stored.autocapture_opt_out === true,
 		base_currency:
 			typeof stored.base_currency === "string" && isCurrencyCode(stored.base_currency)
@@ -549,6 +576,14 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 		indexnow: change.indexnow ?? kept.indexnow,
 		// Made by the route the first time `indexnow` is set, never sent.
 		indexnow_key: kept.indexnow_key,
+		ai_visibility_prompts: change.ai_visibility_prompts ?? kept.ai_visibility_prompts,
+		ai_visibility_daily_usd: change.ai_visibility_daily_usd ?? kept.ai_visibility_daily_usd,
+		ai_visibility_brand:
+			change.ai_visibility_brand === undefined
+				? kept.ai_visibility_brand
+				: change.ai_visibility_brand,
+		ai_visibility_country: change.ai_visibility_country ?? kept.ai_visibility_country,
+		ai_visibility_language: change.ai_visibility_language ?? kept.ai_visibility_language,
 		autocapture_opt_out: change.autocapture_opt_out ?? kept.autocapture_opt_out,
 		base_currency: change.base_currency ?? kept.base_currency,
 		revenue_analytics: change.revenue_analytics

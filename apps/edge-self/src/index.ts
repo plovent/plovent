@@ -76,6 +76,7 @@ import {
 	recordingPageOf,
 	revenueEventNames,
 	siteAuditConfigOf,
+	aiVisibilityConfigOf,
 	surveyTasks,
 	sweepExports,
 	TokenDO,
@@ -182,6 +183,7 @@ import {
 } from "@plovent/warehouse/ads";
 import { objectSiteAudit } from "@plovent/warehouse/audit";
 import { objectBingWebmaster } from "@plovent/warehouse/bing";
+import { objectAiVisibility } from "@plovent/warehouse/visibility";
 import { objectSearchConsole } from "@plovent/warehouse/search";
 import {
 	type CapturedEvent,
@@ -3520,6 +3522,12 @@ const worker = {
 								store: objectSiteAudit(env.ADS, project.id),
 								namespace: WAREHOUSE_NAMESPACE,
 							},
+							// AI visibility (§5.72): engines' keys and runs in the same object, by the same Workflow.
+							aiVisibility: {
+								store: objectAiVisibility(env.ADS, project.id),
+								box: sealed,
+								namespace: WAREHOUSE_NAMESPACE,
+							},
 						}
 					: {}),
 				...(env.LIBRARY ? { library: objectLibrary(env.LIBRARY, project.id) } : {}),
@@ -4302,6 +4310,38 @@ const worker = {
 					)
 					.catch((error: unknown) => {
 						console.error("site audits not ticked", error instanceof Error ? error.name : "error");
+					}),
+			);
+		}
+
+		// AI visibility (§5.72): each project's active prompts, own hosts, brand, market and day's cap
+		// given to its ad accounts object, which starts the day's run in the AD_READS Workflow from
+		// 06:00 UTC, once, where a prompt is active and an engine's key is given.
+		const { LIBRARY } = env;
+		if (ADS && FLAGS && LIBRARY) {
+			ctx.waitUntil(
+				run
+					.part(
+						"ai_visibility",
+						Promise.all(
+							projects.map(async (project) => {
+								const config = await aiVisibilityConfigOf(
+									objectLibrary(LIBRARY, project.id),
+									objectFlagStore(FLAGS, project.id),
+									(project.cloudflare_hosts ?? []).join(","),
+									controller.scheduledTime,
+								);
+								const ticked = await objectAiVisibility(ADS, project.id).tick(config);
+								if (ticked.started)
+									console.log("ai visibility started", project.id, ticked.started.id);
+							}),
+						),
+					)
+					.catch((error: unknown) => {
+						console.error(
+							"ai visibility not ticked",
+							error instanceof Error ? error.name : "error",
+						);
 					}),
 			);
 		}

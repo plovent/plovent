@@ -42,6 +42,7 @@ export type Feature =
 	| "ad_accounts"
 	| "search_console"
 	| "bing_webmaster"
+	| "ai_visibility"
 	| "site_audit";
 
 /** One call of a tool made of several, asked of the API as the tool's own are: what it answered. */
@@ -3185,6 +3186,64 @@ const TOOLS_ALL: readonly Tool[] = [
 					: "/v0/bing_webmaster",
 			query: [],
 		}),
+	},
+
+	{
+		name: "ai_visibility",
+		title: "AI visibility: whether answer engines cite the site",
+		description:
+			"Whether answer engines cite the site (§5.72), from the daily run asking each active prompt of each engine whose key the owner gave, on the owner's accounts. Each engine's citation rate (answers citing the project's own hosts; a failed check in none) and brand rate, by day, per prompt (each engine's latest), other domains most cited, and the site's pages cited beside `ai_sessions` assistants sent. `-28d` unless said. Never ask for a key: a person gives it on the Connections page. SQL: `ai_visibility_checks`.",
+		scopes: ["query:read"],
+		feature: ["ai_visibility", "query"],
+		inputSchema: question("AiVisibility"),
+		outputSchema: answer("AiVisibilityAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "ai_visibility" },
+		}),
+	},
+	{
+		name: "ai_visibility_prompts",
+		title: "AI visibility's prompts",
+		description:
+			"AI visibility's prompts (§5.72): what a buyer might ask an assistant, sent as written to the owner's engines, so nothing private. `list` (default; `archived` too): with `cap` and when each was last checked. `add` `text`: 409 past the `ai_visibility_prompts` cap or a duplicate. `archive` or `restore` an `id` (its checks kept).",
+		scopes: ["project:write"],
+		feature: "ai_visibility",
+		writes: true,
+		// `archive` stops a prompt being asked; its checks are kept and `restore` undoes it.
+		destructive: false,
+		idempotent: false,
+		inputSchema: {
+			type: "object",
+			properties: {
+				action: { type: "string", enum: ["list", "add", "archive", "restore"] },
+				text: { type: "string", minLength: 3, maxLength: 2000 },
+				id: { type: "string", description: "A prompt's id, from `list`" },
+				archived: { type: "boolean", description: "With `list`: the archived ones too" },
+			},
+			additionalProperties: false,
+		},
+		outputSchema: { type: "object" },
+		request: (args) => {
+			const action = args.action ?? "list";
+			if (action === "list")
+				return {
+					method: "GET",
+					path: "/v0/ai_visibility/prompts",
+					query: args.archived === true ? [["archived", "true"]] : [],
+				};
+			if (action === "add") {
+				if (typeof args.text !== "string") return { refused: "give the prompt: `text`" };
+				return { method: "POST", path: "/v0/ai_visibility/prompts", body: { text: args.text } };
+			}
+			if (typeof args.id !== "string") return { refused: "name the prompt: `id`, from `list`" };
+			return {
+				method: "PATCH",
+				path: `/v0/ai_visibility/prompts/${encodeURIComponent(args.id)}`,
+				body: { archived: action === "archive" },
+			};
+		},
 	},
 
 	{

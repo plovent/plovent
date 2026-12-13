@@ -399,6 +399,25 @@ Bing's own average position of an impression, weighted by impressions;
 never add it to Google's. SQL reads `bing_query_stats`, `bing_page_stats`,
 `bing_crawl_stats` and `bing_crawl_issues`.
 
+### AI visibility
+
+`ai_visibility` answers whether answer engines cite the site when asked the
+project's prompts, over a window (`-28d` unless said), kept to an `engine`
+or a `prompt_id` where said. Check `status` first: `no_checks` means no key
+is given or no prompt is active (giving a key is a person's, on
+Connections), `not_configured` that the deployment runs none.
+`citation_rate` is answers citing one of the project's own hosts over
+answers given, a failed check in no rate; `brand_rate` the same for the
+brand named. `prompts[].latest` says, by engine, whether its latest answer
+cited the site (null where it failed); `domains` are the other sites cited
+instead, `pages` the site's own cited, beside `ai_sessions` (visits
+assistants sent there) and `search_crawls`. Each check is billed to the
+owner's own account with the provider, within `ai_visibility_daily_usd` a
+day: suggest prompts, never more checks. With MCP, `ai_visibility_prompts`
+adds a prompt (as a buyer would ask an assistant) or archives one, within
+`ai_visibility_prompts` active at once. SQL reads `ai_visibility_checks`, a
+row a check, `citations` and `domains` as JSON text.
+
 ### What crawlers got
 
 `crawls` answers what search engines' crawlers were answered by the site's

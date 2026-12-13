@@ -29,6 +29,7 @@ export {
 } from "./findingsworkflow.ts";
 export { FINDINGS_SETTING, findingsSettingsOf } from "./findings.ts";
 export { siteAuditConfigOf } from "./siteaudit.ts";
+export { aiVisibilityConfigOf } from "./aivisibility.ts";
 export {
 	type ConversionsDeps,
 	type ConversionWire,

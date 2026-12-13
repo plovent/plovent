@@ -156,6 +156,9 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/bing_webmaster`, `POST /v0/bing_webmaster` | `project:read`; `project:write` to connect, never the agent template | A project's Bing Webmaster Tools API keys, tested with `GetUserSites`, sealed and never said back, read weekly into SQL's `bing_*` tables (§5.72) **[built]** |
 | | `GET /v0/bing_webmaster/{id}`, `PATCH /v0/bing_webmaster/{id}`, `DELETE /v0/bing_webmaster/{id}` | `project:read`; `project:write` to change or disconnect | A key and its runs; its sites, pause, a new key; disconnected with its tables kept (§5.72) **[built]** |
 | | `POST /v0/bing_webmaster/{id}/test`, `POST /v0/bing_webmaster/{id}/sync` | `project:write` | `GetUserSites` again; a read now (§5.72) **[built]** |
+| | `GET /v0/ai_visibility`, `POST /v0/ai_visibility/run` | `project:read`; `project:write` to run now | A project's AI visibility: its answer engines, settings, the day's spending and runs, what is sent where; a run now, within the day's cap (§5.72) **[built]** |
+| | `POST /v0/ai_visibility/engines/{provider}`, `PATCH /v0/ai_visibility/engines/{provider}`, `DELETE /v0/ai_visibility/engines/{provider}` | `project:write`, never the agent template | A provider's key, the owner's own (Anthropic, OpenAI, Perplexity, DataForSEO), sealed and never said back; its engines, model, pause; removed (§5.72) **[built]** |
+| | `GET /v0/ai_visibility/prompts`, `POST /v0/ai_visibility/prompts`, `PATCH /v0/ai_visibility/prompts/{id}` | `project:read`; `project:write` to add or change | The prompts asked of answer engines each day, added, changed or archived within the project's cap (§5.72) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
@@ -2455,8 +2458,8 @@ One question per request, as `{"kind": …}`.
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
   `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
   (§5.50), `web_served` (§5.46), `crawls` (§5.49), `search_performance`,
-  `search_opportunities`, `site_audit`, `site_audit_page` and
-  `bing_performance` (§5.72),
+  `search_opportunities`, `site_audit`, `site_audit_page`,
+  `bing_performance` and `ai_visibility` (§5.72),
   `attribution` (§5.70), the
   heatmaps', the experiments', `events`, `persons`, `recordings`,
   `actors`, and AI
@@ -4540,7 +4543,19 @@ URLs it finds new or changed to IndexNow, and the site's `@plovent/worker`
 serves the key file (§5.72); set true, the project's key is made once, 32
 lowercase hex characters, and answered beside it as `indexnow_key`, to read
 and never to set, kept off and on again so the key file stays the same;
-anyone with `project:write` sets it. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And `attribution`, Plovent's own: what an `attribution` question reads where it says nothing (§5.70), `window_days`, a whole number 1 to 90, 90 until set, how long before a conversion a session can be credited for it, where PostHog's team keeps `attribution_window_days` within the same bounds and defaults; and `model`, `last_touch` until set, one of `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based`, the model its rows are ordered by. Each of the two replaces its own when sent; they change only what a question that names neither reads, so anyone with `project:write` sets them. And `links`, Plovent's own, the project's campaign links' (§5.71): `site_path`, null until set, the path the site's own Worker serves links under, such as `/go` (it starts with `/`, is not the root, holds no `?` or `#`, and is not under `/_p`; a slash after it is dropped), with which a link's `short_urls` are made on the project's own hosts; `former_site_paths`, 20 at most, the paths the site served them under before, to which the path that `site_path` is changed from is added, once, and from which the new one is taken; and `agent_hosts`, 50 at most, empty until set, the hosts a limited credential's link may lead to beside the project's own, each a host name kept in lower case (`apps.apple.com`) or `*.` and a host name for every name under it and never the bare name (`*.partner.com`): a scheme, a port, a path, an address or `*` alone is 400 at its place (`links.agent_hosts[1]`). Each of the three replaces its own when sent. A limited credential may not change them (403 `agent_no_limits`, `attr` `links`): one that listed a host would lead its links where it likes. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And `consent_before_answer`, Plovent's own, since 2026-12-12, `hash` until set: how a visitor who must be asked and has not answered is counted, and what is kept of their events: `hash`, as PostHog's cookieless mode counts everyone, in every country, by the daily hash of their whole address and browser, their events kept as sent but for what was hashed; or `by_country`, by each country's regulators' reading, which alone reads `consent_strict_countries`, `consent_strict_counting`, `consent_hash_countries` and `consent_cookie_countries`: under `hash` each of the four is kept as set and does nothing (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+anyone with `project:write` sets it. And AI visibility's (§5.72), each
+Plovent's own, since 2026-12-14: `ai_visibility_prompts`, a whole number
+1 to 100, 25 until set, the prompts active at once, each asked once a day
+of every answer engine on (a prompt added or brought back past it is 409
+`too_many_prompts`); `ai_visibility_daily_usd`, 0 to 1,000 US dollars, 1
+until set, what the calls to answer engines may cost a UTC day on the
+owner's own accounts, 0 for none, set with full access alone (403
+`agent_no_limits` for a limited credential); `ai_visibility_brand`, 2 to
+100 characters or null, null until set, the brand name looked for in an
+answer as a word, beside each own host's name; `ai_visibility_country`, an
+ISO 3166-1 alpha-2 code in upper case, `US` until set, and
+`ai_visibility_language`, ISO 639-1 in lower case, `en` until set, the
+market sent with each prompt. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And `attribution`, Plovent's own: what an `attribution` question reads where it says nothing (§5.70), `window_days`, a whole number 1 to 90, 90 until set, how long before a conversion a session can be credited for it, where PostHog's team keeps `attribution_window_days` within the same bounds and defaults; and `model`, `last_touch` until set, one of `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based`, the model its rows are ordered by. Each of the two replaces its own when sent; they change only what a question that names neither reads, so anyone with `project:write` sets them. And `links`, Plovent's own, the project's campaign links' (§5.71): `site_path`, null until set, the path the site's own Worker serves links under, such as `/go` (it starts with `/`, is not the root, holds no `?` or `#`, and is not under `/_p`; a slash after it is dropped), with which a link's `short_urls` are made on the project's own hosts; `former_site_paths`, 20 at most, the paths the site served them under before, to which the path that `site_path` is changed from is added, once, and from which the new one is taken; and `agent_hosts`, 50 at most, empty until set, the hosts a limited credential's link may lead to beside the project's own, each a host name kept in lower case (`apps.apple.com`) or `*.` and a host name for every name under it and never the bare name (`*.partner.com`): a scheme, a port, a path, an address or `*` alone is 400 at its place (`links.agent_hosts[1]`). Each of the three replaces its own when sent. A limited credential may not change them (403 `agent_no_limits`, `attr` `links`): one that listed a host would lead its links where it likes. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And `consent_before_answer`, Plovent's own, since 2026-12-12, `hash` until set: how a visitor who must be asked and has not answered is counted, and what is kept of their events: `hash`, as PostHog's cookieless mode counts everyone, in every country, by the daily hash of their whole address and browser, their events kept as sent but for what was hashed; or `by_country`, by each country's regulators' reading, which alone reads `consent_strict_countries`, `consent_strict_counting`, `consent_hash_countries` and `consent_cookie_countries`: under `hash` each of the four is kept as set and does nothing (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -18561,7 +18576,7 @@ and nothing more, a refusal and a waiting approval said, the path and the
 option a site pastes, the hosts, and no entry where the deployment keeps
 no links.
 
-### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP, the daily site audit, the build's head check, Bing Webmaster Tools, IndexNow]**
+### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP, the daily site audit, the build's head check, Bing Webmaster Tools, IndexNow, AI visibility]**
 
 Search Console's clicks, impressions, CTR and positions, read daily into
 tables beside the site's own analytics. The data is about pages and
@@ -19326,6 +19341,174 @@ every other request the site's); `packages/api/src/indexnow.node.test.ts`
 (the key made once and kept; `GET /v0/indexnow`);
 `apps/app/src/features/connections/connections.test.tsx` (the switch, the
 key files, a 403 said).
+
+#### AI visibility **[built]**
+
+Since 2026-12-14 a project keeps prompts, questions a buyer might ask an
+assistant, and each day they are asked of the answer engines whose keys
+the owner gives, to see whether the answers cite the site. Of pages and
+answers, never visitors. **Only the owner's own accounts are used**: no
+engine is asked until its provider's key is given, each call is billed to
+that account, and the day's spending stops at the project's cap. Read
+against each provider's documentation on 2026-12-14 (Anthropic's web
+search tool, OpenAI's Responses API and its web search guide, Perplexity's
+Agent API, DataForSEO's LLM Scraper and AI Mode live endpoints), with
+PostHog's AI visibility source (`products/aeo/backend`, MIT) as the
+reference for its engines' requests, parsers, costs and tests.
+
+| Method and path | Needs | Does |
+| --- | --- | --- |
+| `GET /v0/ai_visibility` | `project:read` | `status` (`on`, `no_engines`, `no_prompts`, `not_configured`); `notice`, what is sent where; `settings`; `providers`, each key given (never the key); `engines`, each with what a check cost by PostHog's measurements; `today`'s spending and calls; the prompts active and the cap; the last runs; the table once made |
+| `POST /v0/ai_visibility/engines/{provider}` | `project:write`, never the agent template | A provider's key given (`anthropic`, `openai`, `perplexity`: `credentials.api_key`; `dataforseo`: `credentials.login` and `password`), its `engines` (all the provider's unless said) and, for Anthropic and OpenAI, `model`; sealed, never said back; 201. Not tested: a call costs, so a key refused shows at its first call |
+| `PATCH /v0/ai_visibility/engines/{provider}` | `project:write`, never the agent template | `engines`, `model`, `paused`, or new `credentials`, sealed |
+| `DELETE /v0/ai_visibility/engines/{provider}` | `project:write`, never the agent template | The key removed: its engines asked no more, from the next call; their checks kept |
+| `POST /v0/ai_visibility/run` | `project:write` | A run now, 202; 409 `run_running`, `run_no_prompts`, `run_no_engines`, `run_too_many` (four by hand a UTC day). It spends within the same day's cap |
+| `GET /v0/ai_visibility/prompts` | `project:read` | The prompts, oldest first (`archived=true` for the archived too), and how many are active of the cap |
+| `POST /v0/ai_visibility/prompts` | `project:write` | A prompt added (`text`, 3 to 2,000 characters): 409 `too_many_prompts` past the cap, `prompt_exists` for the same text active |
+| `PATCH /v0/ai_visibility/prompts/{id}` | `project:write` | Its `text`, or `archived`: asked no more, or brought back within the cap |
+
+**The engines.** Seven, each off until its provider's key is given, then
+on unless its provider's `engines` leaves it out or the provider is
+paused:
+
+| Engine | Provider | Asked with | A check, as PostHog measured |
+| --- | --- | --- | --- |
+| `claude-web-search` | Anthropic | Messages, `claude-opus-5-5` unless `model` says, with Anthropic's web search (`web_search_20260318`, `allowed_callers: ["direct"]`, up to 3 searches, `user_location` the market's country), `effort: "low"`, and the server-side fallback beta (`fallbacks: "default"`) | about $0.083 |
+| `openai-web-search` | OpenAI | Responses (`POST /v1/responses`), `gpt-6-luna` unless `model` says, with `web_search` (`user_location` the country), `max_tool_calls: 3` | about $0.034 |
+| `perplexity-api` | Perplexity | Agent API (`POST /v1/agent`), `perplexity/sonar` with `web_search`, `max_steps: 3`, the market's language preferred (Sonar Chat Completions ended on 2026-09-27) | about $0.006 |
+| `chatgpt-app` | DataForSEO | LLM Scraper live (`/v3/ai_optimization/chat_gpt/llm_scraper/live/advanced`), the ChatGPT app with `force_web_search` | about $0.004 |
+| `google-ai-overview` | DataForSEO | Google organic SERP live (`/v3/serp/google/organic/live/advanced`), `load_async_ai_overview`, so an overview Google makes fresh is read | about $0.004 |
+| `google-ai-mode` | DataForSEO | Google AI Mode live (`/v3/serp/google/ai_mode/live/advanced`) | about $0.004 |
+| `gemini-app` | DataForSEO | LLM Scraper live (`/v3/ai_optimization/gemini/llm_scraper/live/advanced`) | about $0.004 |
+
+**What is sent.** Each call carries the prompt's text, the market (the
+`ai_visibility_country` and `ai_visibility_language` settings, `US` and
+`en` unless set: a country code for Anthropic and OpenAI, the language for
+Perplexity, DataForSEO's location and language codes) and the engine's
+fixed switches: no project id, host, tag, visitor or other identifier.
+The Connections page says so before any key is given, and `notice` says
+it. Google's AI Overview and AI Mode are not asked a prompt holding a
+search operator (`site:`, `inurl:` and the like; organic search bills five
+times for one), and DataForSEO's engines none longer than they take (700
+characters for Google's, 2,000 for the apps'): such a check is recorded as
+failed, at no cost.
+
+**Keys.** Sealed with `ENCRYPTION_KEY` bound to the project and the
+provider (`ai-visibility:<project>:<provider>`), opened only inside a
+run's step, never said back: a provider shows the key's last four
+characters, or DataForSEO's login. Giving, changing or removing one is a
+person's: those routes need `project:write` and refuse the `agent`
+template (403 `agent_ai_visibility`). A key refused (401, 403,
+OpenAI's `insufficient_quota`, DataForSEO's login or balance refused, its
+daily cost limit, 40203) halts that provider for the run and sets its
+`problem`, said as what to do; a new key clears it.
+
+**The daily run.** The hourly cron gives the ads object each project's
+active prompts, own hosts, brand, market and cap; from 06:00 UTC, once a
+UTC day, where a prompt is active and an engine is on, it starts a run, an
+ad reads' Workflow instance (`AD_READS`, `source: "ai_visibility"`): no
+Durable Object class or binding is added. The run takes the active
+prompts **least recently checked first** (never checked, then checked
+longest ago) and asks each of each engine on in turn, **one call at a
+time**. Before every call the ads object is asked: the run still running,
+the engine still on, its provider not halted, and the UTC day's spending
+under `ai_visibility_daily_usd`. **An engine turned off, a key removed or
+the cap reached takes effect before the next call**; the cap reached
+stops the run (`stopped: "budget"`), and a run the cap stops early is
+taken up by the next where it left off, as its prompts were the least
+recently checked. A call's step never throws, so a step tried again never
+makes the call twice; **a timed-out call (150 seconds) is never sent
+again**, as it may have been billed, and is recorded as failed.
+Throttling (HTTP 429 or 529, DataForSEO's 40202 and 40209 and its
+transient 40101, 50000, 50301, 50401) is tried again with a backoff, 10
+seconds doubled or `Retry-After`, three attempts at most, the engine asked
+again whether it is still on before each. Then the checks are written to
+the table in one step and the run finishes. The last 60 runs are kept.
+
+**Cost.** Each call's cost is counted to its UTC day as it is recorded:
+as the provider reported it (Perplexity's `usage.cost.total_cost`,
+DataForSEO's task `cost`), else worked out from its usage at the model's
+list price and the searches it made ($10 per 1,000 for Anthropic's and
+OpenAI's web search), `cost_source` saying which. A failed call that
+billed is counted too. At the default cap of $1 a day, 25 prompts are
+asked of every DataForSEO engine and Perplexity with room to spare, or of
+Claude about 12 times.
+
+**Citations.** Each answer's cited URLs, in order, **tracking parameters
+stripped** (`utm_*`, `gclid`, `gbraid`, `wbraid`, `dclid`, `fbclid`,
+`msclkid`, `yclid`, `igshid`, `srsltid`, `mc_cid`, `mc_eid`, `_hsenc`,
+`_hsmi`, `trk`; parameters that pick the content stay), the same page
+cited twice kept once, up to 50. Perplexity's answer cites only the search
+results its `[n]` markers point at. An AI Overview keeps at most 50 cited
+pages and drops Google's own `/url` and `/goto` redirects. A check is
+`cited` where any citation is on one of the project's own hosts (its
+sites, `www.` aside), with `own_best_position`, the first such citation's
+place from 1; `domains` are the other hosts cited; `brand_named` where the
+answer names the brand as a word (the `ai_visibility_brand` setting, and
+each own host's name without its suffix).
+
+**The table**, `ai_visibility_checks` in `/v0/sql`'s schema once a run
+wrote it, a row a check: `check_id`, `date` (the UTC day), `checked_at`,
+`run`, `prompt_id`, `prompt`, `engine`, `provider`, `model`, `country`,
+`language`, `cited`, `own_best_position`, `citation_count`, `citations`
+(JSON: `url`, `host`, `position`, `own`), `domains` (JSON), `brand_named`,
+`answer_snippet` (the answer's **first 300 characters**, no more of it
+kept), `cost_usd`, `cost_source`, `searches`, `error`. Written once per
+check: a write tried again writes nothing again.
+
+**The question**, `ai_visibility` (`POST /v0/query`, asked, never saved),
+over `window` (`-28d` unless said), `engine` and `prompt_id` optional:
+the citation and brand rates (cited, or named, over the checks answered; a
+failed check is in no rate) and cost in total, by engine (with the mean
+best place where cited), by day and engine, and by prompt (with each
+engine's latest answer, cited or not, null where it failed); the other
+domains cited most, by the answers citing them (25); and the site's own
+pages cited (50), each beside the sessions assistants sent whose first view
+was the page (`ai_sessions`, `web_ai_bots`' count by page, §5.49) and the
+search crawlers' requests of it the site's Worker counted
+(`search_crawls`, `crawls`). It answers `ok`, `no_checks` or
+`not_configured`.
+
+**In the app.** The Connections page has an AI engines section: what is
+sent where, said first; each provider with its engines (each turned on or
+off, with what a check costs), its status and problem; a key given (a
+login and password for DataForSEO), never shown again; paused, or removed
+once confirmed; today's spending against the cap and the last run; run
+now; and the settings: the day's cap, the active prompts' cap, the brand,
+the country and the language. The Search page has an AI visibility tab
+(`tab: "ai_visibility"`), shown with no Search Console property connected
+too where `features.ai_visibility`: the rates and cost, each engine's rate
+with its days, each prompt's rate and latest answers, the site's cited
+pages beside their AI visits and crawls, the other domains cited, and the
+prompts, added and archived within the cap. **MCP:** `ai_visibility` asks
+the question; `ai_visibility_prompts` lists, adds, archives and restores
+prompts within the cap. An agent may add prompts, as each is asked within
+the owner's caps of prompts and dollars; it gives no key and changes no
+cap.
+
+**Not yet.** Per-page crawls by AI crawlers (the site's Worker counts
+search crawlers' requests and agents' Markdown and `llms.txt` fetches, not
+AI crawlers' requests by page); more than one market a project; the
+answers' text past 300 characters; a sentiment or rank of competitors.
+
+**Tests.** `packages/warehouse/src/visibility/engines.test.ts` (PostHog's
+cases by behaviour, with recorded responses: only the prompt and market
+sent; tracking parameters stripped; Anthropic's, OpenAI's and
+Perplexity's citations, Perplexity's only those its markers point at; an
+AI Overview's 50 and its redirects dropped; a timed-out call not sent
+again; throttling tried again and an engine turned off in its backoff
+asked no more; 40203 a hard stop; search operators refused);
+`read.test.ts` (prompts least recently checked first across days; a spent
+cap makes no call; an engine turned off mid-run makes no more calls; a key
+refused halts its provider; a step tried again makes no call twice and
+each check is written once, read back by DuckDB);
+`packages/library/src/visibility.test.ts` (the cap);
+`packages/query/src/aivisibility-dialect.test.ts` (the SQL in R2 SQL's
+subset and DuckDB); `packages/api/src/aivisibility.node.test.ts` (the
+routes, keys sealed and never said back, the agent template refused, the
+cap, the question); `packages/mcp/src/mcp.test.ts`;
+`apps/app/src/features/connections/connections.test.tsx` and
+`features/search/search.test.tsx`. No test calls a paid API.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -20987,6 +21170,8 @@ the extension.
 | `search_console_connections` | `GET /v0/search_console`; with `id`, `/{id}` (§5.72): read only, connecting is a person's | `project:read` |
 | `bing_performance` | `POST /v0/query`, `bing_performance` (§5.72) | `query:read` |
 | `bing_webmaster_connections` | `GET /v0/bing_webmaster`; with `id`, `/{id}` (§5.72): read only, connecting is a person's | `project:read` |
+| `ai_visibility` | `POST /v0/query`, `ai_visibility` (§5.72) | `query:read` |
+| `ai_visibility_prompts` | `action` `list` (default), `GET /v0/ai_visibility/prompts`; `add`, `POST`; `archive` and `restore`, `PATCH …/{id}` (§5.72): within the project's cap; a key is a person's to give | `project:write` |
 | `batch_exports`, `batch_export_runs`, `batch_export_logs` | `GET /v0/batch_exports`, `/{id}/runs`, `/{id}/logs` | `batch_export:read` |
 | `warehouse_sources`, `warehouse_tables`, `warehouse_syncs`, `warehouse_table_logs` | `GET /v0/external_data_sources`, `/v0/external_data_schemas`, `/v0/external_data_sources/{id}/jobs`, `/v0/external_data_schemas/{id}/logs` | `external_data_source:read` |
 | `views`, `view_lineage` | `GET /v0/warehouse_saved_queries`, `GET /v0/data_modeling_nodes/lineage` | `warehouse_view:read` |

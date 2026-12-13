@@ -613,6 +613,7 @@ import { type Health, healthJson } from "./health.ts";
 import { type CrawlerDeps, crawlerReaderOf, type Fetcher } from "./crawlers.ts";
 import { type AiBotsExtras, askWebAiBots } from "./aibots.ts";
 import * as adsApi from "./ads.ts";
+import * as aiVisibilityApi from "./aivisibility.ts";
 import * as bingApi from "./bingwebmaster.ts";
 import { askBingPerformance } from "./bingperformance.ts";
 import * as searchConsoleApi from "./searchconsole.ts";
@@ -1032,6 +1033,13 @@ export interface ApiOptions {
 	 * Bing. Without it, `/v0/bing_webmaster` says it is not set up.
 	 */
 	bingWebmaster?: bingApi.BingDeps;
+	/**
+	 * AI visibility (§5.72, `aivisibility.ts`): the project's answer engines'
+	 * keys and runs, kept in its ad accounts object and run by the same
+	 * Workflow, and the box keys are sealed with. Without it,
+	 * `/v0/ai_visibility` says it is not set up.
+	 */
+	aiVisibility?: aiVisibilityApi.AiVisibilityDeps;
 	/**
 	 * The daily site audit (§5.72, `siteaudit.ts`): its runs and tables, kept in
 	 * the project's ad accounts object and run by the same Workflow. Without
@@ -1780,6 +1788,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			if (question.kind === "bing_performance") {
 				return json(await askBingPerformance(question, asking));
 			}
+			// AI visibility (§5.72): read from the table its daily run writes.
+			if (question.kind === "ai_visibility") {
+				return json(await aiVisibilityApi.askAiVisibility(question, asking));
+			}
 			return json(await ask(question, asking));
 		},
 	}),
@@ -2356,6 +2368,19 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	removeBingWebmaster: async (a) => bingApi.removeBingWebmaster(bingAsked(a), a.id),
 	testBingWebmaster: async (a) => bingApi.testBingWebmasterRoute(bingAsked(a), a.id),
 	syncBingWebmaster: async (a) => bingApi.syncBingWebmaster(bingAsked(a), a.id),
+	// AI visibility (§5.72): keys given by a person, never the agent template; prompts within the cap.
+	aiVisibility: async (a) => aiVisibilityApi.aiVisibility(aiVisibilityAsked(a)),
+	connectAiEngine: async (a) =>
+		aiVisibilityApi.connectAiEngine(aiVisibilityAsked(a), a.id, await readBody(a.request)),
+	updateAiEngine: async (a) =>
+		aiVisibilityApi.updateAiEngine(aiVisibilityAsked(a), a.id, await readBody(a.request)),
+	removeAiEngine: async (a) => aiVisibilityApi.removeAiEngine(aiVisibilityAsked(a), a.id),
+	runAiVisibility: async (a) => aiVisibilityApi.runAiVisibility(aiVisibilityAsked(a)),
+	listAiVisibilityPrompts: async (a) => aiVisibilityApi.listAiPrompts(aiVisibilityAsked(a), a.url),
+	createAiVisibilityPrompt: async (a) =>
+		aiVisibilityApi.createAiPrompt(aiVisibilityAsked(a), uuidT(a.now()), await readBody(a.request)),
+	updateAiVisibilityPrompt: async (a) =>
+		aiVisibilityApi.updateAiPrompt(aiVisibilityAsked(a), a.id, await readBody(a.request)),
 	// Spend against the sessions it sent (§5.64): a question, priced and metered as one.
 	adPerformance: async (a) =>
 		json(
@@ -4085,6 +4110,16 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				extra: { template: a.caller.template ?? "custom", limited: true },
 			});
 		}
+		// What AI visibility may spend of the owner's own accounts is full access's to say (§5.72).
+		if (parsed.output.ai_visibility_daily_usd !== undefined && isLimited(a.caller)) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_no_limits",
+				detail: `What AI visibility may spend a day is set with full access: this credential, on the \`${a.caller.template ?? "custom"}\` template, is limited, and may not change \`ai_visibility_daily_usd\`.`,
+				attr: "ai_visibility_daily_usd",
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
 		// Revenue analytics' two fields each replace their own, as PostHog's merge has them.
 		const revenue = parsed.output.revenue_analytics
 			? withRevenueKept(parsed.output, await flagsOf(a).projectSettings())
@@ -5227,6 +5262,10 @@ export async function askSaved(
 	if (question.kind === "bing_performance") {
 		throw invalid("invalid_value", "`bing_performance` is asked, never saved", "kind");
 	}
+	// Its rows are AI visibility's checks, read as they are now (§5.72).
+	if (question.kind === "ai_visibility") {
+		throw invalid("invalid_value", "`ai_visibility` is asked, never saved", "kind");
+	}
 	const now = options.now ?? Date.now;
 	const meter = checkMeter(checking);
 	return heldToBudget(checking, async () =>
@@ -5489,6 +5528,11 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 			: {}),
 		...(options.bingWebmaster
 			? { bing: bingApi.bingReaderOf(options.bingWebmaster, projectOf(env)) }
+			: {}),
+		...(options.aiVisibility
+			? {
+					aiVisibility: aiVisibilityApi.aiVisibilityReaderOf(options.aiVisibility, projectOf(env)),
+				}
 			: {}),
 		...(options.siteAudit
 			? {
@@ -5834,6 +5878,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			search_console: options.searchConsole !== undefined,
 			// Bing Webmaster Tools (§5.72): the same object and Workflow.
 			bing_webmaster: options.bingWebmaster !== undefined,
+			// AI visibility (§5.72): the same object and Workflow, and the library's prompts.
+			ai_visibility: options.aiVisibility !== undefined && options.library !== undefined,
 			// The daily site audit (§5.72): the same object and Workflow, wherever questions are.
 			site_audit: query && options.siteAudit !== undefined,
 			// Forms (§5.65): the FORMS object bound.
@@ -6684,10 +6730,11 @@ function viewsAsked(a: Asked): ViewsAsked {
 /**
  * The synced tables SQL may read: none of imports' where they are parked
  * (§3.12); the ad accounts' tables always, as the loop's (§5.64), and
- * Search Console's, the site audit's and Bing Webmaster Tools' (§5.72).
+ * Search Console's, the site audit's, Bing Webmaster Tools' and AI
+ * visibility's (§5.72).
  */
 async function syncedTablesOf(a: Asked): Promise<WarehouseTableRef[]> {
-	const [synced, ads, search, audit, bing] = await Promise.all([
+	const [synced, ads, search, audit, bing, visibility] = await Promise.all([
 		offers(a.options.products, "warehouse")
 			? warehouse.sqlTables(a.options.warehouse)
 			: Promise.resolve([]),
@@ -6695,8 +6742,9 @@ async function syncedTablesOf(a: Asked): Promise<WarehouseTableRef[]> {
 		searchConsoleApi.searchSqlTables(a.options.searchConsole, projectOf(a.env)),
 		siteAuditApi.auditSqlTables(a.options.siteAudit, projectOf(a.env)),
 		bingApi.bingSqlTables(a.options.bingWebmaster, projectOf(a.env)),
+		aiVisibilityApi.aiVisibilitySqlTables(a.options.aiVisibility, projectOf(a.env)),
 	]);
-	return [...synced, ...ads, ...search, ...audit, ...bing];
+	return [...synced, ...ads, ...search, ...audit, ...bing, ...visibility];
 }
 
 /** `exchange_rate` and the revenue views SQL may read: none where revenue analytics is parked (§3.12). */
@@ -7231,6 +7279,25 @@ function bingAsked(a: Asked): bingApi.BingAsked {
 		caller: { id: a.caller.id, ...(a.caller.template ? { template: a.caller.template } : {}) },
 		now: a.now(),
 		newId: () => uuidT(a.now()),
+	};
+}
+
+/** What AI visibility's routes are given (§5.72): its object, the library's prompts, the settings. */
+function aiVisibilityAsked(a: Asked): aiVisibilityApi.AiVisibilityAsked {
+	return {
+		deps: a.options.aiVisibility,
+		library: a.options.library,
+		project: projectOf(a.env),
+		caller: { id: a.caller.id, ...(a.caller.template ? { template: a.caller.template } : {}) },
+		writer: libraryWriterOf(a),
+		config: () =>
+			aiVisibilityApi.aiVisibilityConfigOf(
+				a.options.library,
+				a.options.flags,
+				a.env.CLOUDFLARE_HOSTS,
+				a.now(),
+			),
+		settings: async () => (a.options.flags ? a.options.flags.projectSettings() : {}),
 	};
 }
 

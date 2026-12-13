@@ -278,7 +278,16 @@ export interface AiReferralsQuery {
 	/** Event, person, cohort and session filters, as the web overview's. */
 	filters?: FilterNode;
 	person_properties?: "at_event" | "current";
+	/**
+	 * `page`: the sessions an assistant sent, by the host and path of their
+	 * first view, the 500 most sent first (`readAiReferralPages`), for AI
+	 * visibility's cited pages (API.md §5.72). By source unless set.
+	 */
+	by?: "source" | "page";
 }
+
+/** The most pages `by: "page"` answers. */
+export const AI_REFERRAL_PAGES = 500;
 
 /** The AI source keys, in the table's order. */
 export const AI_SOURCE_KEYS: readonly string[] = sourcesOfType("AI");
@@ -355,16 +364,17 @@ export function aiReferralsQuery(input: AiReferralsQuery, given: BuildOptions): 
 		"e.event IN ('$pageview', '$screen')",
 	];
 	if (query.filters) where.push(filterSql(query.filters, row));
+	const byPage = query.by === "page";
 	ctes.push(`aev AS (
     SELECT ${PERSON} AS person, s.sid AS sid, s.start_ts AS start_ts, s.ai_source AS ai_source,
-        s.ai_operator AS ai_operator, ${weight("e")} AS w
+        s.ai_operator AS ai_operator, ${weight("e")} AS w${byPage ? ",\n        s.entry_hostname AS entry_host, s.entry_pathname AS entry_path" : ""}
     FROM ${catalog.events} e${personJoins(catalog, current)}${joins.sql()}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     JOIN sai s ON s.sid = lower(e.session_id)
     WHERE ${where.join("\n      AND ")}
 )`);
 	ctes.push(`aper AS (
     SELECT sid, min(person) AS person, min(start_ts) AS start_ts, min(ai_source) AS ai_source,
-        min(ai_operator) AS ai_operator, min(w) AS w, count(*) AS views
+        min(ai_operator) AS ai_operator, min(w) AS w, count(*) AS views${byPage ? ",\n        min(entry_host) AS entry_host, min(entry_path) AS entry_path" : ""}
     FROM aev
     GROUP BY sid
 )`);
@@ -376,7 +386,14 @@ export function aiReferralsQuery(input: AiReferralsQuery, given: BuildOptions): 
     WHERE ${within("start_ts")}
 )`);
 	// Visitors three ways, each summed over rows: a source's, its company's, and any assistant's.
-	const sql = `SELECT ai_source, sum(w) AS sessions, coalesce(sum(visitor_w), 0) AS visitors,
+	const sql = byPage
+		? `SELECT entry_host, entry_path, sum(w) AS sessions, sum(views * w) AS views
+FROM aranked
+WHERE ai_source IS NOT NULL
+GROUP BY entry_host, entry_path
+ORDER BY sessions DESC, entry_host, entry_path
+LIMIT ${AI_REFERRAL_PAGES}`
+		: `SELECT ai_source, sum(w) AS sessions, coalesce(sum(visitor_w), 0) AS visitors,
     coalesce(sum(operator_w), 0) AS operator_visitors, coalesce(sum(ai_w), 0) AS ai_visitors,
     sum(views * w) AS views
 FROM aranked
@@ -447,6 +464,29 @@ export function readAiReferrals(rows: ReadonlyArray<Record<string, unknown>>): A
 	}
 	sources.sort((a, b) => b.sessions - a.sessions || a.source.localeCompare(b.source));
 	return { sources, sessions, visitors };
+}
+
+/** One page's visits an assistant sent: sessions whose first view was it. */
+export interface AiReferralPage {
+	host: string;
+	path: string;
+	sessions: number;
+	views: number;
+}
+
+/** `aiReferralsQuery`'s rows `by: "page"`, read: the most sent first. */
+export function readAiReferralPages(
+	rows: ReadonlyArray<Record<string, unknown>>,
+): AiReferralPage[] {
+	return rows
+		.filter((row) => typeof row.entry_path === "string")
+		.map((row) => ({
+			host: typeof row.entry_host === "string" ? row.entry_host : "",
+			path: row.entry_path as string,
+			sessions: numberOf(row.sessions),
+			views: numberOf(row.views),
+		}))
+		.sort((a, b) => b.sessions - a.sessions || a.path.localeCompare(b.path));
 }
 
 // ---------------------------------------------------------------------------

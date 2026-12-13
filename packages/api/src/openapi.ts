@@ -40,6 +40,7 @@ import * as findingsSchema from "./findingsschema.ts";
 import * as conversionSchema from "./conversionschema.ts";
 import * as formSchema from "./formschema.ts";
 import * as adSchema from "./adschema.ts";
+import * as aiVisibilitySchema from "./aivisibilityschema.ts";
 import * as bingSchema from "./bingwebmasterschema.ts";
 import * as indexNowSchema from "./indexnowschema.ts";
 import * as searchConsoleSchema from "./searchconsoleschema.ts";
@@ -96,6 +97,7 @@ const COMPONENTS = {
 	SiteAudit: schema.SiteAudit,
 	SiteAuditPage: schema.SiteAuditPage,
 	BingPerformance: schema.BingPerformance,
+	AiVisibility: schema.AiVisibility,
 	Heatmap: schema.Heatmap,
 	ScrollDepth: schema.ScrollDepth,
 	HeatmapEvents: schema.HeatmapEvents,
@@ -158,6 +160,7 @@ const COMPONENTS = {
 	SiteAuditAnswer: schema.SiteAuditAnswer,
 	SiteAuditPageAnswer: schema.SiteAuditPageAnswer,
 	BingPerformanceAnswer: schema.BingPerformanceAnswer,
+	AiVisibilityAnswer: schema.AiVisibilityAnswer,
 	HeatmapAnswer: schema.HeatmapAnswer,
 	ScrollDepthAnswer: schema.ScrollDepthAnswer,
 	HeatmapEventsAnswer: schema.HeatmapEventsAnswer,
@@ -505,6 +508,7 @@ const COMPONENTS = {
 	...adSchema.COMPONENTS,
 	...searchConsoleSchema.COMPONENTS,
 	...bingSchema.COMPONENTS,
+	...aiVisibilitySchema.COMPONENTS,
 	...indexNowSchema.COMPONENTS,
 	...routerSchema.COMPONENTS,
 	...adConversionSchema.COMPONENTS,
@@ -3469,6 +3473,13 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	// Search Console: its properties connected, tested and read (§5.72).
 	...searchConsoleSchema.searchDocs({ answer, body, failures }),
 	...bingSchema.bingDocs({ answer, body, failures }),
+	// AI visibility: its engines' keys, runs and prompts (§5.72).
+	...aiVisibilitySchema.aiVisibilityDocs({
+		answer,
+		body,
+		failures,
+		query: (name, description) => query(name, description),
+	}),
 	...indexNowSchema.indexNowDocs({ answer, failures }),
 	// Routers: made, changed, simulated, and their lift by route (§5.62).
 	...routerSchema.routerDocs({ answer, body, failures, query, id: ID }),
@@ -3604,6 +3615,7 @@ export function openApi(): Record<string, unknown> {
 			site_audit: "#/components/schemas/SiteAudit",
 			site_audit_page: "#/components/schemas/SiteAuditPage",
 			bing_performance: "#/components/schemas/BingPerformance",
+			ai_visibility: "#/components/schemas/AiVisibility",
 			actors: "#/components/schemas/Actors",
 			ai_traces: "#/components/schemas/AiTraces",
 			ai_trace: "#/components/schemas/AiTrace",
@@ -3650,6 +3662,7 @@ export function openApi(): Record<string, unknown> {
 			site_audit: "#/components/schemas/SiteAuditAnswer",
 			site_audit_page: "#/components/schemas/SiteAuditPageAnswer",
 			bing_performance: "#/components/schemas/BingPerformanceAnswer",
+			ai_visibility: "#/components/schemas/AiVisibilityAnswer",
 			actors: "#/components/schemas/ActorsAnswer",
 			ai_traces: "#/components/schemas/AiTracesAnswer",
 			ai_trace: "#/components/schemas/AiTraceAnswer",

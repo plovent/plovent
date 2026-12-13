@@ -88,6 +88,13 @@ import {
 	type StoredLink,
 } from "./links.ts";
 import {
+	type NewVisibilityPrompt,
+	type StoredVisibilityPrompt,
+	type VisibilityPromptChange,
+	type VisibilityPromptOutcome,
+	VisibilityPrompts,
+} from "./visibility.ts";
+import {
 	Definitions,
 	type EventDefinitionChange,
 	type EventDefinitionOutcome,
@@ -365,6 +372,8 @@ export class Library {
 	readonly principals: Principals;
 	/** Campaign links (API.md §5.71). */
 	readonly links: Links;
+	/** AI visibility's prompts (API.md §5.72). */
+	readonly visibilityPrompts: VisibilityPrompts;
 	private readonly transact: Transact;
 
 	constructor(sql: Sql, options: { transact?: Transact; now?: number } = {}) {
@@ -374,6 +383,7 @@ export class Library {
 		this.dashboards = new DashboardsState(sql);
 		this.annotations = new Annotations(sql, this.transact, this.insights, this.dashboards);
 		this.links = new Links(sql, this.transact);
+		this.visibilityPrompts = new VisibilityPrompts(sql, this.transact);
 		this.notebooks = new Notebooks(sql, this.transact);
 		this.playlists = new Playlists(sql, this.transact);
 		this.alerts = new AlertBook(sql, this.transact, this.insights);
@@ -1284,6 +1294,20 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		return this.of(project).links.list(query);
 	}
 
+	// AI visibility's prompts (API.md §5.72).
+	createVisibilityPrompt(project: string, input: NewVisibilityPrompt) {
+		return this.of(project).visibilityPrompts.create(input);
+	}
+	visibilityPrompt(project: string, id: string) {
+		return this.of(project).visibilityPrompts.get(id);
+	}
+	updateVisibilityPrompt(project: string, id: string, change: VisibilityPromptChange) {
+		return this.of(project).visibilityPrompts.update(id, change);
+	}
+	listVisibilityPrompts(project: string, archived?: boolean) {
+		return this.of(project).visibilityPrompts.list(archived);
+	}
+
 	// Annotations, notebooks and recording playlists (API.md §5.30 to §5.32).
 	createAnnotation(project: string, input: NewAnnotation) {
 		return this.of(project).annotations.create(input);
@@ -1813,6 +1837,8 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			this.prototype.link,
 			this.prototype.linkByKey,
 			this.prototype.listLinks,
+			this.prototype.visibilityPrompt,
+			this.prototype.listVisibilityPrompts,
 			this.prototype.notebook,
 			this.prototype.listNotebooks,
 			this.prototype.notebookRevisions,
@@ -1961,6 +1987,18 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			answered<{ links: StoredLink[]; has_more: boolean }>(
 				stub().listLinks(project, structuredClone(query)),
 			),
+		createVisibilityPrompt: (input: NewVisibilityPrompt) =>
+			answered<VisibilityPromptOutcome>(
+				stub().createVisibilityPrompt(project, structuredClone(input)),
+			),
+		visibilityPrompt: (id: string) =>
+			answered<StoredVisibilityPrompt | null>(stub().visibilityPrompt(project, id)),
+		updateVisibilityPrompt: (id: string, change: VisibilityPromptChange) =>
+			answered<VisibilityPromptOutcome | null>(
+				stub().updateVisibilityPrompt(project, id, structuredClone(change)),
+			),
+		listVisibilityPrompts: (archived?: boolean) =>
+			answered<StoredVisibilityPrompt[]>(stub().listVisibilityPrompts(project, archived)),
 		createAnnotation: (input: NewAnnotation) =>
 			answered<AnnotationOutcome>(stub().createAnnotation(project, structuredClone(input))),
 		annotation: (id: number) => answered<StoredAnnotation | null>(stub().annotation(project, id)),

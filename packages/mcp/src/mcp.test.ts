@@ -654,6 +654,8 @@ describe("what the server may answer from", () => {
 			"search_console_connections",
 			"bing_performance",
 			"bing_webmaster_connections",
+			"ai_visibility",
+			"ai_visibility_prompts",
 			"web_vitals",
 			"attribution",
 			"heatmap",
@@ -725,6 +727,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		ads: {} as never,
 		searchConsole: {} as never,
 		bingWebmaster: {} as never,
+		aiVisibility: {} as never,
 		siteAudit: {} as never,
 		forms: {} as never,
 		batchExports: {} as never,
@@ -776,7 +779,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 103;
+	const NONPARKED = 105;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -821,7 +824,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// variants' triage (§5.57); the week's findings, and muting a type of them (§5.58); and
 		// routers, made, changed and simulated (§5.62); Search Console's performance, its findings
 		// and its connections (§5.72); what search crawlers got (§5.49); Bing Webmaster Tools'
-		// performance and connections (§5.72). 121
+		// performance and connections (§5.72); AI visibility and its prompts (§5.72). 121
 		// until 2026-11-14, when related tools were folded into one each (an `action`, a `view`,
 		// or one by its `id`), their old names still answered (`RETIRED`).
 		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);
@@ -1890,8 +1893,8 @@ describe("event and property definitions (API.md §4.6)", () => {
 		// (§5.46); a comment on a change request, which decides nothing (§5.45); a slot variant
 		// proposed to its draft, gated (§5.52); its variants triaged, a panel and its votes (§5.57);
 		// a findings type muted or shown again, which changes what the digest tells (§5.58);
-		// an image for one, kept by its hash (§5.52); and the global holdout, changed by a person
-		// alone (§5.55). No other: no delete of a definition, nor
+		// an image for one, kept by its hash (§5.52); the global holdout, changed by a person
+		// alone (§5.55); and AI visibility's prompts, within the owner's cap (§5.72). No other: no delete of a definition, nor
 		// archive of a skill.
 		expect(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name)).toEqual([
 			"publish_skill",
@@ -1907,6 +1910,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"create_annotation",
 			"save_link",
 			"ad_accounts",
+			"ai_visibility_prompts",
 			"diagnose_error_issue",
 			"preview_url",
 			"comment_change_request",
@@ -1977,5 +1981,41 @@ describe("Google Search's tools (API.md §5.72)", () => {
 			path: "/v0/bing_webmaster/bwc_1",
 		});
 		expect(tool("bing_webmaster_connections")?.scopes).toEqual(["project:read"]);
+	});
+
+	it("asks the deployment for AI visibility, and lists, adds, archives and restores its prompts", () => {
+		const tool = (name: string) => TOOLS.find((one) => one.name === name);
+		expect(tool("ai_visibility")?.request({ engine: "perplexity-api" })).toEqual({
+			method: "POST",
+			path: "/v0/query",
+			body: { engine: "perplexity-api", kind: "ai_visibility" },
+		});
+		expect(tool("ai_visibility")?.feature).toEqual(["ai_visibility", "query"]);
+		const prompts = tool("ai_visibility_prompts");
+		expect(prompts?.request({})).toEqual({
+			method: "GET",
+			path: "/v0/ai_visibility/prompts",
+			query: [],
+		});
+		expect(prompts?.request({ action: "list", archived: true })).toMatchObject({
+			query: [["archived", "true"]],
+		});
+		expect(prompts?.request({ action: "add", text: "best analytics tool" })).toEqual({
+			method: "POST",
+			path: "/v0/ai_visibility/prompts",
+			body: { text: "best analytics tool" },
+		});
+		expect(prompts?.request({ action: "add" })).toEqual({ refused: "give the prompt: `text`" });
+		expect(prompts?.request({ action: "archive", id: "p 1" })).toEqual({
+			method: "PATCH",
+			path: "/v0/ai_visibility/prompts/p%201",
+			body: { archived: true },
+		});
+		expect(prompts?.request({ action: "restore", id: "p1" })).toMatchObject({
+			body: { archived: false },
+		});
+		expect(prompts?.request({ action: "archive" })).toMatchObject({ refused: expect.any(String) });
+		// A key is a person's to give: no tool takes one.
+		expect(prompts?.scopes).toEqual(["project:write"]);
 	});
 });

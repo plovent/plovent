@@ -3,7 +3,7 @@ title: Search Console
 description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
 ---
 
-Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, your site's Worker records [what crawlers got](#crawlers), your build [checks each page's head](#build) before it ships, [Bing Webmaster Tools](#bing) is read once a week beside Google, and the pages that changed can be posted to [IndexNow](#indexnow).
+Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, your site's Worker records [what crawlers got](#crawlers), your build [checks each page's head](#build) before it ships, [Bing Webmaster Tools](#bing) is read once a week beside Google, the pages that changed can be posted to [IndexNow](#indexnow), and [AI visibility](#ai-visibility) asks answer engines your buyers' questions each day to see whether they cite you.
 
 Search Console's data is about pages and searches, never about people. Nothing joins a search to a visitor, a session or an event, so it needs no line in your privacy notice.
 
@@ -291,6 +291,47 @@ curl https://plovent.example.com/v0/project/settings -X PATCH \
 **What IndexNow said.** Connections shows the last post: when, how many pages, and IndexNow's answer. If it says **Key file not reachable** (a 403), your site isn't serving the key file yet: open the link shown, which must answer the key as plain text, update `@plovent/worker` if it doesn't, and the same pages are posted again with the next audit. Too many posts (a 429) wait for the next day too; pages IndexNow refuses as not your host's aren't posted again. `GET /v0/indexnow` answers the same.
 
 **On Cloudflare.** If your site is on a Cloudflare zone, Cloudflare's [Crawler Hints](https://developers.cloudflare.com/cache/advanced-configuration/crawler-hints/) does the same from Cloudflare's side with one switch (**Caching**, **Configuration**), with nothing of Plovent's. You can use either, or both.
+
+## AI visibility [#ai-visibility]
+
+AI visibility asks answer engines the questions your buyers ask, once a day, and records whether the answers cite your site: which pages, in what place, which other sites they cite instead, and whether they name your brand. Like everything on this page, it's about pages and answers, never people.
+
+**It runs on your own accounts.** Plovent has no account with any of these providers. You give a provider's API key on **Connections**, under **AI engines**, and each call is made with that key and billed to your account with that provider. Nothing is asked until you give a key, and the day's spending stops at a cap you set.
+
+| Engine                                                      | Provider                                             | What a check cost in PostHog's measurements |
+| ----------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------- |
+| Claude with web search                                      | [Anthropic](https://platform.claude.com/)            | about $0.08                                 |
+| OpenAI with web search                                      | [OpenAI](https://platform.openai.com/)               | about $0.03                                 |
+| Perplexity Sonar                                            | [Perplexity](https://www.perplexity.ai/api-platform) | about $0.006                                |
+| ChatGPT app, Google AI Overview, Google AI Mode, Gemini app | [DataForSEO](https://dataforseo.com/)                | $0.002 to $0.004 each, about $4 for 1,000   |
+
+These are guides, not prices: what you pay is what your provider bills, and the cost each call reported (or, where it reports none, what its usage comes to at list prices) is recorded beside it. With the default cap of $1 a day, 25 prompts asked of every DataForSEO engine and Perplexity fit comfortably; Claude alone fits about 12.
+
+**What is sent.** Each call carries the prompt's text and your market (a country and a language, `US` and `en` unless you set them) and nothing else: no project name, no host, no visitor. Each provider keeps what it's sent under its own terms, so write prompts as a buyer would ask them, with nothing private in them.
+
+1. **Give a key.** On **Connections**, under **AI engines**, choose the provider, paste its API key (for DataForSEO, the API login and password from its dashboard's **API Access**), and choose **Give key**. The key is stored encrypted and never shown again. Each provider's engines can be turned off one by one, and a provider paused or removed. Only a person can give a key.
+2. **Add prompts.** On the Search page's **AI visibility** tab, add the questions a buyer might ask an assistant, such as "best privacy-friendly analytics for a small shop". 25 can be active at once unless you change it, up to 100; archive one to stop asking it.
+3. **Set the cap and market.** On Connections, the **day's cap** (US dollars, $1 unless set, 0 for none), the **active prompts**, the **brand name** to look for beside your hosts' names, and the **country** and **language** to ask from.
+
+Or with the API, with a credential that has `project:write`:
+
+```bash
+curl https://plovent.example.com/v0/ai_visibility/engines/perplexity \
+  -H "Authorization: Bearer $PLOVENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"credentials": {"api_key": "…"}}'
+
+curl https://plovent.example.com/v0/ai_visibility/prompts \
+  -H "Authorization: Bearer $PLOVENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "best privacy-friendly analytics for a small shop"}'
+```
+
+**When it runs.** Once a day from 06:00 UTC, each active prompt is asked of each engine you've turned on, one call at a time, the prompts checked longest ago first. Before every call Plovent checks that the engine is still on and the day's spending is under the cap, so turning an engine off or lowering the cap takes effect at once, and a run the cap stops is picked up the next day where it left off. A call that times out is never sent again, since it may have been billed. **Run now** on Connections runs one straight away, up to four times a day, within the same cap.
+
+**What counts as cited.** An answer cites your site when one of its sources is on one of your own hosts. Links are compared without their tracking parameters (`utm_source` and the like), and Google's own redirect links are left out. Perplexity counts only the sources its answer points at.
+
+**In the app.** The Search page's **AI visibility** tab shows the citation rate (answers citing you over answers given) and how often your brand is named, each engine's rate day by day, each prompt's rate and whether each engine's latest answer cited you, your pages that were cited beside the visits AI assistants sent them and how often search crawlers fetched them, and the other sites cited most. Agents ask with the `ai_visibility` MCP tool, or `{ "kind": "ai_visibility" }` on `POST /v0/query`, and list, add or archive prompts with `ai_visibility_prompts`, within your cap. Every check is a row of `ai_visibility_checks` in [SQL](/docs/sql), with the answer's first 300 characters.
 
 ## What Google leaves out
 

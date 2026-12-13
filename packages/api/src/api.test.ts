@@ -473,6 +473,7 @@ describe("the OpenAPI document", () => {
 			"ai_trace",
 			"ai_traces",
 			"ai_users",
+			"ai_visibility",
 			"attribution",
 			"bing_performance",
 			"crawls",

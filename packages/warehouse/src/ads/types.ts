@@ -144,9 +144,10 @@ export interface AdReadParams {
 	/**
 	 * A Search Console property's read (API.md §5.72), `account` its connection's id; or the
 	 * project's daily site audit (§5.72), `account` `site_audit`; or a Bing Webmaster Tools
-	 * connection's read (§5.72), `account` its connection's id: the same Workflow.
+	 * connection's read (§5.72), `account` its connection's id; or the project's day of AI
+	 * visibility checks (§5.72), `account` `ai_visibility`: the same Workflow.
 	 */
-	source?: "search_console" | "site_audit" | "bing_webmaster";
+	source?: "search_console" | "site_audit" | "bing_webmaster" | "ai_visibility";
 }
 
 /**

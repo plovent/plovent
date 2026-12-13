@@ -69,6 +69,8 @@ export interface ProjectOptions {
 	slotAssets?: ApiOptions["slotAssets"];
 	/** The app's origin, which an editor's session lets frame the site's page (§5.67). */
 	editorOrigin?: ApiOptions["editorOrigin"];
+	/** AI visibility's object, keys and table (§5.72). */
+	aiVisibility?: ApiOptions["aiVisibility"];
 }
 
 /** A project over this SQL: its API, its library object's work, and its clock. */
@@ -108,6 +110,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.slotRenders ? { slotRenders: options.slotRenders } : {}),
 		...(options.slotAssets ? { slotAssets: options.slotAssets } : {}),
 		...(options.editorOrigin ? { editorOrigin: options.editorOrigin } : {}),
+		...(options.aiVisibility ? { aiVisibility: options.aiVisibility } : {}),
 	};
 	const call = async (
 		method: string,

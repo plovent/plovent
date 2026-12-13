@@ -864,6 +864,25 @@ PostHog's Google Search Console source — https://github.com/PostHog/posthog
       their tests' cases, by behaviour, from that directory's tests/
       (test_bing_webmaster_tools.py, test_bing_webmaster_tools_source.py)
 
+  From commit 91bf421c, read 2026-12-14 (API.md §5.72):
+
+    packages/warehouse/src/visibility/ (engines.ts, dataforseo.ts,
+    urls.ts, call.ts, types.ts)
+      AI visibility's answer engines: Anthropic's and OpenAI's citations
+      and billed searches, OpenAI's response errors and Anthropic's
+      truncation, DataForSEO's live endpoints, their switches and length
+      limits, its markers, AI Overview's 50 cited pages and Google's
+      redirects dropped, search operators refused, its throttling and
+      hard-stop statuses, tracking parameters stripped from cited URLs,
+      the own host's place and the other domains, the brand named as a
+      word, and each engine's measured cost per check, from products/aeo/
+      backend/ (engines.py, dataforseo.py, page_urls.py, brand.py,
+      runner.py)
+    packages/warehouse/src/visibility/*.test.ts
+      their tests' cases, by behaviour, from that directory's test/
+      (test_engines.py, test_dataforseo.py, test_runner.py,
+      test_page_urls.py)
+
 stripe-python — https://github.com/stripe/stripe-python
   MIT License, Copyright (c) 2010-2018 Stripe; its text is packages/
   warehouse/LICENSES/stripe-python. Version 12.2.0, PostHog's pin:

@@ -136,6 +136,12 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"a Bing Webmaster Tools key tested at Bing (§5.72): reads no event",
 	"/v0/bing_webmaster/{id}/sync":
 		"a Bing Webmaster Tools key's read started (§5.72): reads no event",
+	"/v0/ai_visibility":
+		"AI visibility's engines and runs (§5.72): asked of answer engines, no event",
+	"/v0/ai_visibility/engines/{id}": "an answer engine's key (§5.72): reads no event",
+	"/v0/ai_visibility/run": "AI visibility's run started (§5.72): reads no event",
+	"/v0/ai_visibility/prompts": "AI visibility's prompts (§5.72): kept in the library, no event",
+	"/v0/ai_visibility/prompts/{id}": "an AI visibility prompt (§5.72): reads no event",
 	"/v0/events": "event names: reads no property",
 	"/v0/events/{name}":
 		"one event as /v0/events lists it, and what people wrote about it (§4.6): reads no property",

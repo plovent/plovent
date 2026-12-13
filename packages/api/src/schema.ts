@@ -3143,6 +3143,39 @@ export const BingPerformance = v.strictObject({
 	dry_run: v.optional(v.boolean()),
 });
 
+/**
+ * AI visibility (§5.72), from the `ai_visibility_checks` table its daily
+ * run writes: each engine's citation rate by day, each prompt's, the other
+ * domains most cited, and the site's own pages cited beside the sessions
+ * assistants sent them. Of prompts and answers, never visitors.
+ */
+export const AiVisibility = v.strictObject({
+	kind: v.literal("ai_visibility"),
+	window: v.optional(
+		v.pipe(
+			Window,
+			v.description("The days read, as each check's UTC day dates it: `-28d` unless said."),
+		),
+	),
+	engine: v.optional(
+		v.pipe(
+			v.picklist([
+				"claude-web-search",
+				"openai-web-search",
+				"perplexity-api",
+				"chatgpt-app",
+				"google-ai-overview",
+				"google-ai-mode",
+				"gemini-app",
+			]),
+			v.description("Only one engine's checks."),
+		),
+	),
+	prompt_id: v.optional(v.pipe(name(64), v.description("Only one prompt's checks."))),
+	timezone: v.optional(name(64)),
+	dry_run: v.optional(v.boolean()),
+});
+
 export const Question = v.variant("kind", [
 	Trend,
 	Funnel,
@@ -3163,6 +3196,7 @@ export const Question = v.variant("kind", [
 	SiteAudit,
 	SiteAuditPage,
 	BingPerformance,
+	AiVisibility,
 	Attribution,
 	Heatmap,
 	ScrollDepth,
@@ -3270,6 +3304,7 @@ export type SearchOpportunitiesQuestion = v.InferOutput<typeof SearchOpportuniti
 export type SiteAuditQuestion = v.InferOutput<typeof SiteAudit>;
 export type SiteAuditPageQuestion = v.InferOutput<typeof SiteAuditPage>;
 export type BingPerformanceQuestion = v.InferOutput<typeof BingPerformance>;
+export type AiVisibilityQuestion = v.InferOutput<typeof AiVisibility>;
 export type AttributionQuestion = v.InferOutput<typeof Attribution>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
@@ -6665,6 +6700,40 @@ const SettingsFields = {
 			"Whether the daily site audit posts to IndexNow the sitemap URLs it finds new, or whose `lastmod` moved, since its run before (§5.72), one post a host of the project's own, 10,000 URLs at most, and the site's `@plovent/worker` answers `/<indexnow_key>.txt` with the key, from the local flags feed. The first run with it on takes the sitemaps as they are and posts nothing. Bing, Yandex, Seznam, Naver, Yep and others take IndexNow; Google does not. Off unless set; set, the key is made once (`indexnow_key`) and kept, off or on",
 		),
 	),
+	ai_visibility_prompts: v.pipe(
+		int(1, 100),
+		v.description(
+			"The AI visibility prompts active at once, each asked once a day of every answer engine turned on (§5.72): 25 unless set, 1 to 100. A prompt added or brought back past it is refused 409 `too_many_prompts`; lowered, the prompts made first are asked",
+		),
+	),
+	ai_visibility_daily_usd: v.pipe(
+		v.number(),
+		v.minValue(0),
+		v.maxValue(1000),
+		v.description(
+			"What AI visibility's calls to answer engines may cost a UTC day, in US dollars, on the owner's own accounts (§5.72): 1 unless set, 0 to 1,000; 0 makes none. Each call's cost is counted as the provider reported it, else worked out from its usage at list prices; once the day's reaches it, the run stops before its next call. Set with full access (403 `agent_no_limits` for a limited credential)",
+		),
+	),
+	ai_visibility_brand: v.pipe(
+		v.nullable(v.pipe(v.string(), v.trim(), v.minLength(2), v.maxLength(100))),
+		v.description(
+			"The brand name an answer is looked for by, as a word in any case, beside the project's own hosts and their names (§5.72): `example.com`'s `example` is looked for unless this says otherwise. None unless set",
+		),
+	),
+	ai_visibility_country: v.pipe(
+		v.string(),
+		v.regex(/^[A-Z]{2}$/, "an ISO 3166-1 alpha-2 country code, upper case"),
+		v.description(
+			"The country answer engines are asked from (§5.72), ISO 3166-1 alpha-2: sent with each prompt as the searcher's place, and to DataForSEO as its location. `US` unless set",
+		),
+	),
+	ai_visibility_language: v.pipe(
+		v.string(),
+		v.regex(/^[a-z]{2}$/, "an ISO 639-1 language code, lower case"),
+		v.description(
+			"The language answers are asked in (§5.72), ISO 639-1: sent to Perplexity and DataForSEO with each prompt. `en` unless set",
+		),
+	),
 	autocapture_opt_out: v.pipe(
 		v.boolean(),
 		v.description(
@@ -7474,6 +7543,11 @@ export const ProjectSettingsRequest = v.pipe(
 		audit_pages_per_day: v.optional(SettingsFields.audit_pages_per_day),
 		inspect_per_day: v.optional(SettingsFields.inspect_per_day),
 		indexnow: v.optional(SettingsFields.indexnow),
+		ai_visibility_prompts: v.optional(SettingsFields.ai_visibility_prompts),
+		ai_visibility_daily_usd: v.optional(SettingsFields.ai_visibility_daily_usd),
+		ai_visibility_brand: v.optional(SettingsFields.ai_visibility_brand),
+		ai_visibility_country: v.optional(SettingsFields.ai_visibility_country),
+		ai_visibility_language: v.optional(SettingsFields.ai_visibility_language),
 		autocapture_opt_out: v.optional(SettingsFields.autocapture_opt_out),
 		base_currency: v.optional(SettingsFields.base_currency),
 		revenue_analytics: v.optional(SettingsFields.revenue_analytics),
@@ -9260,6 +9334,99 @@ export const BingPerformanceAnswer = v.object({
 				v.nullable(v.string()),
 				v.description("The table the rows were read from, as SQL names it"),
 			),
+		}),
+	),
+	meta: v.object({
+		window: v.object({ from: v.string(), to: v.string() }),
+		timezone: v.string(),
+	}),
+});
+
+const AiRateAnswer = {
+	checks: v.number(),
+	answered: v.pipe(v.number(), v.description("Checks answered: a failed one is in no rate")),
+	failed: v.number(),
+	cited: v.pipe(
+		v.number(),
+		v.description("Answers citing a page on one of the project's own hosts"),
+	),
+	brand_named: v.pipe(v.number(), v.description("Answers naming the brand as a word")),
+	citation_rate: v.pipe(v.nullable(v.number()), v.description("`cited` over `answered`")),
+	brand_rate: v.pipe(v.nullable(v.number()), v.description("`brand_named` over `answered`")),
+};
+
+export const AiVisibilityAnswer = v.object({
+	kind: v.literal("ai_visibility"),
+	results: v.nullable(
+		v.object({
+			status: v.pipe(
+				v.picklist(["ok", "no_checks", "not_configured"]),
+				v.description(
+					"`no_checks`: none made in these days, or no key given; `not_configured`: this deployment runs none",
+				),
+			),
+			detail: v.nullable(v.string()),
+			days: v.object({ from: v.string(), to: v.string() }),
+			totals: v.nullable(v.object({ ...AiRateAnswer, cost_usd: v.number() })),
+			engines: v.array(
+				v.object({
+					engine: v.string(),
+					label: v.string(),
+					...AiRateAnswer,
+					cost_usd: v.number(),
+					mean_position: v.pipe(
+						v.nullable(v.number()),
+						v.description(
+							"The site's best place among an answer's citations, where cited, as a mean",
+						),
+					),
+				}),
+			),
+			daily: v.array(v.object({ date: v.string(), engine: v.string(), ...AiRateAnswer })),
+			prompts: v.array(
+				v.object({
+					prompt_id: v.string(),
+					prompt: v.string(),
+					...AiRateAnswer,
+					last_checked: v.nullable(v.string()),
+					latest: v.pipe(
+						v.record(v.string(), v.nullable(v.boolean())),
+						v.description(
+							"By engine, whether its latest answer cited the site; null where it failed",
+						),
+					),
+				}),
+			),
+			domains: v.pipe(
+				v.array(v.object({ host: v.string(), answers: v.number() })),
+				v.description("The other domains most cited, by the answers citing them"),
+			),
+			pages: v.pipe(
+				v.array(
+					v.object({
+						url: v.string(),
+						host: v.string(),
+						path: v.string(),
+						answers: v.number(),
+						engines: v.array(v.string()),
+						best_position: v.number(),
+						ai_sessions: v.pipe(
+							v.nullable(v.number()),
+							v.description(
+								"Sessions an assistant sent whose first view was the page, in the window (`web_ai_bots`' count by page)",
+							),
+						),
+						search_crawls: v.pipe(
+							v.nullable(v.number()),
+							v.description(
+								"Search crawlers' requests of the page the site's own Worker counted (`crawls`); null where none were read",
+							),
+						),
+					}),
+				),
+				v.description("The site's own pages cited, the most cited first"),
+			),
+			table: v.nullable(v.string()),
 		}),
 	),
 	meta: v.object({

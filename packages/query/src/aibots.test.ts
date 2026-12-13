@@ -16,6 +16,7 @@ import {
 	botOf,
 	joinAiBots,
 	purposeOf,
+	readAiReferralPages,
 	readAiReferrals,
 } from "./aibots.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
@@ -208,6 +209,42 @@ describe.skipIf(!hasDuckDb())("the visits sent back", () => {
 			done();
 		}
 	}
+
+	it("by page, counts the sessions an assistant sent by their first view's page, the rest left out", async () => {
+		const query = { window, by: "page" as const };
+		expect(checkDialect(aiReferralsQuery(query, { project: "test" }).sql)).toEqual([]);
+		const s = (n: number) => sessionId(n, "2026-10-02");
+		const { engine, done } = madeEngine([
+			view("p1", "2026-10-02 10:00:00", s(1), {
+				$referring_domain: "chatgpt.com",
+				$current_url: "https://example.com/pricing?utm_source=chatgpt.com",
+			}),
+			view("p1", "2026-10-02 10:01:00", s(1), { $current_url: "https://example.com/docs" }),
+			view("p2", "2026-10-02 11:00:00", s(2), {
+				$referring_domain: "perplexity.ai",
+				$current_url: "https://example.com/pricing",
+			}),
+			view("p3", "2026-10-02 12:00:00", s(3), {
+				$referring_domain: "claude.ai",
+				$current_url: "https://example.com/blog/x",
+			}),
+			// Not an assistant's: left out.
+			view("p4", "2026-10-02 13:00:00", s(4), { $referring_domain: "google.com" }),
+		]);
+		try {
+			const plan = aiReferralsQuery(query, {
+				project: "test",
+				catalog: LOCAL_CATALOG,
+				dialect: "duckdb",
+			});
+			expect(readAiReferralPages((await engine.run(plan)).rows)).toEqual([
+				{ host: "example.com", path: "/pricing", sessions: 2, views: 3 },
+				{ host: "example.com", path: "/blog/x", sessions: 1, views: 1 },
+			]);
+		} finally {
+			done();
+		}
+	});
 
 	it("credits each session to the assistant its first view came from, UTM source before referrer", async () => {
 		const s = (n: number) => sessionId(n, "2026-10-02");

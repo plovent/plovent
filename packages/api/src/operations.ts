@@ -1289,6 +1289,51 @@ export const OPERATIONS = [
 		path: "/v0/bing_webmaster/{id}/sync",
 		needs: "project:write",
 	},
+	// AI visibility (§5.72): an answer engine's key is a project secret, `project:write` to give, never
+	// an agent's (its handlers refuse the agent template); prompts are `project:write` within the cap.
+	{ id: "aiVisibility", method: "GET", path: "/v0/ai_visibility", needs: "project:read" },
+	{
+		id: "connectAiEngine",
+		method: "POST",
+		path: "/v0/ai_visibility/engines/{id}",
+		needs: "project:write",
+	},
+	{
+		id: "updateAiEngine",
+		method: "PATCH",
+		path: "/v0/ai_visibility/engines/{id}",
+		needs: "project:write",
+	},
+	{
+		id: "removeAiEngine",
+		method: "DELETE",
+		path: "/v0/ai_visibility/engines/{id}",
+		needs: "project:write",
+	},
+	{
+		id: "runAiVisibility",
+		method: "POST",
+		path: "/v0/ai_visibility/run",
+		needs: "project:write",
+	},
+	{
+		id: "listAiVisibilityPrompts",
+		method: "GET",
+		path: "/v0/ai_visibility/prompts",
+		needs: "project:read",
+	},
+	{
+		id: "createAiVisibilityPrompt",
+		method: "POST",
+		path: "/v0/ai_visibility/prompts",
+		needs: "project:write",
+	},
+	{
+		id: "updateAiVisibilityPrompt",
+		method: "PATCH",
+		path: "/v0/ai_visibility/prompts/{id}",
+		needs: "project:write",
+	},
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },

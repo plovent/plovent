@@ -8,7 +8,9 @@
  * their own in the same SQLite, read by the same Workflow and alarm; and
  * its daily site audit (§5.72, `../audit/`), started by the hourly cron's
  * call and run by the same Workflow; and its Bing Webmaster Tools
- * connections (§5.72, `../bing/`), read weekly by the same Workflow and alarm.
+ * connections (§5.72, `../bing/`), read weekly by the same Workflow and alarm;
+ * and its AI visibility (§5.72, `../visibility/`), started by the hourly
+ * cron's call and run by the same Workflow.
  */
 
 import { objectSql, uuidT } from "@plovent/schema";
@@ -24,6 +26,14 @@ import {
 } from "../bing/object.ts";
 import type { BingTableKind } from "../bing/tables.ts";
 import type { BingRunOutcome } from "../bing/types.ts";
+import { type AiProviderChange, AiVisibility, type NewAiProvider } from "../visibility/object.ts";
+import type {
+	AiCheck,
+	AiEngineId,
+	AiProvider,
+	AiStop,
+	AiVisibilityConfig,
+} from "../visibility/types.ts";
 import type { Sql } from "../store.ts";
 import {
 	type NewSearchConnection,
@@ -457,6 +467,7 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	private searchWork: SearchConsoles | null = null;
 	private auditWork: SiteAudits | null = null;
 	private bingWork: BingWebmasters | null = null;
+	private aiWork: AiVisibility | null = null;
 
 	private accounts(project?: string): AdAccounts {
 		if (this.work) return this.work;
@@ -486,6 +497,7 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 		this.searchWork = new SearchConsoles(sql as unknown as Sql, name, starter);
 		this.auditWork = new SiteAudits(sql as unknown as Sql, name, starter);
 		this.bingWork = new BingWebmasters(sql as unknown as Sql, name, starter);
+		this.aiWork = new AiVisibility(sql as unknown as Sql, name, starter);
 		return this.work;
 	}
 
@@ -505,6 +517,12 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	private bings(project?: string): BingWebmasters {
 		this.accounts(project);
 		return this.bingWork as BingWebmasters;
+	}
+
+	/** The project's AI visibility, over the same SQLite (§5.72). */
+	private visibility(project?: string): AiVisibility {
+		this.accounts(project);
+		return this.aiWork as AiVisibility;
 	}
 
 	/** The soonest any kind is due. */
@@ -707,6 +725,52 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	}
 	async bingTablesMade(project: string, kinds: BingTableKind[]) {
 		this.bings(project).tablesMade(kinds);
+	}
+
+	// ---- AI visibility (§5.72) -----------------------------------------------------
+
+	async aiStatus(project: string) {
+		return this.visibility(project).status();
+	}
+	async aiSealed(project: string, provider: AiProvider) {
+		return this.visibility(project).state.sealed(provider);
+	}
+	async aiTick(project: string, config: AiVisibilityConfig | null) {
+		return this.visibility(project).tick(config);
+	}
+	async aiRunNow(project: string, config: AiVisibilityConfig | null, by: string | null) {
+		return this.visibility(project).runNow(config, by);
+	}
+	async aiConnect(project: string, input: NewAiProvider, sealed: string) {
+		return this.visibility(project).connect(input, sealed);
+	}
+	async aiUpdate(project: string, provider: AiProvider, change: AiProviderChange, sealed?: string) {
+		return this.visibility(project).update(provider, change, sealed);
+	}
+	async aiRemove(project: string, provider: AiProvider) {
+		return this.visibility(project).remove(provider);
+	}
+	async aiStartRun(project: string, runId: string) {
+		return this.visibility(project).startRun(runId);
+	}
+	async aiGate(project: string, runId: string, engine: AiEngineId) {
+		return this.visibility(project).gate(runId, engine);
+	}
+	async aiRecord(project: string, runId: string, check: AiCheck, halt: SetupProblem | null) {
+		return this.visibility(project).record(runId, check, halt);
+	}
+	async aiPending(project: string, limit?: number) {
+		return this.visibility(project).pending(limit);
+	}
+	async aiWritten(project: string, runId: string, ids: string[]) {
+		this.visibility(project).written(runId, ids);
+	}
+	async aiFinishRun(
+		project: string,
+		runId: string,
+		outcome: { stopped: AiStop | null; error?: SetupProblem | null },
+	) {
+		return this.visibility(project).finishRun(runId, outcome);
 	}
 
 	// ---- The site audit (§5.72) ---------------------------------------------------

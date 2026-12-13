@@ -8,7 +8,8 @@
     "./ads": "./src/ads/index.ts",
     "./search": "./src/search/index.ts",
     "./audit": "./src/audit/index.ts",
-    "./bing": "./src/bing/index.ts"
+    "./bing": "./src/bing/index.ts",
+    "./visibility": "./src/visibility/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -20,6 +21,7 @@
     "@plovent/modeling": "workspace:*",
     "@plovent/schema": "workspace:*",
     "@plovent/secrets": "workspace:*",
-    "parse5": "catalog:"
+    "parse5": "catalog:",
+    "tldts": "catalog:"
   }
 }

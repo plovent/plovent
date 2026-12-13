@@ -23,6 +23,7 @@ import { PROMPT_TABLES } from "./prompts.ts";
 import { SHARING_TABLES } from "./sharing.ts";
 import { SKILL_TABLES } from "./skills.ts";
 import { SUBSCRIPTION_TABLES } from "./subscriptions.ts";
+import { VISIBILITY_PROMPT_TABLES } from "./visibility.ts";
 import type { Sql, Transact } from "./sql.ts";
 
 /**
@@ -141,6 +142,8 @@ export const MIGRATIONS: readonly Migration[] = [
 	},
 	// Campaign links: a key that redirects to a destination, with its campaign tags (API.md §5.71).
 	{ version: 22, name: "links", statements: LINK_TABLES },
+	// AI visibility's prompts: the questions each answer engine is asked daily (API.md §5.72).
+	{ version: 23, name: "ai_visibility_prompts", statements: VISIBILITY_PROMPT_TABLES },
 ];
 
 /**
