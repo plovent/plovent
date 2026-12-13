@@ -54,7 +54,7 @@ import { settingsOf } from "./settings.ts";
 
 /** What the deployment keeps of a project's audit: its runs and the tables made, in its ad accounts object. */
 export interface SiteAuditDeps {
-	store: Pick<SiteAuditClient, "runs" | "tables">;
+	store: Pick<SiteAuditClient, "runs" | "tables"> & Partial<Pick<SiteAuditClient, "indexNow">>;
 	/** The catalog's namespace the tables are in. */
 	namespace: string;
 }
@@ -67,8 +67,15 @@ export interface AuditReader {
 	tables(): Promise<readonly WarehouseTableRef[]>;
 }
 
-/** The project's own hosts and what names them, its pages a day and its URLs inspected a day. */
-export type AuditSetting = SiteHosts & { pages_per_day: number; inspect_per_day: number };
+/**
+ * The project's own hosts and what names them, its pages a day, its URLs
+ * inspected a day, and its IndexNow key while it sets `indexnow`.
+ */
+export type AuditSetting = SiteHosts & {
+	pages_per_day: number;
+	inspect_per_day: number;
+	indexnow_key?: string | null;
+};
 
 /**
  * The project's own hosts, the main one first, its pages a day and its URLs
@@ -92,10 +99,15 @@ export async function siteAuditSetting(
 		...siteHostsOf(named, cloudflareHosts, learned),
 		pages_per_day: settings.audit_pages_per_day,
 		inspect_per_day: settings.inspect_per_day,
+		indexnow_key: settings.indexnow ? settings.indexnow_key : null,
 	};
 }
 
-/** What the hourly cron gives the project's audit: its hosts and pages a day; null where it names no host. */
+/**
+ * What the hourly cron gives the project's audit: its hosts and pages a
+ * day, and its IndexNow key where it set `indexnow`; null where it names no
+ * host.
+ */
 export async function siteAuditConfigOf(
 	flags: Pick<FlagStore, "projectSettings" | "siteHostsSeen"> | undefined,
 	cloudflareHosts: string | undefined,
@@ -108,6 +120,7 @@ export async function siteAuditConfigOf(
 		source: setting.source,
 		pages_per_day: setting.pages_per_day,
 		inspect_per_day: setting.inspect_per_day,
+		indexnow: setting.indexnow_key ? { key: setting.indexnow_key } : null,
 	};
 }
 

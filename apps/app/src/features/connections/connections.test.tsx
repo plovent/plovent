@@ -9,6 +9,8 @@
  * project, how to connect one with the API. Bing Webmaster Tools' keys the
  * same: one connected with its key and sites, the key never shown again,
  * its sites read now, tested, changed, and disconnected once confirmed.
+ * IndexNow turned on, its key files linked, and a 403 said as the key file
+ * not reachable yet.
  */
 
 import { act } from "react";
@@ -419,4 +421,63 @@ test("lists a Bing key's sites, reads it now, tests it, changes its sites, and d
 		["PATCH", `/bing_webmaster/${BING_FIRST}`, { sites: ["https://example.com/"] }],
 		["DELETE", `/bing_webmaster/${BING_FIRST}`, null],
 	]);
+});
+
+const INDEXNOW_KEY = "0123456789abcdef0123456789abcdef";
+
+/** A stand-in that keeps IndexNow alone: off until turned on, its last post refused 403. */
+function indexNowApi() {
+	let on = false;
+	const post = {
+		at: "2026-12-14T04:20:00.000Z",
+		day: "2026-12-14",
+		run: "aud_1",
+		host: "www.example.com",
+		count: 3,
+		status: 403,
+		outcome: "key_not_valid",
+		message: "The key file isn't reachable yet",
+		key_location: `https://www.example.com/${INDEXNOW_KEY}.txt`,
+		retried: true,
+	};
+	return (sent: Sent) => {
+		if (sent.path === "/project/settings" && sent.method === "PATCH") {
+			on = (sent.body as { indexnow: boolean }).indexnow;
+			return Response.json({ indexnow: on, indexnow_key: INDEXNOW_KEY });
+		}
+		if (sent.path !== "/indexnow") return undefined;
+		return Response.json({
+			status: on ? "on" : "off",
+			detail: on ? null : "Turn it on",
+			indexnow: on,
+			key: on ? INDEXNOW_KEY : null,
+			key_files: on ? [`https://www.example.com/${INDEXNOW_KEY}.txt`] : [],
+			hosts: ["www.example.com"],
+			baseline_day: on ? "2026-12-13" : null,
+			pending: on ? 3 : 0,
+			last_post: on ? post : null,
+			posts: on ? [post] : [],
+		});
+	};
+}
+
+test("turns IndexNow on, shows its key files, and says a 403 as the key file not reachable yet, with the URL to open", async () => {
+	const app = await renderApp("/connections", indexNowApi(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Post changed pages to IndexNow") ?? false);
+	expect(app.host.textContent).toContain("Google doesn't take IndexNow");
+	expect(app.host.textContent).toContain("Crawler Hints");
+	const toggle = document.body.querySelector('[role="switch"]') as HTMLElement;
+	expect(toggle.getAttribute("aria-checked")).toBe("false");
+	await click(toggle);
+	await until(() => changes(app.sent).length > 0);
+	expect(changes(app.sent)).toEqual([
+		{ method: "PATCH", path: "/project/settings", project: "shop", body: { indexnow: true } },
+	]);
+	await until(() => app.host.textContent?.includes("The key file isn't reachable yet") ?? false);
+	const links = [...app.host.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+	expect(links).toContain(`https://www.example.com/${INDEXNOW_KEY}.txt`);
+	expect(app.host.textContent).toContain("3 pages of www.example.com, answered 403");
+	expect(app.host.textContent).toContain("3 pages wait for the next post");
+	expect(app.host.textContent).toContain("Key file not reachable");
 });

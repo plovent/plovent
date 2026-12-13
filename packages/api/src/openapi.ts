@@ -41,6 +41,7 @@ import * as conversionSchema from "./conversionschema.ts";
 import * as formSchema from "./formschema.ts";
 import * as adSchema from "./adschema.ts";
 import * as bingSchema from "./bingwebmasterschema.ts";
+import * as indexNowSchema from "./indexnowschema.ts";
 import * as searchConsoleSchema from "./searchconsoleschema.ts";
 import * as routerSchema from "./routerschema.ts";
 import * as adConversionSchema from "./adconversionschema.ts";
@@ -504,6 +505,7 @@ const COMPONENTS = {
 	...adSchema.COMPONENTS,
 	...searchConsoleSchema.COMPONENTS,
 	...bingSchema.COMPONENTS,
+	...indexNowSchema.COMPONENTS,
 	...routerSchema.COMPONENTS,
 	...adConversionSchema.COMPONENTS,
 	Error: schema.ErrorBody,
@@ -3467,6 +3469,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	// Search Console: its properties connected, tested and read (§5.72).
 	...searchConsoleSchema.searchDocs({ answer, body, failures }),
 	...bingSchema.bingDocs({ answer, body, failures }),
+	...indexNowSchema.indexNowDocs({ answer, failures }),
 	// Routers: made, changed, simulated, and their lift by route (§5.62).
 	...routerSchema.routerDocs({ answer, body, failures, query, id: ID }),
 	// Conversions to ad platforms: a conversions destination checked (§5.63).

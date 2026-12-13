@@ -5,10 +5,17 @@
  * it rotates through with when each was last fetched, its runs, and the
  * tables it made; and for URL Inspection, each URL's own findings at its
  * latest fetch and when Google was last asked about it, with the findings
- * it had then. Nothing here names a visitor.
+ * it had then; and for IndexNow, the day it was taken as on, the URLs
+ * waiting to be posted, and its posts. Nothing here names a visitor.
  */
 
 import type { Sql } from "../store.ts";
+import {
+	INDEXNOW_PENDING_DAYS,
+	INDEXNOW_POSTS_KEPT,
+	type IndexNowPost,
+	lastmodMoved,
+} from "./indexnow.ts";
 import type { AuditTableKind } from "./tables.ts";
 import { AUDIT_URLS_KEPT, type AuditConfig, type AuditRun, type AuditUrl } from "./types.ts";
 
@@ -58,6 +65,16 @@ export class AuditState {
 			inspected_at INTEGER NOT NULL,
 			kinds TEXT NOT NULL
 		)`);
+		sql.exec(`CREATE TABLE IF NOT EXISTS audit_indexnow_pending (
+			url TEXT PRIMARY KEY,
+			host TEXT NOT NULL,
+			since INTEGER NOT NULL
+		)`);
+		sql.exec(`CREATE TABLE IF NOT EXISTS audit_indexnow_posts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			at INTEGER NOT NULL,
+			record TEXT NOT NULL
+		)`);
 	}
 
 	// ---- What it reads ------------------------------------------------------------
@@ -93,9 +110,14 @@ export class AuditState {
 	 * The URLs a run's sitemaps listed, kept as listed on `day`: a new one
 	 * from now, one kept its sitemap and `lastmod` brought up to date. Past
 	 * `AUDIT_URLS_KEPT`, a new one is not kept. URLs no sitemap listed for
-	 * 30 days are forgotten. The number kept new.
+	 * 30 days are forgotten. The URLs kept new, and those whose `lastmod`
+	 * moved (`lastmodMoved`).
 	 */
-	list(urls: readonly AuditUrl[], day: string, now: number): number {
+	list(
+		urls: readonly AuditUrl[],
+		day: string,
+		now: number,
+	): { added: AuditUrl[]; moved: AuditUrl[] } {
 		this.sql.exec(
 			"DELETE FROM audit_urls WHERE listed_day < ?",
 			new Date(Date.parse(`${day}T00:00:00Z`) - AUDIT_URL_FORGOTTEN_DAYS * DAY)
@@ -103,12 +125,14 @@ export class AuditState {
 				.slice(0, 10),
 		);
 		let room = AUDIT_URLS_KEPT - this.urlCount();
-		let added = 0;
+		const added: AuditUrl[] = [];
+		const moved: AuditUrl[] = [];
 		for (const one of urls) {
 			const kept = this.sql
-				.exec<{ n: number }>("SELECT count(*) AS n FROM audit_urls WHERE url = ?", one.url)
-				.toArray()[0]?.n;
+				.exec<{ lastmod: string | null }>("SELECT lastmod FROM audit_urls WHERE url = ?", one.url)
+				.toArray()[0];
 			if (kept) {
+				if (lastmodMoved(kept.lastmod ?? null, one.lastmod)) moved.push(one);
 				this.sql.exec(
 					"UPDATE audit_urls SET host = ?, sitemap = ?, lastmod = ?, listed_day = ? WHERE url = ?",
 					one.host,
@@ -130,9 +154,9 @@ export class AuditState {
 				day,
 			);
 			room -= 1;
-			added += 1;
+			added.push(one);
 		}
-		return added;
+		return { added, moved };
 	}
 
 	/**
@@ -261,6 +285,102 @@ export class AuditState {
 	forgetInspections(before: number): void {
 		this.sql.exec("DELETE FROM audit_url_findings WHERE url NOT IN (SELECT url FROM audit_urls)");
 		this.sql.exec("DELETE FROM audit_inspected WHERE inspected_at < ?", before);
+	}
+
+	// ---- IndexNow ------------------------------------------------------------------------
+
+	/** The key IndexNow was taken as on with, and the day it was: null while it is off. */
+	indexNowBaseline(): { key: string; day: string } | null {
+		const row = this.sql
+			.exec<{ record: string }>("SELECT record FROM audit_config WHERE key = 'indexnow'")
+			.toArray()[0];
+		return row ? (JSON.parse(row.record) as { key: string; day: string }) : null;
+	}
+
+	/** IndexNow taken as on from `day` with `key`, nothing waiting; or, given null, off, nothing waiting. */
+	putIndexNowBaseline(baseline: { key: string; day: string } | null): void {
+		this.sql.exec("DELETE FROM audit_indexnow_pending");
+		if (!baseline) {
+			this.sql.exec("DELETE FROM audit_config WHERE key = 'indexnow'");
+			return;
+		}
+		this.sql.exec(
+			"INSERT INTO audit_config (key, record) VALUES ('indexnow', ?) ON CONFLICT (key) DO UPDATE SET record = excluded.record",
+			JSON.stringify(baseline),
+		);
+	}
+
+	/**
+	 * URLs to post, each kept once from when it first waited; those no
+	 * sitemap lists any more, and those waiting past `INDEXNOW_PENDING_DAYS`,
+	 * dropped. The number waiting.
+	 */
+	putPending(urls: readonly AuditUrl[], now: number): number {
+		for (const one of urls)
+			this.sql.exec(
+				"INSERT INTO audit_indexnow_pending (url, host, since) VALUES (?, ?, ?) ON CONFLICT (url) DO NOTHING",
+				one.url,
+				one.host,
+				now,
+			);
+		this.sql.exec(
+			"DELETE FROM audit_indexnow_pending WHERE url NOT IN (SELECT url FROM audit_urls) OR since < ?",
+			now - INDEXNOW_PENDING_DAYS * DAY,
+		);
+		return this.pendingCount();
+	}
+
+	pendingCount(): number {
+		return (
+			this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM audit_indexnow_pending").toArray()[0]
+				?.n ?? 0
+		);
+	}
+
+	/** Each host's URLs waiting, the longest waiting first, `perHost` a host at most. */
+	pendingByHost(perHost: number): Array<{ host: string; urls: string[] }> {
+		const hosts = new Map<string, string[]>();
+		for (const row of this.sql
+			.exec<{ url: string; host: string }>(
+				"SELECT url, host FROM audit_indexnow_pending ORDER BY host, since, url",
+			)
+			.toArray()) {
+			const urls = hosts.get(row.host) ?? [];
+			if (urls.length < perHost) urls.push(row.url);
+			hosts.set(row.host, urls);
+		}
+		return [...hosts].map(([host, urls]) => ({ host, urls }));
+	}
+
+	/** URLs no longer waiting: posted, or refused for good. */
+	dropPending(urls: readonly string[]): void {
+		for (const url of urls) this.sql.exec("DELETE FROM audit_indexnow_pending WHERE url = ?", url);
+	}
+
+	/** A post kept, the oldest past `INDEXNOW_POSTS_KEPT` forgotten. */
+	putPost(post: IndexNowPost): void {
+		this.sql.exec(
+			"INSERT INTO audit_indexnow_posts (at, record) VALUES (?, ?)",
+			post.at,
+			JSON.stringify(post),
+		);
+		this.sql.exec(
+			`DELETE FROM audit_indexnow_posts WHERE id NOT IN (
+				SELECT id FROM audit_indexnow_posts ORDER BY at DESC, id DESC LIMIT ?
+			)`,
+			INDEXNOW_POSTS_KEPT,
+		);
+	}
+
+	/** The posts kept, the latest first. */
+	posts(limit = 20): IndexNowPost[] {
+		return this.sql
+			.exec<{ record: string }>(
+				"SELECT record FROM audit_indexnow_posts ORDER BY at DESC, id DESC LIMIT ?",
+				limit,
+			)
+			.toArray()
+			.map((row) => JSON.parse(row.record) as IndexNowPost);
 	}
 
 	// ---- Runs ------------------------------------------------------------------------

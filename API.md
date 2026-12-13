@@ -152,6 +152,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/search_console`, `POST /v0/search_console` | `project:read`; `project:write` to connect, never the agent template | A project's Search Console properties, connected with the customer's own service account, tested with `GET /sites`, sealed and never said back, read daily into SQL's `search_analytics_*`, `search_ai_*` and `search_sitemaps` tables (§5.72) **[built]** |
 | | `GET /v0/search_console/{id}`, `PATCH /v0/search_console/{id}`, `DELETE /v0/search_console/{id}` | `project:read`; `project:write` to change or disconnect | A property and its runs; its search types, pause, a new key; disconnected with its tables kept (§5.72) **[built]** |
 | | `POST /v0/search_console/{id}/test`, `POST /v0/search_console/{id}/sync` | `project:write` | `GET /sites` again, each setup problem said as what to do; a read now (§5.72) **[built]** |
+| | `GET /v0/indexnow` | `project:read` | A project's IndexNow, turned on by its `indexnow` setting: its key, the key files its site serves, the URLs waiting, and the daily site audit's last posts (§5.72) **[built]** |
 | | `GET /v0/bing_webmaster`, `POST /v0/bing_webmaster` | `project:read`; `project:write` to connect, never the agent template | A project's Bing Webmaster Tools API keys, tested with `GetUserSites`, sealed and never said back, read weekly into SQL's `bing_*` tables (§5.72) **[built]** |
 | | `GET /v0/bing_webmaster/{id}`, `PATCH /v0/bing_webmaster/{id}`, `DELETE /v0/bing_webmaster/{id}` | `project:read`; `project:write` to change or disconnect | A key and its runs; its sites, pause, a new key; disconnected with its tables kept (§5.72) **[built]** |
 | | `POST /v0/bing_webmaster/{id}/test`, `POST /v0/bing_webmaster/{id}/sync` | `project:write` | `GetUserSites` again; a read now (§5.72) **[built]** |
@@ -4533,7 +4534,13 @@ from). An agent may set it;
 own, since 2026-12-13, a whole number 0 to 2,000, 100 until set: how many
 URLs the daily site audit asks Search Console's URL Inspection about a
 day, where a connected property covers them, 0 for none (§5.72); anyone
-with `project:write` sets it. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And `attribution`, Plovent's own: what an `attribution` question reads where it says nothing (§5.70), `window_days`, a whole number 1 to 90, 90 until set, how long before a conversion a session can be credited for it, where PostHog's team keeps `attribution_window_days` within the same bounds and defaults; and `model`, `last_touch` until set, one of `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based`, the model its rows are ordered by. Each of the two replaces its own when sent; they change only what a question that names neither reads, so anyone with `project:write` sets them. And `links`, Plovent's own, the project's campaign links' (§5.71): `site_path`, null until set, the path the site's own Worker serves links under, such as `/go` (it starts with `/`, is not the root, holds no `?` or `#`, and is not under `/_p`; a slash after it is dropped), with which a link's `short_urls` are made on the project's own hosts; `former_site_paths`, 20 at most, the paths the site served them under before, to which the path that `site_path` is changed from is added, once, and from which the new one is taken; and `agent_hosts`, 50 at most, empty until set, the hosts a limited credential's link may lead to beside the project's own, each a host name kept in lower case (`apps.apple.com`) or `*.` and a host name for every name under it and never the bare name (`*.partner.com`): a scheme, a port, a path, an address or `*` alone is 400 at its place (`links.agent_hosts[1]`). Each of the three replaces its own when sent. A limited credential may not change them (403 `agent_no_limits`, `attr` `links`): one that listed a host would lead its links where it likes. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And `consent_before_answer`, Plovent's own, since 2026-12-12, `hash` until set: how a visitor who must be asked and has not answered is counted, and what is kept of their events: `hash`, as PostHog's cookieless mode counts everyone, in every country, by the daily hash of their whole address and browser, their events kept as sent but for what was hashed; or `by_country`, by each country's regulators' reading, which alone reads `consent_strict_countries`, `consent_strict_counting`, `consent_hash_countries` and `consent_cookie_countries`: under `hash` each of the four is kept as set and does nothing (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+with `project:write` sets it. And `indexnow`, Plovent's own, since
+2026-12-13, off until set: whether the daily site audit posts the sitemap
+URLs it finds new or changed to IndexNow, and the site's `@plovent/worker`
+serves the key file (§5.72); set true, the project's key is made once, 32
+lowercase hex characters, and answered beside it as `indexnow_key`, to read
+and never to set, kept off and on again so the key file stays the same;
+anyone with `project:write` sets it. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And `attribution`, Plovent's own: what an `attribution` question reads where it says nothing (§5.70), `window_days`, a whole number 1 to 90, 90 until set, how long before a conversion a session can be credited for it, where PostHog's team keeps `attribution_window_days` within the same bounds and defaults; and `model`, `last_touch` until set, one of `first_touch`, `last_touch`, `linear`, `time_decay` and `position_based`, the model its rows are ordered by. Each of the two replaces its own when sent; they change only what a question that names neither reads, so anyone with `project:write` sets them. And `links`, Plovent's own, the project's campaign links' (§5.71): `site_path`, null until set, the path the site's own Worker serves links under, such as `/go` (it starts with `/`, is not the root, holds no `?` or `#`, and is not under `/_p`; a slash after it is dropped), with which a link's `short_urls` are made on the project's own hosts; `former_site_paths`, 20 at most, the paths the site served them under before, to which the path that `site_path` is changed from is added, once, and from which the new one is taken; and `agent_hosts`, 50 at most, empty until set, the hosts a limited credential's link may lead to beside the project's own, each a host name kept in lower case (`apps.apple.com`) or `*.` and a host name for every name under it and never the bare name (`*.partner.com`): a scheme, a port, a path, an address or `*` alone is 400 at its place (`links.agent_hosts[1]`). Each of the three replaces its own when sent. A limited credential may not change them (403 `agent_no_limits`, `attr` `links`): one that listed a host would lead its links where it likes. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And `consent_before_answer`, Plovent's own, since 2026-12-12, `hash` until set: how a visitor who must be asked and has not answered is counted, and what is kept of their events: `hash`, as PostHog's cookieless mode counts everyone, in every country, by the daily hash of their whole address and browser, their events kept as sent but for what was hashed; or `by_country`, by each country's regulators' reading, which alone reads `consent_strict_countries`, `consent_strict_counting`, `consent_hash_countries` and `consent_cookie_countries`: under `hash` each of the four is kept as set and does nothing (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -12899,7 +12906,9 @@ schema.
   of cookieless visitors; `timezone` and `weekStart`; `carryKey`, the
   project's carry key, where cookieless mode runs; `previewKey`, the
   project's preview key, which checks a preview link (below); `consent`,
-  its rule; `hasFeatureFlags`. No cohorts, tallies or people: a flag that names a
+  its rule; `hasFeatureFlags`; and, while the project sets `indexnow`
+  (§5.72), `indexnow: {key}`, its IndexNow key, which the site's
+  `@plovent/worker` answers `/<key>.txt` with. No cohorts, tallies or people: a flag that names a
   cohort, or a person property the page's request does not send, needs the
   stored person, and the site's server leaves it, and every flag depending
   on one, to the browser.
@@ -18552,7 +18561,7 @@ and nothing more, a refusal and a waiting approval said, the path and the
 option a site pastes, the hosts, and no entry where the deployment keeps
 no links.
 
-### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP, the daily site audit, the build's head check, Bing Webmaster Tools]**
+### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, AI Overviews, the app's pages, MCP, the daily site audit, the build's head check, Bing Webmaster Tools, IndexNow]**
 
 Search Console's clicks, impressions, CTR and positions, read daily into
 tables beside the site's own analytics. The data is about pages and
@@ -18922,8 +18931,8 @@ served (§5.46).
 same `AD_READS` Workflow (`source: "site_audit"`) once a UTC day from 04:00,
 so a deployment needs no new binding or class. A run silent six hours is
 failed as lost and the next day's starts. The run's steps are
-`start`, `sitemaps`, `pages N`, `inspection` and `inspect N` (below), and
-`finish`.
+`start`, `sitemaps`, `indexnow` (where the project sets `indexnow`: IndexNow
+below), `pages N`, `inspection` and `inspect N` (below), and `finish`.
 
 **The tables**, in the `warehouse` namespace and read by `/v0/sql` under
 these names: `site_audit_pages`, a row a URL fetched a day (`date`, `host`,
@@ -19232,6 +19241,91 @@ days ending on Bing's last, by page and day, a site refused, never saved);
 `packages/mcp/src/mcp.test.ts` for the tools;
 `apps/app/src/features/connections/connections.test.tsx` and
 `features/search/search.test.tsx` for the pages.
+
+#### IndexNow **[built]**
+
+IndexNow tells search engines that take it which of a site's pages changed,
+so they crawl those sooner: Bing, Yandex, Seznam, Naver, Yep and others,
+which share each post between them. **Google does not take IndexNow.**
+Where the site is on a Cloudflare zone, Cloudflare's Crawler Hints does the
+same from Cloudflare's side with one switch (Caching, Configuration), with
+nothing of Plovent's; the two may run together. Read against
+indexnow.org's documentation on 2026-12-13. Of pages, never of visitors.
+
+| Method and path | Needs | Does |
+| --- | --- | --- |
+| `PATCH /v0/project/settings` `{"indexnow": true}` | `project:write` | Turned on (§5.16): the key made the first time, kept after; off with `false` |
+| `GET /v0/indexnow` | `project:read` | `status` (`on`, `off`, `no_site_hosts`, `not_configured`) and `detail`; `indexnow`; `key`; `key_files`, the key's URL on each of the project's own hosts; `hosts`; `baseline_day`; `pending`, the URLs waiting; `last_post` and `posts`, the last 20, the latest first |
+
+**The key.** 32 lowercase hex characters a project, made by the deployment
+the first time `indexnow` is set and kept in the project's settings
+(`indexnow_key`, read only), so turning it off and on again keeps the same
+key file. It is public by design: IndexNow checks a post by fetching it.
+
+**The key file.** While the project sets `indexnow`, the local flags feed
+(§5.46) carries `indexnow: {key}`, and the site's `@plovent/worker` answers
+`GET` and `HEAD /<key>.txt` on any of the site's hosts with the key as
+`text/plain; charset=utf-8` (`X-Robots-Tag: noindex`, cached five minutes),
+in `handle` and in `serveForAgents` alike. It reads the feed for it where
+`localFlags` is off too, through the `Site` binding or with
+`PLOVENT_FLAGS_TOKEN`, as landing pages do, and on a cold isolate waits for
+the feed at most two seconds, on that path alone: a page never waits for
+it. Any other path, another key, and the same path while it is off are the
+site's own. A key at a host's root covers every URL of the host.
+
+**What is posted.** Each daily audit run, once its sitemaps are read, compares the
+URLs they list with those it kept: a URL new to the audit, or whose
+sitemap `lastmod` moved (both said, naming another time; one said for the
+first time or no longer said is no move), waits to be posted. The **first
+run with it on**, or with a new key, takes the sitemaps as they are and
+posts nothing, so turning it on never posts the whole site. Then, in a
+step of its own (`indexnow`), one post a host a run:
+`POST https://api.indexnow.org/indexnow`, JSON, `host`, `key`,
+`keyLocation` (`https://<host>/<key>.txt`) and `urlList`, up to 10,000 URLs
+of that host, the longest waiting first, the rest left for the next run.
+Only the project's own hosts are posted for, as only they are audited. A
+URL waits 30 days at most, and no longer once no sitemap lists it; turned
+off, nothing waits, and turned on again it starts from a new first run.
+
+**IndexNow's answers.** 200 is taken; 202 taken, the key checked next; 400
+(a bad request) and 422 (URLs not the host's, or a key not of the
+protocol's form) end the URLs' wait, as posting them again would not
+help; 403 (the key not valid: the key file not found, or not holding the
+key), 429 (too many posts, read as spam), any other status and no answer
+leave them for the next run. Each post is kept, the last 60: when, the
+run's day, the host, how many URLs, the status, `outcome` (`accepted`,
+`pending_key`, `bad_request`, `key_not_valid`, `unprocessable`,
+`too_many`, `failed`), what it means and what to do, the key file's URL
+and whether its URLs are posted again; the run's record says its own
+(`indexnow`: the baseline, the URLs changed, posted, and each host's
+outcome).
+
+**An older Worker.** A site whose `@plovent/worker` does not serve the key
+file yet, or cannot read the feed, answers its own 404 there: IndexNow
+refuses the posts 403, and the Connections page says the key file isn't
+reachable yet, with its URL to open. The URLs are posted again each run
+until it is, 30 days at most.
+
+**In the app.** The Connections page has an IndexNow section: a switch
+(`project:write`), the key files linked, since when it is on and what
+waits, and the last post with its outcome, a 403 said as the key file not
+reachable yet with the URL to check.
+
+**Not yet.** Posting a URL by hand; posting removed pages (a sitemap no
+longer listing one is not read as its removal); MCP tools.
+
+**Tests.** `packages/warehouse/src/audit/indexnow.test.ts` (the first run
+the baseline; then only URLs new or whose `lastmod` moved, one post a host,
+own hosts only; a 403 said with the key file's URL and its URLs posted again
+next run; 400 and 422 dropped, 429 kept; off posts nothing, and on again or
+a new key starts over; keys, `lastmod` and each status);
+`packages/flags/src/definitions.test.ts` (the feed carries the key while it
+is on, never off); `packages/worker/src/indexnow.test.ts` (the key file
+answered by `handle` and `serveForAgents`, waited for on a cold isolate;
+every other request the site's); `packages/api/src/indexnow.node.test.ts`
+(the key made once and kept; `GET /v0/indexnow`);
+`apps/app/src/features/connections/connections.test.tsx` (the switch, the
+key files, a 403 said).
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

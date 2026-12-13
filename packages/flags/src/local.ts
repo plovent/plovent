@@ -15,6 +15,9 @@
  * - **The project's preview key** (`previewKeyFor`), so the site's server
  *   checks a preview link's token itself (`preview.ts`).
  * - **Its consent rule** (`consentRuleOf`), and whether it has active flags.
+ * - **Its IndexNow key**, where the project turned IndexNow on (API.md
+ *   §5.72): the site's server answers `/<key>.txt` with it, as IndexNow's
+ *   search engines check a site's posts by.
  *
  * No cohorts, tallies or people. A flag that names a cohort, or reads a
  * person property the page's request does not send, needs the stored
@@ -28,6 +31,7 @@ import type { WeekStart } from "@plovent/query";
 import type { Definitions } from "./definitions.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { dependenciesOf } from "./config.ts";
+import { INDEXNOW_KEY } from "./indexnow.ts";
 import type { Runtime } from "./runtime.ts";
 import { answerFrom, type FlagsAsk } from "./serve.ts";
 import type { StoredFlag } from "./store.ts";
@@ -77,13 +81,31 @@ export interface LocalFeed {
 	consent: { required: boolean | string[]; unknown_country: boolean; visit?: string[] };
 	/** Whether some flag is active: remote config's `hasFeatureFlags`. */
 	hasFeatureFlags: boolean;
+	/**
+	 * The project's IndexNow key, 32 lowercase hex characters, where it set
+	 * `indexnow` (API.md §5.72): the site's server answers `/<key>.txt` with
+	 * it. Absent while IndexNow is off, and from a deployment before it.
+	 */
+	indexnow?: { key: string };
+}
+
+/** The feed's IndexNow key, where it carries one the deployment would make; null otherwise. */
+export function indexNowKeyOf(feed: Pick<LocalFeed, "indexnow"> | undefined): string | null {
+	const key = (feed?.indexnow as { key?: unknown } | undefined)?.key;
+	return typeof key === "string" && INDEXNOW_KEY.test(key) ? key : null;
 }
 
 /** The feed for a project, from the definitions `/flags` reads. */
 export function localFeed(
 	definitions: Pick<
 		Definitions,
-		"flags" | "groupTypes" | "cookielessExperiments" | "endedCuts" | "globalHoldout" | "bandits"
+		| "flags"
+		| "groupTypes"
+		| "cookielessExperiments"
+		| "endedCuts"
+		| "globalHoldout"
+		| "bandits"
+		| "indexNowKey"
 	>,
 	project: {
 		id: string;
@@ -114,6 +136,9 @@ export function localFeed(
 		...(project.previewKey ? { previewKey: project.previewKey } : {}),
 		consent: project.consent,
 		hasFeatureFlags: flags.some((flag) => flag.active),
+		...(definitions.indexNowKey && INDEXNOW_KEY.test(definitions.indexNowKey)
+			? { indexnow: { key: definitions.indexNowKey } }
+			: {}),
 	};
 }
 

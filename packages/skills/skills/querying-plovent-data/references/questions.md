@@ -376,6 +376,15 @@ failure or a timeout), `bing_robots_blocked` and `bing_malware`, of URLs on
 the project's hosts; `bing_issues` counts them. Bing's word is as of its
 last weekly read.
 
+Where the project sets `indexnow` (off unless set; `PATCH
+/v0/project/settings`), the same run posts the sitemap URLs it found new,
+or whose `lastmod` moved, to IndexNow (Bing, Yandex and others; never
+Google), the first run with it on posting nothing. `GET /v0/indexnow` says
+the key files the site serves, what waits, and the last posts: an
+`outcome` of `key_not_valid` (403) means the site isn't serving the key
+file yet, so give the person its `key_location` to open, not a verdict on
+the pages.
+
 ### Bing
 
 `bing_performance` reads Bing Webmaster Tools' figures for one `site` (the

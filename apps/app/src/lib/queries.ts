@@ -48,6 +48,7 @@ import {
 	listAdAccounts,
 	listSearchConnections,
 	listBingConnections,
+	indexNowState,
 	getSlotForm,
 	listSlotCatalogue,
 	listSlotDrafts,
@@ -523,6 +524,14 @@ export const bingConnections = (project: string) =>
 	queryOptions({
 		queryKey: ["bing-webmaster", project],
 		queryFn: ({ signal }) => listBingConnections(project, signal),
+		staleTime: 60_000,
+	});
+
+/** The project's IndexNow: its key files and last posts, or null where the deployment answers none. */
+export const indexNow = (project: string) =>
+	queryOptions({
+		queryKey: ["indexnow", project],
+		queryFn: ({ signal }) => indexNowState(project, signal),
 		staleTime: 60_000,
 	});
 

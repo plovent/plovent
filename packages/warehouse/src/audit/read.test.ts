@@ -197,6 +197,8 @@ function setup(
 				audits.inspected(run, step, urls, requests, problems),
 			finishRun: async (run, outcome) => audits.finishRun(run, outcome),
 			tablesMade: async (kinds) => audits.tablesMade(kinds),
+			indexNowPlan: async (run) => audits.indexNowPlan(run),
+			indexNowPosted: async (run, post) => audits.indexNowPosted(run, post),
 		},
 		fetch: fake.fetch,
 		now: () => now,

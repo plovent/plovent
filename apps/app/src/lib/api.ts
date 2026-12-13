@@ -123,6 +123,7 @@ import type {
 } from "@plovent/api/schema";
 import type { AdAccount } from "@plovent/api/ad-accounts";
 import type { COMPONENTS as BingSchemas } from "@plovent/api/bing-webmaster";
+import type { COMPONENTS as IndexNowSchemas } from "@plovent/api/indexnow";
 import type { COMPONENTS as SearchConsoleSchemas } from "@plovent/api/search-console";
 import type * as v from "valibot";
 
@@ -900,6 +901,17 @@ export const removeBingWebmaster = (project: string, bing: string) =>
 		project,
 		method: "DELETE",
 	});
+
+export type IndexNow = v.InferOutput<typeof IndexNowSchemas.IndexNowAnswer>;
+export type IndexNowPost = v.InferOutput<typeof IndexNowSchemas.IndexNowPost>;
+
+/** The project's IndexNow (API.md §5.72): its key files and the site audit's posts; null where the deployment answers none. */
+export const indexNowState = (project: string, signal?: AbortSignal) =>
+	unlessMissing(call<IndexNow>("/indexnow", { project, signal }));
+
+/** IndexNow turned on or off: its key made the first time, and kept. */
+export const changeIndexNow = (project: string, indexnow: boolean) =>
+	call<Settings>("/project/settings", { project, body: { indexnow }, method: "PATCH" });
 
 /** The project's ad accounts (API.md §5.64), listed only; null where the deployment keeps none. */
 export const listAdAccounts = async (project: string, signal?: AbortSignal) =>

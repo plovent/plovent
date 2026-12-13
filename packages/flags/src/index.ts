@@ -721,12 +721,14 @@ export {
 } from "./varianttriage.ts";
 export {
 	answerLocally,
+	indexNowKeyOf,
 	type LocalAnswer,
 	type LocalFeed,
 	LOCAL_FEED_VERSION,
 	localFeed,
 	readLocalFeed,
 } from "./local.ts";
+export { INDEXNOW_KEY } from "./indexnow.ts";
 export {
 	decodePreviewKey,
 	EDIT_PREFIX,

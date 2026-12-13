@@ -6659,6 +6659,12 @@ const SettingsFields = {
 			"The URLs the daily site audit asks Search Console's URL Inspection about a day, where a connected property covers them (§5.72): the pages with the most impressions over the last 28 days first, then those the audit found something of, then the sitemaps' other URLs; none asked again within seven days unless found something new of. 100 unless set, 0 for none, at most 2,000, Google's day for a property",
 		),
 	),
+	indexnow: v.pipe(
+		v.boolean(),
+		v.description(
+			"Whether the daily site audit posts to IndexNow the sitemap URLs it finds new, or whose `lastmod` moved, since its run before (§5.72), one post a host of the project's own, 10,000 URLs at most, and the site's `@plovent/worker` answers `/<indexnow_key>.txt` with the key, from the local flags feed. The first run with it on takes the sitemaps as they are and posts nothing. Bing, Yandex, Seznam, Naver, Yep and others take IndexNow; Google does not. Off unless set; set, the key is made once (`indexnow_key`) and kept, off or on",
+		),
+	),
 	autocapture_opt_out: v.pipe(
 		v.boolean(),
 		v.description(
@@ -7332,6 +7338,12 @@ export const AgentWritesChange = v.pipe(
 
 export const ProjectSettings = v.object({
 	...SettingsFields,
+	indexnow_key: v.pipe(
+		v.nullable(v.string()),
+		v.description(
+			"Read only: the project's IndexNow key, 32 lowercase hex characters, made the first time `indexnow` is set and kept after (§5.72); null before. Public by design: the site serves it at `/<key>.txt` on each of its hosts, where IndexNow's search engines check a post by it",
+		),
+	),
 	site_hosts_learned: v.pipe(
 		v.array(
 			v.object({
@@ -7461,6 +7473,7 @@ export const ProjectSettingsRequest = v.pipe(
 		site_hosts: v.optional(SettingsFields.site_hosts),
 		audit_pages_per_day: v.optional(SettingsFields.audit_pages_per_day),
 		inspect_per_day: v.optional(SettingsFields.inspect_per_day),
+		indexnow: v.optional(SettingsFields.indexnow),
 		autocapture_opt_out: v.optional(SettingsFields.autocapture_opt_out),
 		base_currency: v.optional(SettingsFields.base_currency),
 		revenue_analytics: v.optional(SettingsFields.revenue_analytics),

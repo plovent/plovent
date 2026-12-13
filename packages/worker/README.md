@@ -895,6 +895,22 @@ Set the project's `links.site_path` to the same path (`PATCH
 `links.former_site_paths`, which is the list to put in `former`. Off unless
 set.
 
+## IndexNow's key file
+
+Where the project turns IndexNow on (its `indexnow` setting, [API.md
+§5.72][api]), the deployment posts the site's changed sitemap pages to
+IndexNow each day, and search engines check each post by fetching the
+project's key from the site, at `https://<host>/<key>.txt`. The local flags
+feed carries the key while it is on, and both `handle` and `serveForAgents`
+answer `GET` and `HEAD /<key>.txt` with it as `text/plain`, on any host the
+Worker serves. Nothing to set: it reads the feed through the `Site`
+binding or with `PLOVENT_FLAGS_TOKEN`, as local flags do, even where
+`localFlags` is `false`, and on a cold isolate waits up to two seconds for
+it, on that path alone. Any other path, another key, and the same path
+while IndexNow is off are the site's own. A Worker without the feed serves
+no key file: IndexNow refuses the posts (403), and the app's Connections
+page says so with the URL to check.
+
 ## The Ray ID and the trace id
 
 `withRayTiming(request, response, traceId?)` appends `cf-ray;desc="<Ray ID>"`
@@ -936,6 +952,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `forms` | Forms posted to `/_p/f/<form>` (above): `{ turnstileSecret }`, else `env`'s `TURNSTILE_SECRET_KEY`. Default on; `false` turns it off |
 | `links` | Campaign links followed on the site's own address (above): `true` for `/go/<key>`, or `{ path, former }`. Default off |
 | `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, [API.md §5.46][api]). `false` to count none. On unless set, where there is a way to the deployment. A site with no such Worker, a static one's, is counted by Cloudflare instead, where its project names the host |
+| IndexNow's key file | No option: `/<key>.txt` answered with the project's IndexNow key while its `indexnow` setting is on, from the local flags feed (above) |
 | `crawls` | What search engines' crawlers were answered, counted at the deployment beside the pages served ([API.md §5.49][api], read back as `crawls`): each `GET` or `HEAD` by a crawler Cloudflare verified as a search engine's or an SEO tool's, or whose user agent names a search engine's (Googlebot, bingbot), with its status, a redirect's target (its path on the host, else its host) and, of an HTML page, whether it said noindex (`X-Robots-Tag`, a `robots` or the crawler's own meta tag) and its canonical (`self`, `none`, a path or a host), read by `HTMLRewriter` as the head streams past, the page neither held nor slowed. And each page not found (404 or 410) a person navigated to, with the referring page's path where it is the site's own, else its host, nothing of the person. Counted once: by `serveForAgents` where the fetch handler is wrapped, else by `handle`. `false` to count neither. On wherever `servedPages` is |
 
 Bundled into a Worker with everything it imports, the deployment's own flag
@@ -949,6 +966,9 @@ attributes, which take random ids only and never an email, the Ray ID and
 the bootstrap's request. `src/pageviews.test.ts` runs in Node too: which
 responses are page views, the cookieless `$pageview` sent for one, through
 a binding or with the proxy secret, and the page served whatever happens.
+`src/indexnow.test.ts` runs in Node: IndexNow's key file answered by
+`handle` and `serveForAgents`, waited for on a cold isolate, and every
+other request left to the site.
 `test/preview.test.ts` runs a preview link's pages in workerd: the link
 answered with its cookie and a redirect to the page without its token, the
 variant over the visitor's own, the bar, its headers, the next page by the

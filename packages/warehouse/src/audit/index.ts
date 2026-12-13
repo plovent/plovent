@@ -6,6 +6,7 @@ export * from "./sitemap.ts";
 export * from "./richresults.ts";
 export * from "./tables.ts";
 export * from "./findings.ts";
+export * from "./indexnow.ts";
 export * from "./state.ts";
 export * from "./object.ts";
 export * from "./read.ts";

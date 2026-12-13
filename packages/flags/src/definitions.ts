@@ -19,6 +19,7 @@ import { checkConfig } from "./config.ts";
 import type { FlagStore, StoredCohort, StoredFlag, StoredHogFunctionDoc } from "./store.ts";
 import type { ListedEvaluations } from "./evaluations.ts";
 import { sdkFeatures } from "./features.ts";
+import { INDEXNOW_KEY } from "./indexnow.ts";
 import { sdkSurveys, surveyFlagIds } from "./surveys.ts";
 import type { BanditScheduleOf } from "./bandit.ts";
 import type { CookielessTreatmentOf, GlobalHoldoutOf } from "./types.ts";
@@ -214,6 +215,12 @@ export interface Definitions {
 	evaluations?: ListedEvaluations;
 	/** The project's `agent_calls`; absent in a copy from before, for the defaults. */
 	agentCalls?: AgentCallsSettings;
+	/**
+	 * The project's IndexNow key while it sets `indexnow` (API.md §5.72),
+	 * which the local flags feed carries to the site's server; absent while
+	 * it is off.
+	 */
+	indexNowKey?: string;
 	revision: number;
 	/** When they were read from the object, epoch ms. */
 	read_at: number;
@@ -309,6 +316,11 @@ async function readDefinitions(
 		capturePerformance: listed.settings.capture_performance_opt_in === true,
 		...consentDefinitionsOf(listed.settings),
 		agentCalls: agentCallsSettingsOf(listed.settings.agent_calls),
+		...(listed.settings.indexnow === true &&
+		typeof listed.settings.indexnow_key === "string" &&
+		INDEXNOW_KEY.test(listed.settings.indexnow_key)
+			? { indexNowKey: listed.settings.indexnow_key }
+			: {}),
 		surveyFlags: listed.surveys.flatMap(surveyFlagIds),
 		earlyAccessFeatures: sdkFeatures(listed.features, listed.flags),
 		webExperiments: sdkWebExperiments(listed.webExperiments, listed.flags),

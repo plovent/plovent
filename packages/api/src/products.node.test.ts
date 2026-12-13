@@ -88,6 +88,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"search_console",
 	// Bing Webmaster Tools (§5.72): kept in the same object, read for the loop's pages.
 	"bing_webmaster",
+	// IndexNow (§5.72): the site audit's posts of the loop's pages, kept in the same object.
+	"indexnow",
 	// Campaign links (§5.71): where the loop's pages' visitors come by, read in attribution.
 	"links",
 	// The brand pack slot variants are held to (§5.53): the slots' own.

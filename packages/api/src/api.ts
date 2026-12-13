@@ -562,6 +562,7 @@ import { askEligible } from "./experiments.ts";
 import { journeySegmentFunnel } from "./journeys.ts";
 import { askExport, getExport } from "./exports.ts";
 import type { ModelPlanner } from "@plovent/warehouse";
+import { type IndexNowState, isIndexNowKey, newIndexNowKey } from "@plovent/warehouse/audit";
 import {
 	accessOf,
 	beyond,
@@ -616,6 +617,7 @@ import * as bingApi from "./bingwebmaster.ts";
 import { askBingPerformance } from "./bingperformance.ts";
 import * as searchConsoleApi from "./searchconsole.ts";
 import * as siteAuditApi from "./siteaudit.ts";
+import * as indexNowApi from "./indexnow.ts";
 import {
 	agentRequestsReaderOf,
 	crawlsReaderOf,
@@ -2334,6 +2336,15 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	removeSearchConsole: async (a) => searchConsoleApi.removeSearchConsole(searchAsked(a), a.id),
 	testSearchConsole: async (a) => searchConsoleApi.testSearchConsoleRoute(searchAsked(a), a.id),
 	syncSearchConsole: async (a) => searchConsoleApi.syncSearchConsole(searchAsked(a), a.id),
+	// IndexNow (§5.72): the `indexnow` setting's key files and the site audit's posts.
+	indexNow: async (a) =>
+		indexNowApi.indexNowRoute({
+			settings: async () => settingsOf(await flagsOf(a).projectSettings()),
+			setting: () => siteAuditApi.siteAuditSetting(flagsOf(a), a.env.CLOUDFLARE_HOSTS, a.now()),
+			state: a.options.siteAudit?.store.indexNow
+				? (a.options.siteAudit.store.indexNow as () => Promise<IndexNowState>)
+				: undefined,
+		}),
 	// Bing Webmaster Tools (§5.72): connected, changed, tested and read again by a person, never the agent template.
 	listBingWebmaster: async (a) => bingApi.listBingWebmaster(bingAsked(a)),
 	connectBingWebmaster: async (a) =>
@@ -4171,6 +4182,13 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 					}),
 				}
 			: {};
+		// IndexNow's key is made the first time it is turned on, and kept after: the site's key
+		// file stays the same, off and on again (§5.72).
+		const indexNowKept =
+			parsed.output.indexnow === true &&
+			!isIndexNowKey((await flagsOf(a).projectSettings()).indexnow_key)
+				? { indexnow_key: newIndexNowKey() }
+				: {};
 		const changed = await flagsOf(a).changeProjectSettings(
 			{
 				...change,
@@ -4180,6 +4198,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				...checksKept,
 				...attributionKept,
 				...linksKept,
+				...indexNowKept,
 			},
 			a.now(),
 		);
@@ -4209,6 +4228,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			parsed.output.consent_visit_countries !== undefined ||
 			parsed.output.consent_hash_countries !== undefined ||
 			parsed.output.consent_cookie_countries !== undefined ||
+			// The local flags feed carries the IndexNow key to the site's server while it is on.
+			parsed.output.indexnow !== undefined ||
 			changesReplay(parsed.output)
 		) {
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);

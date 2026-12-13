@@ -44,6 +44,7 @@ import {
 	type CloudflareLocation,
 	decodePreviewKey,
 	geoipProperties,
+	indexNowKeyOf,
 	isEditToken,
 	type LocalFeed,
 	PREVIEW_EXIT,
@@ -63,6 +64,7 @@ export { linksOfParam, ROUTE_LINKS_PARAM } from "@plovent/flags/portable";
 export type { BeforeAnswer, ConsentRule, CountingMode, LocalFeed, RequestPlace };
 export {
 	CLICK_ID_KINDS,
+	indexNowKeyOf,
 	isEditToken,
 	PREVIEW_EXIT,
 	PREVIEW_PARAMETER,

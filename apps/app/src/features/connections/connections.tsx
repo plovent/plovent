@@ -5,7 +5,8 @@
  * being read, connected here with the service account's JSON key, pasted or
  * picked as a file and never shown again; their search types changed, a read
  * started now, tested again, paused, or disconnected with their tables kept.
- * Bing Webmaster Tools' keys the same (`bing.tsx`). Ad accounts are listed:
+ * Bing Webmaster Tools' keys the same (`bing.tsx`). IndexNow turned on or
+ * off, its key files and the site audit's last post (`indexnow.tsx`). Ad accounts are listed:
  * they are connected with the API.
  */
 
@@ -45,6 +46,7 @@ import { adAccounts, searchConnections } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { formatSearchDay } from "../search/search.ts";
 import { BingWebmaster } from "./bing.tsx";
+import { IndexNow } from "./indexnow.tsx";
 
 const DOCS = "https://plovent.com/docs/search";
 
@@ -104,6 +106,11 @@ export function Connections() {
 				<Card title="Bing Webmaster Tools" wide>
 					<Asked fallback={<Placeholder height="list" />}>
 						<BingWebmaster />
+					</Asked>
+				</Card>
+				<Card title="IndexNow" wide>
+					<Asked fallback={<Placeholder height="list" />}>
+						<IndexNow />
 					</Asked>
 				</Card>
 				<Card title="Ad accounts" wide>

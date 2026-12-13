@@ -118,6 +118,8 @@ export const APP_READS: readonly AppCall[] = [
 	// The project's Search Console properties, Bing Webmaster Tools keys and ad accounts, the
 	// Connections page's (§5.72, §5.64).
 	{ method: "GET", path: /^\/(search_console|bing_webmaster|ad_accounts)$/ },
+	// The project's IndexNow: its key files and the site audit's posts, the Connections page's (§5.72).
+	{ method: "GET", path: /^\/indexnow$/ },
 ];
 
 /**
@@ -190,11 +192,12 @@ export const APP_CHANGES: readonly AppChange[] = [
 	{ method: "POST", path: /^\/persons\/erase$/, fields: ["distinct_id"] },
 	// Local development counted or left out (§5.16), with `project:write`: the test account filters,
 	// and with full access where the campaign links answer on the site and where agents may link
-	// (§5.71); never the rest of the settings.
+	// (§5.71), and IndexNow turned on or off on the Connections page (§5.72); never the rest of the
+	// settings.
 	{
 		method: "PATCH",
 		path: /^\/project\/settings$/,
-		fields: ["test_account_filters", "test_account_filters_default_checked", "links"],
+		fields: ["test_account_filters", "test_account_filters_default_checked", "links", "indexnow"],
 	},
 	// A Search Console property connected with its service account's key, its search types
 	// changed, paused, given a new key, tested, read now or disconnected (§5.72), with

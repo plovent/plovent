@@ -14,6 +14,14 @@
  * audit found something of at their latest fetch, then the other sitemap
  * URLs, those never inspected first. A URL inspected in the last seven days
  * is not asked again unless it has a finding it did not have then.
+ *
+ * **IndexNow.** Where the project sets `indexnow`, the sitemap URLs a run
+ * finds new, or whose `lastmod` moved, wait to be posted (`indexnow.ts`).
+ * The first run with it on, or with a new key, takes the sitemaps as they
+ * are and posts nothing: what was there before is not news. A post taken,
+ * or refused for good, ends its URLs' wait; one refused for now (the key
+ * file not reachable, too many posts, no answer) leaves them for the next
+ * run. Turned off, nothing waits, and turned on again it starts over.
  */
 
 import { RUN_LOST_MS } from "../ads/state.ts";
@@ -22,6 +30,15 @@ import { propertyCoversUrl } from "../search/property.ts";
 import { SearchState } from "../search/state.ts";
 import type { SearchConnection } from "../search/types.ts";
 import type { Sql } from "../store.ts";
+import {
+	type IndexNowPlan,
+	type IndexNowPost,
+	type IndexNowState,
+	INDEXNOW_URLS_PER_POST,
+	indexNowKeyLocation,
+	indexNowOutcomeOf,
+	isIndexNowKey,
+} from "./indexnow.ts";
 import { AuditState } from "./state.ts";
 import type { AuditTableKind } from "./tables.ts";
 import {
@@ -116,6 +133,8 @@ export class SiteAudits {
 			pages_per_day: config.pages_per_day,
 			inspect_per_day: inspectPerDayOf(config.inspect_per_day),
 			inspection: null,
+			indexnow_key: isIndexNowKey(config.indexnow?.key) ? config.indexnow.key : null,
+			indexnow: null,
 			status: "running",
 			started_at: now,
 			finished_at: null,
@@ -176,10 +195,23 @@ export class SiteAudits {
 		const run = this.state.run(runId);
 		if (!run || run.status !== "running") return [];
 		const now = this.now();
-		this.state.list(listed.urls, run.day, now);
+		const changes = this.state.list(listed.urls, run.day, now);
 		const turn = this.state.turn(run.day, run.pages_per_day);
+		const key = run.indexnow_key ?? null;
+		let indexnow: AuditRun["indexnow"] = null;
+		if (!key) this.state.putIndexNowBaseline(null);
+		else if (this.state.indexNowBaseline()?.key !== key) {
+			// The first run with it on: the sitemaps as they are, nothing posted.
+			this.state.putIndexNowBaseline({ key, day: run.day });
+			indexnow = { baseline: true, changed: 0, posted: 0, posts: [] };
+		} else {
+			const changed = [...changes.added, ...changes.moved];
+			this.state.putPending(changed, now);
+			indexnow = { baseline: false, changed: changed.length, posted: 0, posts: [] };
+		}
 		this.state.putRun({
 			...run,
+			indexnow,
 			read: listed.read,
 			off_host: listed.off_host,
 			planned: turn.length,
@@ -227,6 +259,76 @@ export class SiteAudits {
 
 	tablesMade(kinds: readonly AuditTableKind[]): void {
 		this.state.markTables(kinds, this.now());
+	}
+
+	// ---- IndexNow ------------------------------------------------------------------------
+
+	/** What the run posts to IndexNow: each host's URLs waiting, one post's worth; none where it is off or the baseline. */
+	indexNowPlan(runId: string): IndexNowPlan | null {
+		const run = this.state.run(runId);
+		if (!run || run.status !== "running" || !run.indexnow_key || !run.indexnow) return null;
+		if (run.indexnow.baseline) return null;
+		if (this.state.indexNowBaseline()?.key !== run.indexnow_key) return null;
+		const hosts = new Set(run.hosts);
+		// One post a host a run: a host posted already (a step tried again) waits for the next.
+		for (const one of run.indexnow.posts) hosts.delete(one.host);
+		const posts = this.state
+			.pendingByHost(INDEXNOW_URLS_PER_POST)
+			.filter((one) => hosts.has(one.host) && one.urls.length > 0);
+		return posts.length > 0 ? { key: run.indexnow_key, hosts: posts } : null;
+	}
+
+	/**
+	 * A host's post answered: kept, its URLs no longer waiting where it was
+	 * taken or refused for good, the run's record added to. A host posted
+	 * already this run is not posted again (a step tried again).
+	 */
+	indexNowPosted(
+		runId: string,
+		post: { host: string; urls: string[]; status: number | null },
+	): IndexNowPost | null {
+		const run = this.state.run(runId);
+		if (!run || !run.indexnow_key || !run.indexnow) return null;
+		if (run.indexnow.posts.some((one) => one.host === post.host)) return null;
+		const location = indexNowKeyLocation(post.host, run.indexnow_key);
+		const said = indexNowOutcomeOf(post.status, location);
+		const kept: IndexNowPost = {
+			at: this.now(),
+			day: run.day,
+			run: run.id,
+			host: post.host,
+			count: post.urls.length,
+			status: post.status,
+			outcome: said.outcome,
+			message: said.message,
+			key_location: location,
+			retried: said.retried,
+		};
+		this.state.putPost(kept);
+		if (!said.retried) this.state.dropPending(post.urls);
+		this.state.putRun({
+			...run,
+			indexnow: {
+				...run.indexnow,
+				posted:
+					run.indexnow.posted +
+					(said.outcome === "accepted" || said.outcome === "pending_key" ? post.urls.length : 0),
+				posts: [
+					...run.indexnow.posts,
+					{ host: post.host, count: post.urls.length, status: post.status, outcome: said.outcome },
+				],
+			},
+		});
+		return kept;
+	}
+
+	/** The project's IndexNow as kept: since when, what waits, its posts, the latest first. */
+	indexNow(limit = 20): IndexNowState {
+		return {
+			baseline_day: this.state.indexNowBaseline()?.day ?? null,
+			pending: this.state.pendingCount(),
+			posts: this.state.posts(limit),
+		};
 	}
 
 	// ---- URL Inspection ------------------------------------------------------------

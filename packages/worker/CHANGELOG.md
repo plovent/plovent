@@ -14,6 +14,13 @@
   person is sent.
 - **`crawls: false`** counts neither; on wherever `servedPages` is. Needs a deployment that takes
   the `crawl` and `missing` counts: an older one refuses them, and the Worker drops the refusal.
+- **IndexNow's key file:** where the project sets `indexnow`, `GET` and `HEAD /<key>.txt` are
+  answered with its IndexNow key as plain text, from the local flags feed (read for it where
+  `localFlags` is off too, and waited for up to two seconds on a cold isolate, on that path
+  alone), in `handle` and `serveForAgents` alike, so search engines can check the deployment's
+  posts of the site's changed pages. Any other path, and the path while IndexNow is off, is the
+  site's own. Needs a deployment whose feed carries the key; an older one carries none, and
+  nothing changes.
 
 ## 0.2.1
 

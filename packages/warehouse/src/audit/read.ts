@@ -9,11 +9,14 @@
  *    indexes walked, 50 sitemaps a run at most, written to
  *    `site_audit_sitemaps`; the URLs listed told to the object, which keeps
  *    them and answers the day's turn, those never fetched first;
- * 3. **pages**, 20 a step, one at a time: each fetched as `PloventAudit`
+ * 3. **indexnow**, where the project sets `indexnow` (`indexnow.ts`): the
+ *    sitemap URLs found new or with a `lastmod` moved since the run before
+ *    posted to IndexNow, one post a host, its answer told to the object;
+ * 4. **pages**, 20 a step, one at a time: each fetched as `PloventAudit`
  *    (never as Googlebot), redirects followed and each hop kept, unless
  *    `robots.txt` keeps the audit out; read as `seocheck`'s pages are;
  *    written to `site_audit_pages`, the URL's row of the day replaced;
- * 4. **finish**: the outcome told to the object.
+ * 5. **finish**: the outcome told to the object.
  *
  * Only the project's own hosts are fetched (`refusalOf`), a sitemap URL on
  * any other left unfetched and counted. A further step between the pages
@@ -37,6 +40,7 @@ import {
 	type SiteFetcher,
 } from "./fetch.ts";
 import { auditFindings, auditPageRowOf } from "./findings.ts";
+import { type IndexNowPlan, postIndexNow } from "./indexnow.ts";
 import type { AuditListed } from "./object.ts";
 import { readPage } from "./page.ts";
 import { parseRobots, type Robots, robotsAllows } from "./robots.ts";
@@ -93,6 +97,13 @@ export interface AuditReadObject {
 	finishRun(run: string, outcome: AuditRunOutcome): Promise<unknown>;
 	/** Tables the run made or wrote: SQL may read them from now on. */
 	tablesMade(kinds: AuditTableKind[]): Promise<unknown>;
+	/** What the run posts to IndexNow; null where nothing is. */
+	indexNowPlan(run: string): Promise<IndexNowPlan | null>;
+	/** A host's IndexNow post answered. */
+	indexNowPosted(
+		run: string,
+		post: { host: string; urls: string[]; status: number | null },
+	): Promise<unknown>;
 }
 
 export interface AuditReadDeps {
@@ -421,6 +432,17 @@ export async function runSiteAudit(
 	});
 	made.add("sitemaps");
 	requests += discovered.requests;
+
+	// IndexNow, where the project sets it: what changed in the sitemaps, one post a host.
+	await steps.do("indexnow", async () => {
+		const plan = await deps.object.indexNowPlan(run.id);
+		if (!plan) return 0;
+		for (const one of plan.hosts) {
+			const status = await postIndexNow(deps.fetch, plan.key, one.host, one.urls);
+			await deps.object.indexNowPosted(run.id, { host: one.host, urls: one.urls, status });
+		}
+		return plan.hosts.length;
+	});
 
 	const turn = discovered.turn;
 	for (let step = 0; step * AUDIT_PAGES_PER_STEP < turn.length; step++) {

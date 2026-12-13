@@ -156,6 +156,8 @@ describe("the project's settings", () => {
 				site_hosts: [],
 				audit_pages_per_day: 200,
 				inspect_per_day: 100,
+				indexnow: false,
+				indexnow_key: null,
 				// What its site's own server vouched for, and what the deployment acts on: none yet.
 				site_hosts_learned: [],
 				site_hosts_trusted: { source: null, hosts: [] },
@@ -197,6 +199,8 @@ describe("the project's settings", () => {
 			site_hosts: [],
 			audit_pages_per_day: 200,
 			inspect_per_day: 100,
+			indexnow: false,
+			indexnow_key: null,
 			site_hosts_learned: [],
 			site_hosts_trusted: { source: null, hosts: [] },
 			autocapture_opt_out: false,
@@ -248,6 +252,8 @@ describe("the project's settings", () => {
 			site_hosts: ["www.example.com", "shop.example.com"],
 			audit_pages_per_day: 500,
 			inspect_per_day: 0,
+			indexnow: false,
+			indexnow_key: null,
 			// Read only beside it: nothing its site's server vouched for, and the setting's own acted on.
 			site_hosts_learned: [],
 			site_hosts_trusted: {

@@ -758,6 +758,19 @@ export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
 	async auditTablesMade(project: string, kinds: AuditTableKind[]) {
 		this.audits(project).tablesMade(kinds);
 	}
+	async auditIndexNowPlan(project: string, runId: string) {
+		return this.audits(project).indexNowPlan(runId);
+	}
+	async auditIndexNowPosted(
+		project: string,
+		runId: string,
+		post: { host: string; urls: string[]; status: number | null },
+	) {
+		return this.audits(project).indexNowPosted(runId, post);
+	}
+	async auditIndexNow(project: string, limit?: number) {
+		return this.audits(project).indexNow(limit);
+	}
 }
 
 const answered = <T>(call: unknown) => call as Promise<T>;

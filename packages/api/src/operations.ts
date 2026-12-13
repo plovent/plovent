@@ -1248,6 +1248,8 @@ export const OPERATIONS = [
 		path: "/v0/search_console/{id}/sync",
 		needs: "project:write",
 	},
+	// IndexNow (§5.72): turned on by the `indexnow` setting; this says its key files and posts.
+	{ id: "indexNow", method: "GET", path: "/v0/indexnow", needs: "project:read" },
 	// Bing Webmaster Tools (§5.72): an API key is a project secret, `project:write` to give, never an
 	// agent's (its handlers refuse the agent template whatever it holds).
 	{ id: "listBingWebmaster", method: "GET", path: "/v0/bing_webmaster", needs: "project:read" },

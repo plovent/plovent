@@ -6,6 +6,7 @@
  */
 
 import type { AdReadParams, SetupProblem } from "../ads/types.ts";
+import type { AuditIndexNow } from "./indexnow.ts";
 
 /** The audit's user agent: who it is and where that is said. */
 export const AUDIT_AGENT = "PloventAudit/1.0 (+https://plovent.com/docs/search#audit)";
@@ -53,6 +54,8 @@ export interface AuditConfig {
 	pages_per_day: number;
 	/** URLs asked of URL Inspection a day, where a Search Console property covers them; 100 unless said. */
 	inspect_per_day?: number;
+	/** The project's IndexNow key, where it set `indexnow`: changed sitemap URLs are posted. */
+	indexnow?: { key: string } | null;
 }
 
 export type AuditRunStatus = "running" | "completed" | "failed";
@@ -109,6 +112,10 @@ export interface AuditRun {
 	inspect_per_day?: number;
 	/** Its URL Inspection, once planned; null where no Search Console property covers the site. */
 	inspection?: AuditInspection | null;
+	/** The IndexNow key it posts with, where the project set `indexnow`; absent or null where it did not. */
+	indexnow_key?: string | null;
+	/** Its IndexNow, once its sitemaps are read; null where the project did not set `indexnow`. */
+	indexnow?: AuditIndexNow | null;
 	error: SetupProblem | null;
 }
 

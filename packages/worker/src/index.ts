@@ -124,6 +124,11 @@
  *   title, the referrer, campaign and browser. The beacon's own events
  *   (`capture`, a click's `data-plovent-event`) are recorded the same way,
  *   whichever records the views.
+ * - **IndexNow's key file.** Where the project sets `indexnow` (API.md
+ *   §5.72), `GET /<key>.txt` is answered with its key, from the local flags
+ *   feed, as IndexNow's search engines check the deployment's posts of the
+ *   site's changed pages by (`indexNowKeyFile`); any other path, and the
+ *   same path while it is off, is the site's own.
  *
  * `handle(request, next, options)` does all of it around a handler, as
  * `@plovent/astro`'s middleware and `@plovent/vite/tanstack-start`'s do; each
@@ -170,6 +175,7 @@ import {
 	cookielessIdOf,
 	countingOf,
 	isBotRequest,
+	indexNowKeyOf,
 	isEditToken,
 	linksOfParam,
 	type LocalFeed,
@@ -1377,6 +1383,47 @@ async function followedLink(
 	return new Response(null, {
 		status: 302,
 		headers: { location: landing, "cache-control": "no-store" },
+	});
+}
+
+/** A path IndexNow's key file could be at: the deployment's keys are 32 lowercase hex characters. */
+const INDEXNOW_KEY_PATH = /^\/([0-9a-f]{32})\.txt$/u;
+
+/**
+ * IndexNow's key file (API.md §5.72): `GET` or `HEAD /<key>.txt`, where the
+ * project sets `indexnow` and `<key>` is its key, answered with the key as
+ * UTF-8 plain text, which is what IndexNow's search engines check a post by
+ * (indexnow.org's documentation, read 2026-12-13). The key is the local
+ * flags feed's, read where local flags are off too, as landing pages read
+ * it; before it is had, waited for at most `PREVIEW_FEED_WAIT_MS`, on that
+ * one path alone. Undefined for anything else, the site's own then: any
+ * other path, a key not the project's, IndexNow off, and a Worker that
+ * cannot read the feed (no `Site` binding, no `PLOVENT_FLAGS_TOKEN`), whose
+ * deployment's posts IndexNow then refuses 403, said on the Connections page.
+ */
+async function indexNowKeyFile(
+	request: Request,
+	given: WorkerOptions,
+): Promise<Response | undefined> {
+	if (request.method !== "GET" && request.method !== "HEAD") return undefined;
+	const asked = INDEXNOW_KEY_PATH.exec(new URL(request.url).pathname)?.[1];
+	if (!asked || !given.host) return undefined;
+	let options = given;
+	let bound = false;
+	try {
+		bound = await boundTo(given);
+		options = { ...given, fetch: await deploymentFetch(given) };
+	} catch {
+		// the internet, then
+	}
+	const feed = await waitedFeed({ ...options, localFlags: true }, bound);
+	if (indexNowKeyOf(feed) !== asked) return undefined;
+	return new Response(request.method === "HEAD" ? null : asked, {
+		headers: {
+			"content-type": "text/plain; charset=utf-8",
+			"cache-control": "public, max-age=300",
+			"x-robots-tag": "noindex",
+		},
 	});
 }
 
@@ -3799,6 +3846,15 @@ async function keepWhole(
  * where the Worker may not read it, or it is not had in time.
  */
 async function previewFeed(options: WorkerOptions, bound: boolean): Promise<LocalFeed | undefined> {
+	return waitedFeed(options, bound);
+}
+
+/**
+ * The project's local flags feed: what is kept, else, before it is had,
+ * waited for at most `PREVIEW_FEED_WAIT_MS`. For a request worth the wait
+ * on a cold isolate (a preview link, IndexNow's key file), never a page.
+ */
+async function waitedFeed(options: WorkerOptions, bound: boolean): Promise<LocalFeed | undefined> {
 	const source = await feedSourceOf(options, bound);
 	if (!source) return undefined;
 	let kept = localFeedOf(options, source);
@@ -4080,6 +4136,9 @@ async function handlePage(
 	// A campaign link followed on the site's own address (§5.71): asked of the deployment, redirected.
 	const followed = await followedLink(request, given).catch(() => undefined);
 	if (followed) return followed;
+	// IndexNow's key file (§5.72), where the project sets it and the path is its key's.
+	const keyFile = await indexNowKeyFile(request, given).catch(() => undefined);
+	if (keyFile) return keyFile;
 	// The visitors' capture, where the site serves it: passed on, and nothing else done.
 	const captured = await proxyCapture(request, given).catch(() => undefined);
 	if (captured) return captured;
@@ -4613,6 +4672,9 @@ async function servedForAgents(
 	handler: (request: Request) => Response | Promise<Response>,
 	options: WorkerOptions,
 ): Promise<Response> {
+	// IndexNow's key file (§5.72): here, as the wrapper sees every request the Worker is asked.
+	const keyFile = await indexNowKeyFile(request, options).catch(() => undefined);
+	if (keyFile) return keyFile;
 	const settings = markdownSettingsOf(options.markdown);
 	const url = new URL(request.url);
 	// The site's tools for agents, where it offers them (`site-tools.ts`).

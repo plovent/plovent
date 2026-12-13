@@ -3,7 +3,7 @@ title: Search Console
 description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
 ---
 
-Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, your site's Worker records [what crawlers got](#crawlers), your build [checks each page's head](#build) before it ships, and [Bing Webmaster Tools](#bing) is read once a week beside Google.
+Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events. Plovent also [audits your site](#audit) once a day, the way Google would crawl it, your site's Worker records [what crawlers got](#crawlers), your build [checks each page's head](#build) before it ships, [Bing Webmaster Tools](#bing) is read once a week beside Google, and the pages that changed can be posted to [IndexNow](#indexnow).
 
 Search Console's data is about pages and searches, never about people. Nothing joins a search to a visitor, a session or an event, so it needs no line in your privacy notice.
 
@@ -270,6 +270,27 @@ Give a site as Bing lists it, `https://example.com/`, or as a bare host, `exampl
 **What is read, and when.** Bing updates its search figures once a week and gives no date range, so Plovent reads each site once a week, starting right after you connect: its top queries and top pages by day (`bing_query_stats` and `bing_page_stats`), its crawl figures by day (`bing_crawl_stats`: pages crawled, crawl errors, pages in the index, status codes), and the URLs Bingbot had trouble with now (`bing_crawl_issues`). Each read takes the last six months Bing keeps and merges it in, so days Bing has since dropped stay in your tables. If Bing asks Plovent to slow down, the read waits an hour. **Read now** on Connections reads now, up to four times a day.
 
 **In the app.** The Search page's **Bing** tab shows clicks, impressions, click-through rate and Bing's average position over the range, clicks each day, and Bing's top queries or pages. The days end on the last one Bing has. Bing lists its top queries and pages alone, so they add up to less than your whole site's traffic. Bing's crawl issues show up in the [site audit](#audit). Agents ask with the `bing_performance` MCP tool, or `{ "kind": "bing_performance" }` on `POST /v0/query`; `bing_webmaster_connections` lists the keys connected, never a key.
+
+## IndexNow [#indexnow]
+
+IndexNow tells search engines which of your pages changed, so they crawl them sooner. Bing, Yandex, Seznam, Naver, Yep and others take it, and share each post between them. **Google doesn't take IndexNow**: for Google, your sitemap and Search Console are the way.
+
+It's off until you turn it on: on **Connections**, under **IndexNow**, switch on **Post changed pages to IndexNow**. Or with the API, with a credential that has `project:write`:
+
+```bash
+curl https://plovent.example.com/v0/project/settings -X PATCH \
+  -H "Authorization: Bearer $PLOVENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"indexnow": true}'
+```
+
+**The key.** Turning it on makes your project's IndexNow key, 32 letters and digits, kept if you turn it off and on again. It's public by design: search engines check each post by fetching it from your site at `https://your-host/<key>.txt`. Your site's [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker) serves that file for you, on each of your hosts, as long as it reads your deployment's local flags feed (through its `Site` service binding, or with `PLOVENT_FLAGS_TOKEN`). Connections links each key file so you can open it and check.
+
+**What is posted.** Each day, once the [site audit](#audit) has read your sitemaps, the pages that are new, or whose `lastmod` changed since the day before, are posted to IndexNow: up to 10,000 a day for each of your hosts, the rest the next day. The first audit after you turn it on posts nothing: it notes what your sitemaps list, so turning it on never resubmits your whole site. A sitemap that rewrites every page's `lastmod` on each build makes every page look changed, so give `lastmod` the date a page's content last changed.
+
+**What IndexNow said.** Connections shows the last post: when, how many pages, and IndexNow's answer. If it says **Key file not reachable** (a 403), your site isn't serving the key file yet: open the link shown, which must answer the key as plain text, update `@plovent/worker` if it doesn't, and the same pages are posted again with the next audit. Too many posts (a 429) wait for the next day too; pages IndexNow refuses as not your host's aren't posted again. `GET /v0/indexnow` answers the same.
+
+**On Cloudflare.** If your site is on a Cloudflare zone, Cloudflare's [Crawler Hints](https://developers.cloudflare.com/cache/advanced-configuration/crawler-hints/) does the same from Cloudflare's side with one switch (**Caching**, **Configuration**), with nothing of Plovent's. You can use either, or both.
 
 ## What Google leaves out
 

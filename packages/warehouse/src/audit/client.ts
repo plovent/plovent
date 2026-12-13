@@ -6,6 +6,7 @@
 
 import type { AdsDO } from "../ads/object.ts";
 import type { AuditListed, AuditTick } from "./object.ts";
+import type { IndexNowPlan, IndexNowPost, IndexNowState } from "./indexnow.ts";
 import type { AuditTableKind } from "./tables.ts";
 import type { SetupProblem } from "../ads/types.ts";
 import type {
@@ -57,6 +58,16 @@ export function objectSiteAudit(namespace: DurableObjectNamespace<AdsDO>, projec
 			answered<AuditRun | null>(stub().auditFinishRun(project, runId, structuredClone(outcome))),
 		tablesMade: (kinds: AuditTableKind[]) =>
 			answered<undefined>(stub().auditTablesMade(project, kinds)),
+		indexNowPlan: (runId: string) =>
+			answered<IndexNowPlan | null>(stub().auditIndexNowPlan(project, runId)),
+		indexNowPosted: (
+			runId: string,
+			post: { host: string; urls: string[]; status: number | null },
+		) =>
+			answered<IndexNowPost | null>(
+				stub().auditIndexNowPosted(project, runId, structuredClone(post)),
+			),
+		indexNow: (limit?: number) => answered<IndexNowState>(stub().auditIndexNow(project, limit)),
 	};
 }
 
