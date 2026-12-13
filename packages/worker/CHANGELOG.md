@@ -1,5 +1,13 @@
 # @plovent/worker
 
+## 0.2.1
+
+- **Events past blockers:** bundles `@plovent/browser` 0.2.1, whose client sends its events to
+  `/_p/i/v1/b`, a path no default blocker list holds; the Worker already passes anything under
+  `/_p` on to the deployment. Needs a deployment that answers `/posthog/i/v1/b`, or the client
+  falls back to PostHog's path for the page.
+- **Dependencies:** `@plovent/browser` 0.2.1.
+
 ## 0.2.0
 
 - **Campaign links on the site's own address:** `links: true` follows `/go/<key>`, or

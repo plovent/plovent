@@ -1,6 +1,6 @@
 # @plovent/browser
 
-## Unreleased
+## 0.2.1
 
 - **Events past blockers:** the client sends its events to `/i/v1/b`, where it sent PostHog's
   `/i/v1/analytics/events`. EasyPrivacy, on by default in uBlock Origin, Brave and AdGuard, blocks

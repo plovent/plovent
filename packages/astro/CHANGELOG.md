@@ -1,5 +1,11 @@
 # @plovent/astro
 
+## 0.2.1
+
+- **Events past blockers:** through `@plovent/vite` 0.2.1, the client sends its events to
+  `/_p/i/v1/b`, which EasyPrivacy does not block.
+- **Dependencies:** `@plovent/vite` and `@plovent/worker` 0.2.1.
+
 ## 0.2.0
 
 - **Campaign links on the site's own address:** `server: { links: true }`, or
