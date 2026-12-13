@@ -1,0 +1,282 @@
+/**
+ * The Connections page (API.md §5.72, §5.64), in the app's router, against
+ * a stand-in of the API: each Search Console property with its service
+ * account, last read and what stops it being read; one connected from its
+ * name and its key, pasted or picked as a file, sent once and never shown
+ * again, with what connecting found; its search types changed, read now,
+ * tested, and disconnected only once confirmed in place; ad accounts listed
+ * with how to connect one; and, for a person who may not change the
+ * project, how to connect one with the API.
+ */
+
+import { act } from "react";
+import { afterEach, expect, test, vi } from "vitest";
+
+import { button, click, renderApp, type Sent, type, until } from "../../lib/stand-in.tsx";
+
+const HAS = {
+	project: { id: "shop", name: "Shop" },
+	projects: [{ id: "shop", name: "Shop", token: "phc_shop" }],
+	token: { id: "oauth:me" },
+	features: { search_console: true, ad_accounts: true },
+};
+
+const KEY = JSON.stringify({
+	type: "service_account",
+	project_id: "acme",
+	client_email: "reader@acme.iam.gserviceaccount.com",
+	private_key: "-----BEGIN PRIVATE KEY-----\nTHE-KEY-ITSELF\n-----END PRIVATE KEY-----\n",
+});
+
+const connection = (id: string, property: string, more: object = {}) => ({
+	id,
+	property,
+	search_types: ["web"],
+	credential: {
+		kind: "service_account",
+		hint: "reader@acme.iam.gserviceaccount.com",
+		cloud_project: "acme",
+	},
+	permission: "siteRestrictedUser",
+	status: "active",
+	setup: null,
+	created_at: Date.parse("2026-12-01T09:00:00Z"),
+	created_by: "oauth:me",
+	updated_at: Date.parse("2026-12-01T09:00:00Z"),
+	next_read_at: null,
+	read_through: { web: "2026-12-10" },
+	sitemaps_day: "2026-12-13",
+	last_success_at: Date.parse("2026-12-13T06:00:00Z"),
+	...more,
+});
+
+const FIRST = "scc_0192f3a0000070008000000000000001";
+const MADE = "scc_0192f3a0000070008000000000000002";
+
+function api() {
+	let kept: Array<ReturnType<typeof connection>> = [
+		connection(FIRST, "sc-domain:example.com", {
+			status: "needs_setup",
+			setup: {
+				code: "property_not_shared",
+				message: "The service account is not a user of sc-domain:example.com",
+				fix: "In Search Console, add reader@acme.iam.gserviceaccount.com as a Restricted user",
+			},
+		}),
+	];
+	return (sent: Sent) => {
+		if (sent.path === "/ad_accounts") {
+			return Response.json({
+				results: [
+					{
+						id: "ada_1",
+						platform: "google",
+						account_id: "1234567890",
+						login_customer_id: null,
+						name: "Acme",
+						currency: "USD",
+						time_zone: "America/New_York",
+						credential: { kind: "service_account", hint: "ads@acme.iam.gserviceaccount.com" },
+						settings: {
+							lookback_days: 30,
+							backfill_days: 90,
+							meta_conversion_actions: [],
+							google_daily_operations: 1000,
+						},
+						status: "active",
+						setup: null,
+						created_at: 0,
+						created_by: null,
+						updated_at: 0,
+						next_read_at: null,
+						last_read_day: "2026-12-12",
+						last_success_at: null,
+						backfilled: true,
+					},
+				],
+				tables: [],
+			});
+		}
+		if (sent.path === "/search_console") {
+			if (sent.method === "POST") {
+				const body = sent.body as { property: string; search_types: string[] };
+				const made = connection(MADE, body.property, {
+					search_types: body.search_types,
+					read_through: {},
+					last_success_at: null,
+				});
+				kept = [...kept, made];
+				return Response.json(
+					{ connection: made, test: { ok: true, permission: "siteRestrictedUser", notes: [] } },
+					{ status: 201 },
+				);
+			}
+			return Response.json({ results: kept, tables: [] });
+		}
+		const id = sent.path.split("/")[2] ?? "";
+		const one = kept.find((each) => each.id === id);
+		if (!one) return undefined;
+		if (sent.method === "PATCH") {
+			const change = sent.body as { search_types?: string[]; paused?: boolean };
+			const changed = {
+				...one,
+				...(change.search_types ? { search_types: change.search_types } : {}),
+				...(change.paused !== undefined ? { status: change.paused ? "paused" : "active" } : {}),
+			};
+			kept = kept.map((each) => (each.id === id ? changed : each));
+			return Response.json({ connection: changed, test: null });
+		}
+		if (sent.method === "DELETE") {
+			kept = kept.filter((each) => each.id !== id);
+			return Response.json({ connection: one, test: null });
+		}
+		if (sent.path.endsWith("/test")) {
+			return Response.json({
+				connection: one,
+				test: { ok: false, kind: "setup", problem: one.setup },
+			});
+		}
+		if (sent.path.endsWith("/sync")) {
+			return Response.json({ run: { id: "r1", status: "running" } }, { status: 202 });
+		}
+		return undefined;
+	};
+}
+
+let unmount: (() => void) | undefined;
+
+afterEach(() => {
+	unmount?.();
+	vi.unstubAllGlobals();
+});
+
+const field = (label: string) => {
+	const found = [...document.body.querySelectorAll("label")].find((one) =>
+		one.textContent?.trim().startsWith(label),
+	);
+	const input = found?.htmlFor
+		? document.getElementById(found.htmlFor)
+		: found?.querySelector("input, textarea");
+	if (!input) throw new Error(`no field "${label}" in: ${document.body.textContent}`);
+	return input as HTMLInputElement | HTMLTextAreaElement;
+};
+/** The first checkbox of these words: a property's own, in its row, before the form's. */
+function checkbox(label: string) {
+	const found = [...document.body.querySelectorAll("label")].find(
+		(one) => one.textContent?.trim() === label,
+	);
+	const box = found?.querySelector('[role="checkbox"]') ?? found?.previousElementSibling;
+	if (!box) throw new Error(`no checkbox "${label}"`);
+	return box as HTMLElement;
+}
+const changes = (sent: readonly Sent[]) => sent.filter((one) => one.method !== "GET");
+
+test("lists each property with its service account and what stops it being read, and ad accounts with how to connect one", async () => {
+	const app = await renderApp("/connections", api(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Acme") ?? false);
+	expect(app.host.querySelector("h1")?.textContent).toBe("Connections");
+	expect(app.host.textContent).toContain("sc-domain:example.com");
+	expect(app.host.textContent).toContain("reader@acme.iam.gserviceaccount.com");
+	expect(app.host.textContent).toContain("Needs setup");
+	expect(app.host.textContent).toContain(
+		"In Search Console, add reader@acme.iam.gserviceaccount.com as a Restricted user",
+	);
+	expect(app.host.textContent).toContain("to Dec 10");
+	expect(app.host.textContent).toContain("Google Ads");
+	expect(app.host.textContent).toContain("POST /v0/ad_accounts");
+	expect([...app.host.querySelectorAll("a")].map((a) => a.textContent)).toContain("Connections");
+});
+
+test("connects a property from its name and its key, sends the key once, and never shows it again", async () => {
+	const app = await renderApp("/connections", api(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Connect a property") ?? false);
+	type(field("Property") as HTMLInputElement, "https://www.example.com/");
+	type(field("Service account key") as HTMLTextAreaElement, "not json");
+	expect(document.body.textContent).toContain("That's not JSON");
+	expect(button("Connect").disabled).toBe(true);
+	type(field("Service account key") as HTMLTextAreaElement, KEY);
+	// Whose key it is, said before it's sent.
+	expect(document.body.textContent).toContain("Add reader@acme.iam.gserviceaccount.com");
+	await click(checkbox("Video"));
+	await click(button("Connect"));
+	await until(() => changes(app.sent).length > 0);
+	expect(changes(app.sent)).toEqual([
+		{
+			method: "POST",
+			path: "/search_console",
+			project: "shop",
+			body: {
+				property: "https://www.example.com/",
+				credentials: { service_account: KEY },
+				search_types: ["web", "video"],
+			},
+		},
+	]);
+	await until(
+		() => app.host.textContent?.includes("https://www.example.com/ is connected") ?? false,
+	);
+	expect(document.body.innerHTML).not.toContain("THE-KEY-ITSELF");
+	expect((field("Service account key") as HTMLTextAreaElement).value).toBe("");
+});
+
+test("reads one now, tests it, changes its search types, and disconnects it only once confirmed", async () => {
+	const app = await renderApp("/connections", api(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Read now") ?? false);
+	await click(button("Read now"));
+	await until(() => app.host.textContent?.includes("Reading now") ?? false);
+	await click(button("Test"));
+	await until(() => changes(app.sent).some((one) => one.path.endsWith("/test")));
+	await click(button("Search types"));
+	await click(checkbox("News"));
+	await click(button("Save"));
+	await until(() => changes(app.sent).some((one) => one.method === "PATCH"));
+	await click(button("Disconnect"));
+	expect(app.host.textContent).toContain("Its rows stay in SQL's tables");
+	await click(button("Keep"));
+	expect(changes(app.sent).filter((one) => one.method === "DELETE")).toEqual([]);
+	await click(button("Disconnect"));
+	await click(button("Disconnect sc-domain:example.com"));
+	await until(() => !(app.host.textContent?.includes("sc-domain:example.com") ?? true));
+	expect(changes(app.sent).map((one) => [one.method, one.path, one.body])).toEqual([
+		["POST", `/search_console/${FIRST}/sync`, {}],
+		["POST", `/search_console/${FIRST}/test`, {}],
+		["PATCH", `/search_console/${FIRST}`, { search_types: ["web", "news"] }],
+		["DELETE", `/search_console/${FIRST}`, null],
+	]);
+});
+
+test("picks the key from a file", async () => {
+	const app = await renderApp("/connections", api(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Or pick the key file") ?? false);
+	const input = field("Or pick the key file") as HTMLInputElement;
+	const file = new File([KEY], "acme-1234.json", { type: "application/json" });
+	Object.defineProperty(input, "files", { value: [file], configurable: true });
+	await act(async () => {
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+	await until(() => (field("Service account key") as HTMLTextAreaElement).value === KEY);
+	expect(document.body.textContent).toContain("Add reader@acme.iam.gserviceaccount.com");
+});
+
+test("says how to connect one with the API where the person may not change the project", async () => {
+	const meta = document.createElement("meta");
+	meta.name = "plovent-changes";
+	meta.content = "none";
+	document.head.appendChild(meta);
+	try {
+		vi.resetModules();
+		const { renderApp: render } = await import("../../lib/stand-in.tsx");
+		const app = await render("/connections", api(), HAS);
+		unmount = app.unmount;
+		await until(() => app.host.textContent?.includes("project:write") ?? false);
+		expect(app.host.textContent).toContain('"property": "sc-domain:example.com"');
+		expect(app.host.textContent).not.toContain("Connect a property");
+		expect(app.host.textContent).not.toContain("Read now");
+	} finally {
+		meta.remove();
+	}
+});

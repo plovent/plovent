@@ -169,6 +169,7 @@ import { askJourneys } from "./journeys.ts";
 import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts";
 import type { CrawlerReader } from "./crawlers.ts";
 import type { ServedReader, VitalsReader } from "./account-analytics.ts";
+import type { SearchReader } from "./searchperformance.ts";
 import type { Scope } from "./scopes.ts";
 import { refuseRemovedRevenueKind, seriesCurrency, type TrendRates } from "./revenue.ts";
 import type { ProjectSettings } from "./settings.ts";
@@ -290,6 +291,12 @@ export interface Answering {
 	 * `web_served` (§5.46): absent where the deployment counts none.
 	 */
 	served?: ServedReader;
+	/**
+	 * The project's Search Console connections and the tables their reads
+	 * made, for `search_performance` (§5.72): absent where the deployment
+	 * keeps none.
+	 */
+	search?: SearchReader;
 }
 
 /**
@@ -329,6 +336,7 @@ const KINDS = new Set([
 	"web_ai_bots",
 	"web_vitals",
 	"web_served",
+	"search_performance",
 	"attribution",
 	"heatmap",
 	"scroll_depth",
@@ -438,7 +446,8 @@ export type WholeQuestion = Exclude<
 			| "ai_evaluation_summary"
 			| "web_ai_bots"
 			| "web_vitals"
-			| "web_served";
+			| "web_served"
+			| "search_performance";
 	}
 >;
 

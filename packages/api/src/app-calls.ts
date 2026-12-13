@@ -56,6 +56,8 @@ const LINK_FIELDS = [
 	"utm_content",
 	"note",
 ] as const;
+/** A Search Console connection's id (§5.72): `scc_` and a UUID's hex. */
+const SEARCH_CONNECTION = "scc_[0-9a-f]{32}";
 /** An insight or a dashboard by its id, or an insight by its 8-character short id. */
 const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
@@ -111,6 +113,8 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: /^\/project\/settings$/ },
 	// The project's campaign links (§5.71).
 	{ method: "GET", path: new RegExp(`^/links(/${LINK})?$`) },
+	// The project's Search Console properties and its ad accounts, the Connections page's (§5.72, §5.64).
+	{ method: "GET", path: /^\/(search_console|ad_accounts)$/ },
 ];
 
 /**
@@ -189,6 +193,25 @@ export const APP_CHANGES: readonly AppChange[] = [
 		path: /^\/project\/settings$/,
 		fields: ["test_account_filters", "test_account_filters_default_checked", "links"],
 	},
+	// A Search Console property connected with its service account's key, its search types
+	// changed, paused, given a new key, tested, read now or disconnected (§5.72), with
+	// `project:write`.
+	{
+		method: "POST",
+		path: /^\/search_console$/,
+		fields: ["property", "credentials", "search_types", "test"],
+	},
+	{
+		method: "PATCH",
+		path: new RegExp(`^/search_console/${SEARCH_CONNECTION}$`),
+		fields: ["search_types", "paused", "credentials"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/search_console/${SEARCH_CONNECTION}/(test|sync)$`),
+		fields: [],
+	},
+	{ method: "DELETE", path: new RegExp(`^/search_console/${SEARCH_CONNECTION}$`), fields: [] },
 	// A campaign link made, changed, archived or brought back (§5.71): never deleted, its key never changed.
 	{ method: "POST", path: /^\/links$/, fields: ["key", ...LINK_FIELDS] },
 	{

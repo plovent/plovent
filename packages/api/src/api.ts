@@ -621,6 +621,7 @@ import {
 	vitalsReaderOf,
 } from "./account-analytics.ts";
 import { askWebServed } from "./webserved.ts";
+import { askSearchPerformance } from "./searchperformance.ts";
 import { askWebVitals } from "./webvitals.ts";
 import * as evaluationsApi from "./evaluations.ts";
 import * as evaluationBackfillsApi from "./evaluationbackfills.ts";
@@ -1740,6 +1741,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			if (question.kind === "web_vitals") return json(await askWebVitals(question, asking));
 			// Pages served, for everyone (§5.46): answered by `webserved.ts` from Analytics Engine.
 			if (question.kind === "web_served") return json(await askWebServed(question, asking));
+			// Search Console's clicks and positions (§5.72): read from the tables its daily read writes.
+			if (question.kind === "search_performance") {
+				return json(await askSearchPerformance(question, asking));
+			}
 			return json(await ask(question, asking));
 		},
 	}),
@@ -5139,6 +5144,10 @@ export async function askSaved(
 	if (question.kind === "web_served") {
 		throw invalid("invalid_value", "`web_served` is asked, never saved", "kind");
 	}
+	// Its rows are Search Console's tables', read as they are now (§5.72).
+	if (question.kind === "search_performance") {
+		throw invalid("invalid_value", "`search_performance` is asked, never saved", "kind");
+	}
 	const now = options.now ?? Date.now;
 	const meter = checkMeter(checking);
 	return heldToBudget(checking, async () =>
@@ -5395,6 +5404,9 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		crawlers: crawlerReaderOf(env, options.crawlers ?? {}, now),
 		vitals: vitalsReaderOf(env, options.crawlers ?? {}, now),
 		served: servedReaderOf(env, options.crawlers ?? {}, now, projectOf(env)),
+		...(options.searchConsole
+			? { search: searchConsoleApi.searchReaderOf(options.searchConsole, projectOf(env)) }
+			: {}),
 		firstEvent: (events) =>
 			firstEventOf(engine, engineKey(env, options), now(), events, {
 				...options.build,

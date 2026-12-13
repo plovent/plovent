@@ -23,6 +23,8 @@ import {
 	BrowserIcon,
 	ShareNetworkIcon,
 	LinkSimpleIcon,
+	MagnifyingGlassIcon,
+	PlugsConnectedIcon,
 } from "@phosphor-icons/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -51,6 +53,7 @@ const SCREENS = [
 	{ href: "/paths", label: "Paths", key: "j" },
 	{ href: "/attribution", label: "Attribution", key: "b" },
 	{ href: "/links", label: "Links", key: "y" },
+	{ href: "/search", label: "Search", key: "q" },
 	{ href: "/sql", label: "SQL", key: "s" },
 	{ href: "/insights", label: "Insights", key: "l" },
 	{ href: "/dashboards", label: "Dashboards", key: "d" },
@@ -61,6 +64,7 @@ const SCREENS = [
 	{ href: "/pages", label: "Pages", key: "w" },
 	{ href: "/usage", label: "Usage", key: "u" },
 	{ href: "/install", label: "Install", key: "i" },
+	{ href: "/connections", label: "Connections", key: "h" },
 	{ href: "/people", label: "People", key: "p" },
 	{ href: "/replays", label: "Replays", key: "r" },
 	{ href: "/cohorts", label: "Cohorts", key: "c" },
@@ -144,6 +148,17 @@ function Root() {
 							},
 						]
 					: []),
+				// Where the deployment keeps Search Console's connections (the ADS object): no entry elsewhere.
+				...(data.features.search_console
+					? [
+							{
+								href: "/search",
+								label: "Search",
+								icon: MagnifyingGlassIcon,
+								active: pathname === "/search",
+							},
+						]
+					: []),
 				{ href: "/sql", label: "SQL", icon: DatabaseIcon, active: pathname === "/sql" },
 				{ href: "/insights", label: "Insights", icon: BookmarksIcon, active: under("/insights") },
 				{
@@ -169,6 +184,16 @@ function Root() {
 				{ href: "/pages", label: "Pages", icon: BrowserIcon, active: under("/pages") },
 				{ href: "/usage", label: "Usage", icon: GaugeIcon, active: pathname === "/usage" },
 				{ href: "/install", label: "Install", icon: PlugIcon, active: pathname === "/install" },
+				...(data.features.search_console || data.features.ad_accounts
+					? [
+							{
+								href: "/connections",
+								label: "Connections",
+								icon: PlugsConnectedIcon,
+								active: pathname === "/connections",
+							},
+						]
+					: []),
 				{ href: "/people", label: "People", icon: UsersIcon, active: under("/people") },
 				{ href: "/replays", label: "Replays", icon: PlayCircleIcon, active: under("/replays") },
 				{ href: "/cohorts", label: "Cohorts", icon: UsersThreeIcon, active: under("/cohorts") },
@@ -209,7 +234,11 @@ function Root() {
 				screens={SCREENS.filter(
 					(screen) =>
 						(screen.href !== "/attribution" || data.features.attribution) &&
-						(screen.href !== "/links" || data.features.links),
+						(screen.href !== "/links" || data.features.links) &&
+						(screen.href !== "/search" || data.features.search_console) &&
+						(screen.href !== "/connections" ||
+							data.features.search_console ||
+							data.features.ad_accounts),
 				)}
 				project={project.id}
 				projects={projects.map((p) => ({ id: p.id, name: p.name ?? p.id }))}

@@ -48,6 +48,8 @@ import {
 } from "@plovent/warehouse/search";
 import * as v from "valibot";
 import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
+import type { SearchReader } from "./searchperformance.ts";
+import { ChangeSearchConsole, ConnectSearchConsole, Credentials } from "./searchconsoleschema.ts";
 
 /** The project's Search Console connections, as the routes ask them. */
 export type SearchStore = Pick<
@@ -114,26 +116,6 @@ function boxOf(deps: SearchDeps): SecretBox {
 }
 
 // ---- What the routes take ----------------------------------------------------------
-
-const SearchTypes = v.pipe(v.array(v.picklist(SEARCH_TYPES)), v.minLength(1), v.maxLength(4));
-const Credentials = v.strictObject({
-	service_account: v.union([v.string(), v.record(v.string(), v.unknown())]),
-});
-
-export const ConnectSearchConsole = v.strictObject({
-	property: v.pipe(v.string(), v.minLength(1), v.maxLength(2000)),
-	credentials: Credentials,
-	/** `web` always; `image`, `video`, `news` each a read of their own from 16 months back. */
-	search_types: v.optional(SearchTypes),
-	/** Whether to test before keeping it: true unless said. */
-	test: v.optional(v.boolean()),
-});
-
-export const ChangeSearchConsole = v.strictObject({
-	search_types: v.optional(SearchTypes),
-	paused: v.optional(v.boolean()),
-	credentials: v.optional(Credentials),
-});
 
 function parsed<T extends v.GenericSchema>(schema: T, body: unknown): v.InferOutput<T> {
 	const out = v.safeParse(schema, body ?? {});
@@ -363,6 +345,14 @@ export async function syncSearchConsole(asked: SearchAsked, id: string) {
 }
 
 // ---- The tables, as SQL reads them --------------------------------------------------
+
+/** What `search_performance` reads the project's Search Console with (`searchperformance.ts`). */
+export function searchReaderOf(deps: SearchDeps, project: string): SearchReader {
+	return {
+		connections: () => deps.store.list(),
+		tables: () => searchSqlTables(deps, project),
+	};
+}
 
 /** The project's Search Console tables SQL may read: those made. */
 export async function searchSqlTables(

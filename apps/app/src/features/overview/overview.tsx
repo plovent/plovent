@@ -1,8 +1,11 @@
 /**
  * After install, the first screen: how many came, from where, to what, on
- * what, and which AI companies read it. Every figure is a question to the
- * deployment's API (web_overview, web_served, web_stats, a trend, web_vitals
- * and web_ai_bots), so each card loads, fails and retries on its own.
+ * what, how the site does on Google Search, and which AI companies read it.
+ * Every figure is a question to the deployment's API (web_overview,
+ * web_served, web_stats, a trend, web_vitals, search_performance and
+ * web_ai_bots), so each card loads, fails and retries on its own. A page of
+ * the Pages card opens the Google searches that led to it, where Search
+ * Console is connected.
  */
 
 import { Link } from "@cloudflare/kumo/components/link";
@@ -27,6 +30,8 @@ import {
 } from "../../lib/format.ts";
 import { answer, discovery, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { Drill } from "../search/search-page.tsx";
+import { SearchCard } from "../search/search-card.tsx";
 import { AiBotsCard } from "./ai-bots.tsx";
 import { FindingsCard } from "./findings.tsx";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
@@ -92,6 +97,7 @@ function Overviewed() {
 					{ value: "initial_utm_source", label: "UTM" },
 				]}
 			/>
+			<SearchCard />
 			<BreakdownCard
 				title="Devices"
 				head="Device"
@@ -406,6 +412,11 @@ function BreakdownCard({
 function Breakdown({ by, head }: { by: WebBreakdown; head: string }) {
 	const project = useProject();
 	const { from, long } = useRange();
+	const { data: found } = useQuery(discovery());
+	// A page opens the searches that led to it, where the deployment reads Search Console.
+	const [opened, setOpened] = useState<{ path: string; visitors: number } | null>(null);
+	const searches =
+		found?.features.search_console === true && (by === "page" || by === "initial_page");
 	const { data } = useSuspenseQuery(
 		answer(project.id, { kind: "web_stats", breakdown: by, window: { from }, limit: 8 }),
 	);
@@ -415,18 +426,68 @@ function Breakdown({ by, head }: { by: WebBreakdown; head: string }) {
 			<Nothing title="None yet" description={`No visits in the last ${long} to break down.`} />
 		);
 	return (
-		<BreakdownList
-			head={[head, "Visitors"]}
-			rows={rows.map((row, i) => {
-				const text = label(by, row.breakdown_value);
-				const shown: ReactNode = by.endsWith("page") ? <Mono>{text}</Mono> : text;
-				return {
-					key: `${i}:${text}`,
-					label: shown,
-					fill: row.fill_fraction ?? 0,
-					value: formatCount(row.visitors?.[0] ?? 0),
-				};
-			})}
-		/>
+		<>
+			<BreakdownList
+				head={[head, "Visitors"]}
+				rows={rows.map((row, i) => {
+					const text = label(by, row.breakdown_value);
+					const shown: ReactNode = by.endsWith("page") ? <Mono>{text}</Mono> : text;
+					const visitors = row.visitors?.[0] ?? 0;
+					return {
+						key: `${i}:${text}`,
+						label: shown,
+						fill: row.fill_fraction ?? 0,
+						value: formatCount(visitors),
+						...(searches && text.startsWith("/")
+							? {
+									onPick: () => setOpened({ path: text, visitors }),
+									pickLabel: "The Google searches that led to it",
+								}
+							: {}),
+					};
+				})}
+			/>
+			{searches && <PageSearches opened={opened} long={long} onClose={() => setOpened(null)} />}
+		</>
+	);
+}
+
+/**
+ * One page of the site's: its visitors over the range, and the top 20
+ * Google searches that led to it, from Search Console's query and page
+ * pairs, matched by its path on any host, its query string cut.
+ */
+function PageSearches({
+	opened,
+	long,
+	onClose,
+}: {
+	opened: { path: string; visitors: number } | null;
+	long: string;
+	onClose: () => void;
+}) {
+	return (
+		<Panel
+			open={opened !== null}
+			onOpenChange={(open) => {
+				if (!open) onClose();
+			}}
+			title={opened?.path ?? ""}
+			description={
+				opened
+					? `${formatCount(opened.visitors)} ${opened.visitors === 1 ? "visitor" : "visitors"} in the last ${long}. The Google searches that led to it, from Search Console:`
+					: ""
+			}
+		>
+			{opened && (
+				<Asked fallback={<Placeholder height="list" />}>
+					<Drill
+						filter={{ path: opened.path }}
+						limit={20}
+						empty="No Google searches led to this page in Search Console's figures for these days."
+					/>
+				</Asked>
+			)}
+		</Panel>
 	);
 }

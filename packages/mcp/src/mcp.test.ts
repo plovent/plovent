@@ -644,6 +644,8 @@ describe("what the server may answer from", () => {
 			"web_ai_bots",
 			"ad_performance",
 			"ad_accounts",
+			"search_performance",
+			"search_console_connections",
 			"web_vitals",
 			"attribution",
 			"heatmap",
@@ -713,6 +715,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		library: {} as never,
 		warehouse: {} as never,
 		ads: {} as never,
+		searchConsole: {} as never,
 		forms: {} as never,
 		batchExports: {} as never,
 		destinations: {} as never,
@@ -763,7 +766,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 95;
+	const NONPARKED = 97;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -805,7 +808,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// slot variant proposed and gated (§5.52); a decided flag's graduation (§5.54); the
 		// global holdout's lift (§5.55); the evidence pack its hypotheses cite (§5.56); its
 		// variants' triage (§5.57); the week's findings, and muting a type of them (§5.58); and
-		// routers, made, changed and simulated (§5.62). 121
+		// routers, made, changed and simulated (§5.62); Search Console's performance and its
+		// connections (§5.72). 121
 		// until 2026-11-14, when related tools were folded into one each (an `action`, a `view`,
 		// or one by its `id`), their old names still answered (`RETIRED`).
 		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);

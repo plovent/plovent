@@ -39,7 +39,8 @@ export type Feature =
 	| "skills"
 	| "agent_writes"
 	| "forms"
-	| "ad_accounts";
+	| "ad_accounts"
+	| "search_console";
 
 /** One call of a tool made of several, asked of the API as the tool's own are: what it answered. */
 export type AskApi = (
@@ -3047,6 +3048,43 @@ const TOOLS_ALL: readonly Tool[] = [
 			},
 		},
 	}),
+	{
+		name: "search_performance",
+		title: "Google Search: clicks, impressions, CTR and position",
+		description:
+			"From Search Console's daily read (`search_console_connections`): one connected property's clicks, impressions, CTR and average position (weighted by impressions) by `dimension` (`query` default; `page`, `country` as alpha-2, `device`, or `date`), each row against the days before, with `by_date`'s totals, the only ones counting the queries Google withholds, so rows add up to less. `query` with `dimension: \"page\"` is a query's pages; `page` (its address) or `path` with `dimension: \"query\"`, a page's queries. The days end on `results.last_day`, about three days ago, the window's length kept: say which days. Pages and queries only, never visitors. Read it before and after a change to a page's title or content; raw rows: SQL's `search_analytics_*`.",
+		scopes: ["query:read"],
+		feature: ["search_console", "query"],
+		inputSchema: question("SearchPerformance"),
+		outputSchema: answer("SearchPerformanceAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "search_performance" },
+		}),
+	},
+	{
+		name: "search_console_connections",
+		title: "Search Console connections",
+		description:
+			"The project's Google Search Console properties, read daily into SQL's `search_analytics_*` and `search_sitemaps`: each with its search types, status, `setup` (what a person must do, where a read can't happen), `read_through` (the last day each search type holds) and when it was last read; with `id`, one and its last runs. Connecting one takes a service account's key, a person's to give on the Connections page or by `POST /v0/search_console`: never ask for it.",
+		scopes: ["project:read"],
+		feature: "search_console",
+		inputSchema: {
+			type: "object",
+			properties: { id: { type: "string", description: "A connection's id, `scc_…`" } },
+			additionalProperties: false,
+		},
+		outputSchema: { anyOf: [answer("SearchConsoleConnections"), answer("SearchConsoleDetail")] },
+		request: (args) => ({
+			method: "GET",
+			path:
+				typeof args.id === "string"
+					? `/v0/search_console/${encodeURIComponent(args.id)}`
+					: "/v0/search_console",
+			query: [],
+		}),
+	},
 	{
 		name: "web_vitals",
 		title: "Core Web Vitals by page, beside conversion",

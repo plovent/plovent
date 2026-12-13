@@ -1,0 +1,336 @@
+/**
+ * The Search page and the Overview's Search card (API.md §5.72), in the
+ * app's router, against a stand-in of the API: the totals over the range
+ * against the days before and the day they end on; each tab's rows with
+ * their moves, kept to a term; a query opening its pages and a page its
+ * queries; the note on what Google withholds; a page of the Overview's
+ * Pages card opening its top 20 searches by its path; a line to Connections
+ * where no property is connected; and no entry where the deployment keeps
+ * none. Position is shown as the API weighs it, by impressions.
+ */
+
+import { act } from "react";
+import { afterEach, expect, test, vi } from "vitest";
+
+import { button, click, renderApp, type Sent, type, until } from "../../lib/stand-in.tsx";
+import {
+	dailyClicks,
+	formatCtr,
+	formatMove,
+	formatPosition,
+	percentChange,
+	positionMove,
+	rowLabel,
+	type SearchAnswer,
+} from "./search.ts";
+
+const HAS = {
+	project: { id: "shop", name: "Shop" },
+	projects: [{ id: "shop", name: "Shop", token: "phc_shop" }],
+	token: { id: "oauth:me" },
+	features: { search_console: true },
+};
+
+const CONNECTION = {
+	id: "scc_0192f3a0000070008000000000000001",
+	property: "sc-domain:example.com",
+	search_types: ["web"],
+	credential: {
+		kind: "service_account",
+		hint: "reader@acme.iam.gserviceaccount.com",
+		cloud_project: "acme",
+	},
+	permission: "siteRestrictedUser",
+	status: "active",
+	setup: null,
+	created_at: Date.parse("2026-12-01T09:00:00Z"),
+	created_by: "oauth:me",
+	updated_at: Date.parse("2026-12-01T09:00:00Z"),
+	next_read_at: null,
+	read_through: { web: "2026-12-10" },
+	sitemaps_day: "2026-12-13",
+	last_success_at: Date.parse("2026-12-13T06:00:00Z"),
+};
+
+/** What the Search page asks with: the property, the first connected unless the address names one. */
+const ON = { kind: "search_performance", property: "sc-domain:example.com" } as const;
+
+const metrics = (clicks: number, impressions: number, position: number | null) => ({
+	clicks,
+	impressions,
+	ctr: impressions ? clicks / impressions : null,
+	position,
+});
+
+const ROWS: Record<string, unknown[]> = {
+	query: [
+		{ key: "acme shoes", ...metrics(120, 2400, 2.4), previous: metrics(100, 2000, 3.1) },
+		{ key: "running shoes", ...metrics(30, 3000, 11.2), previous: metrics(0, 0, null) },
+	],
+	page: [
+		{ key: "https://example.com/shoes", ...metrics(140, 4000, 4), previous: metrics(90, 3000, 5) },
+	],
+	country: [
+		{ key: "US", ...metrics(100, 3000, 5), previous: null },
+		{ key: null, ...metrics(5, 50, 9), previous: null },
+	],
+	device: [{ key: "MOBILE", ...metrics(90, 3500, 6), previous: null }],
+};
+
+/** What `search_performance` answers, by what it was asked. */
+function searchAnswer(asked: Record<string, string | number | boolean | undefined>, status = "ok") {
+	const dimension = String(asked.dimension ?? "query");
+	const ok = status === "ok";
+	const rows =
+		dimension === "date"
+			? [{ key: "2026-12-10", ...metrics(15, 400, 8), previous: null }]
+			: asked.page
+				? [{ key: "acme shoes", ...metrics(80, 900, 1.9), previous: metrics(70, 800, 2) }]
+				: asked.path
+					? [{ key: "trail shoes", ...metrics(12, 300, 6.5), previous: metrics(10, 200, 7) }]
+					: asked.query
+						? [{ key: "https://example.com/shoes", ...metrics(80, 900, 1.9), previous: null }]
+						: (ROWS[dimension] ?? []);
+	return {
+		kind: "search_performance",
+		results: {
+			status,
+			detail: ok
+				? null
+				: "No Search Console property is connected: connect one on the Connections page",
+			property: ok ? CONNECTION.property : null,
+			properties: ok ? [CONNECTION.property] : [],
+			search_type: "web",
+			dimension,
+			days: ok ? { from: "2026-12-04", to: "2026-12-10" } : null,
+			previous_days:
+				ok && asked.compare !== false ? { from: "2026-11-27", to: "2026-12-03" } : null,
+			last_day: ok ? "2026-12-10" : null,
+			totals: ok ? metrics(150, 5400, 6.9) : null,
+			previous_totals: ok && asked.compare !== false ? metrics(100, 5000, 7.5) : null,
+			daily: ok
+				? [
+						{ date: "2026-12-04", ...metrics(100, 3000, 6) },
+						{ date: "2026-12-10", ...metrics(50, 2400, 8) },
+					]
+				: [],
+			rows: ok
+				? rows.filter(
+						(row) =>
+							!asked.search || String((row as { key: string }).key).includes(String(asked.search)),
+					)
+				: [],
+			table: ok ? `search_analytics_by_${dimension}` : null,
+		},
+		meta: { window: { from: "", to: "" }, timezone: "UTC" },
+	};
+}
+
+function api(options: { connected?: boolean } = {}) {
+	const connected = options.connected ?? true;
+	return (sent: Sent) => {
+		if (sent.path === "/search_console") {
+			return Response.json({ results: connected ? [CONNECTION] : [], tables: [] });
+		}
+		if (sent.method === "POST" && sent.path === "/query") {
+			const asked = sent.body as Record<string, string | number | boolean | undefined>;
+			if (asked.kind === "search_performance") {
+				return Response.json(searchAnswer(asked, connected ? "ok" : "not_connected"));
+			}
+			if (asked.kind === "web_stats") {
+				return Response.json({
+					kind: "web_stats",
+					results: {
+						rows: [{ breakdown_value: "/shoes", visitors: [321], fill_fraction: 1 }],
+					},
+					meta: {},
+				});
+			}
+		}
+		return undefined;
+	};
+}
+
+let unmount: (() => void) | undefined;
+
+afterEach(() => {
+	unmount?.();
+	vi.unstubAllGlobals();
+});
+
+const searchQuestions = (sent: readonly Sent[]) =>
+	sent
+		.filter((one) => one.path === "/query")
+		.map((one) => one.body as Record<string, unknown>)
+		.filter((body) => body.kind === "search_performance");
+
+const rows = (host: Element) =>
+	[...host.querySelectorAll("tbody tr")].map((tr) =>
+		[...tr.querySelectorAll("td")].map((td) => td.textContent),
+	);
+
+test("says changes and positions as a person reads them, position lower being better", () => {
+	expect(percentChange(120, 100)).toBe(20);
+	expect(percentChange(5, 0)).toBeNull();
+	expect(positionMove(2.4, 3.1)).toBe(-0.7);
+	expect(formatMove(-0.7)).toEqual({ text: "▲ 0.7", better: true });
+	expect(formatMove(1.25)).toEqual({ text: "▼ 1.3", better: false });
+	expect(formatMove(null)).toEqual({ text: "–", better: null });
+	expect(formatCtr(0.05)).toBe("5%");
+	expect(formatCtr(null)).toBe("–");
+	expect(formatPosition(6.94)).toBe("6.9");
+	expect(rowLabel("country", null)).toBe("Unknown");
+	expect(rowLabel("device", "MOBILE")).toBe("Mobile");
+	expect(rowLabel("page", "https://example.com/shoes")).toBe("example.com/shoes");
+	const answer = searchAnswer({ dimension: "date" }).results as unknown as SearchAnswer;
+	// Each day of the days read, a day with no row a zero.
+	expect(dailyClicks(answer)).toEqual([100, 0, 0, 0, 0, 0, 50]);
+});
+
+test("shows the totals to the day they end on, and each query with its moves, and says what Google withholds", async () => {
+	const app = await renderApp(
+		`/search?${new URLSearchParams({ range: JSON.stringify("30d") })}`,
+		api(),
+		HAS,
+	);
+	unmount = app.unmount;
+	await until(() => rows(app.host).length > 0);
+	expect(app.host.querySelector("h1")?.textContent).toBe("Search");
+	expect(searchQuestions(app.sent)).toEqual(
+		expect.arrayContaining([
+			{ ...ON, window: { from: "-30d" }, dimension: "date", limit: 1 },
+			{ ...ON, window: { from: "-30d" }, dimension: "query" },
+		]),
+	);
+	expect(app.host.textContent).toContain("Clicks150");
+	expect(app.host.textContent).toContain("Avg. position6.9");
+	expect(app.host.textContent).toContain("Google Search, Dec 4 to Dec 10");
+	expect([...app.host.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual([
+		"Query",
+		"Clicks",
+		"Change",
+		"Impressions",
+		"CTR",
+		"Position",
+		"Moved",
+	]);
+	expect(rows(app.host)).toEqual([
+		["acme shoes", "120", "+20%", "2,400", "5%", "2.4", "▲ 0.7"],
+		["running shoes", "30", "–", "3,000", "1%", "11.2", "–"],
+	]);
+	expect(app.host.textContent).toContain("Google leaves out rare queries");
+	// The sidebar names it.
+	expect([...app.host.querySelectorAll("a")].map((a) => a.textContent)).toContain("Search");
+});
+
+test("keeps the rows to a term, opens a query's pages, and a page's queries on the Pages tab", async () => {
+	const app = await renderApp("/search", api(), HAS);
+	unmount = app.unmount;
+	await until(() => rows(app.host).length > 0);
+	const box = app.host.querySelector("search input") as HTMLInputElement;
+	type(box, "acme");
+	// Enter submits the search.
+	await act(async () => box.form?.requestSubmit());
+	await until(() => searchQuestions(app.sent).some((one) => one.search === "acme"));
+	expect(searchQuestions(app.sent)).toContainEqual({
+		...ON,
+		window: { from: "-7d" },
+		dimension: "query",
+		search: "acme",
+	});
+	await until(() => rows(app.host).length === 1);
+	await click(button("acme shoes"));
+	await until(() => searchQuestions(app.sent).some((one) => one.query === "acme shoes"));
+	expect(searchQuestions(app.sent)).toContainEqual({
+		...ON,
+		window: { from: "-7d" },
+		dimension: "page",
+		query: "acme shoes",
+	});
+	await until(() => document.body.textContent?.includes("The pages this query led to") ?? false);
+	const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement;
+	await until(() => rows(dialog).length > 0);
+	expect(rows(dialog)[0]?.[0]).toBe("example.com/shoes");
+	await click(button("Close"));
+
+	// The tabs scroll the one chosen into view, which jsdom lays out none of.
+	if (!("scrollIntoView" in Element.prototype)) {
+		Reflect.set(Element.prototype, "scrollIntoView", () => {});
+	}
+	// Another tab starts with no term.
+	await click(button("Pages"));
+	await until(() => rows(app.host).some((row) => row[0] === "example.com/shoes"));
+	await click(button("example.com/shoes"));
+	await until(() => searchQuestions(app.sent).some((one) => one.page !== undefined));
+	expect(searchQuestions(app.sent)).toContainEqual({
+		...ON,
+		window: { from: "-7d" },
+		dimension: "query",
+		page: "https://example.com/shoes",
+	});
+	await until(
+		() => document.body.textContent?.includes("The queries that led to this page") ?? false,
+	);
+});
+
+test("says where to connect a property where none is, and has no entry where the deployment keeps none", async () => {
+	const app = await renderApp("/search", api({ connected: false }), HAS);
+	unmount = app.unmount;
+	await until(
+		() => app.host.textContent?.includes("No Search Console property connected") ?? false,
+	);
+	expect([...app.host.querySelectorAll("a")].map((a) => a.textContent)).toContain(
+		"Connect Search Console",
+	);
+	expect(searchQuestions(app.sent)).toEqual([]);
+	unmount();
+	const without = await renderApp("/search", api(), { ...HAS, features: {} });
+	unmount = without.unmount;
+	expect(without.host.textContent).toContain("Search Console isn't set up here");
+	expect(
+		[...without.host.querySelectorAll("nav a, aside a")].map((a) => a.textContent),
+	).not.toContain("Search");
+});
+
+test("the Overview's Search card shows the totals, each day's clicks and the top queries and pages, and a page opens its searches", async () => {
+	const app = await renderApp("/", api(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Clicks each day, to Dec 10") ?? false);
+	expect(searchQuestions(app.sent)).toEqual(
+		expect.arrayContaining([
+			{ kind: "search_performance", window: { from: "-7d" }, dimension: "query", limit: 5 },
+			{
+				kind: "search_performance",
+				window: { from: "-7d" },
+				dimension: "page",
+				limit: 5,
+				compare: false,
+			},
+		]),
+	);
+	expect(app.host.textContent).toContain("acme shoes");
+	await until(() => app.host.textContent?.includes("example.com/shoes") ?? false);
+	// A page of the Pages card opens the top 20 searches that led to it, by its path.
+	await until(() => app.host.textContent?.includes("/shoes321") ?? false);
+	const page = [...app.host.querySelectorAll("li button")].find((one) =>
+		one.textContent?.startsWith("/shoes"),
+	) as HTMLElement;
+	await click(page);
+	await until(() => searchQuestions(app.sent).some((one) => one.path === "/shoes"));
+	expect(searchQuestions(app.sent)).toContainEqual({
+		kind: "search_performance",
+		window: { from: "-7d" },
+		dimension: "query",
+		path: "/shoes",
+		limit: 20,
+	});
+	await until(() => document.body.textContent?.includes("trail shoes") ?? false);
+	expect(document.body.textContent).toContain("321 visitors in the last 7 days");
+});
+
+test("the Overview's Search card says where to connect a property where none is", async () => {
+	const app = await renderApp("/", api({ connected: false }), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("Connect Search Console") ?? false);
+	expect(app.host.textContent).toContain("See the Google searches that bring people here");
+});

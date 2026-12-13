@@ -1,0 +1,266 @@
+/**
+ * Search performance's reads (API.md §5.72), as Basin SQL takes them, run in
+ * DuckDB and in DataFusion with the same rows: each day's totals, a
+ * breakdown's rows most clicks first, kept to a query, a page, a path or a
+ * term, and the period before's rows by the values shown. Position is
+ * weighted by impressions, never a plain average; a page is matched by its
+ * path with its host, query string and fragment cut.
+ */
+
+import { describe, expect, it } from "vitest";
+import { checkDialect } from "./dialect.ts";
+import {
+	comparable,
+	datafusionWith,
+	duckRows,
+	type FusionTable,
+	hasDuckDb,
+	hasUv,
+} from "./engines.fixture.ts";
+import {
+	addSums,
+	countryAlpha2,
+	metricsOf,
+	pathsOf,
+	type SearchRowsAsk,
+	type SearchScope,
+	searchDaysSql,
+	searchRowsSql,
+	sumsOf,
+} from "./searchperformance.ts";
+
+const SCOPE: SearchScope = {
+	property: "sc-domain:example.com",
+	searchType: "web",
+	from: "2026-12-01",
+	to: "2026-12-02",
+};
+
+const row = (
+	date: string,
+	query: string,
+	page: string,
+	clicks: number,
+	impressions: number,
+	position: number,
+	more: Record<string, unknown> = {},
+) => ({
+	property: "sc-domain:example.com",
+	search_type: "web",
+	date,
+	query,
+	page,
+	clicks,
+	impressions,
+	ctr: impressions ? clicks / impressions : 0,
+	position,
+	...more,
+});
+
+const QUERY_PAGE: FusionTable = {
+	columns: {
+		property: "string",
+		search_type: "string",
+		date: "string",
+		query: "string",
+		page: "string",
+		clicks: "int",
+		impressions: "int",
+		ctr: "double",
+		position: "double",
+	},
+	rows: [
+		// Seen a thousand times at 2, and once at 90: weighted, about 2.09; a plain average would say 46.
+		row("2026-12-01", "acme shoes", "https://example.com/shoes", 40, 1000, 2),
+		row("2026-12-02", "acme shoes", "https://example.com/shoes", 0, 1, 90),
+		row("2026-12-01", "acme shoes", "https://example.com/shoes?color=red#:~:text=red", 5, 100, 4),
+		row("2026-12-01", "running shoes", "https://www.example.com/shoes/", 3, 300, 11),
+		row("2026-12-01", "Acme Boots", "https://example.com/boots", 7, 70, 6),
+		row("2026-12-01", "acme home", "https://example.com", 2, 20, 1),
+		row("2026-12-01", "acme home", "https://example.com/", 1, 10, 3),
+		// Outside the scope: another day, another search type, another property.
+		row("2026-11-30", "acme shoes", "https://example.com/shoes", 999, 999, 1),
+		row("2026-12-01", "acme shoes", "https://example.com/shoes", 999, 999, 1, {
+			search_type: "image",
+		}),
+		row("2026-12-01", "acme shoes", "https://example.com/shoes", 999, 999, 1, {
+			property: "https://example.com/",
+		}),
+	],
+};
+
+const BY_DATE: FusionTable = {
+	columns: {
+		property: "string",
+		search_type: "string",
+		date: "string",
+		clicks: "int",
+		impressions: "int",
+		ctr: "double",
+		position: "double",
+	},
+	rows: [
+		["2026-12-01", 60, 1600, 3],
+		["2026-12-02", 1, 400, 8],
+		// After the scope.
+		["2026-12-03", 9, 9, 1],
+	].map(([date, clicks, impressions, position]) => ({
+		property: "sc-domain:example.com",
+		search_type: "web",
+		date,
+		clicks,
+		impressions,
+		ctr: 0,
+		position,
+	})),
+};
+
+const duckTable = (table: FusionTable) => {
+	const cols = Object.keys(table.columns);
+	const value = (v: unknown) =>
+		v === null
+			? "NULL"
+			: typeof v === "number"
+				? String(v)
+				: `'${String(v).replaceAll("'", "''")}'`;
+	return `(SELECT * FROM (VALUES ${table.rows.map((one) => `(${cols.map((c) => value(one[c])).join(", ")})`).join(", ")}) AS t(${cols.join(", ")}))`;
+};
+
+const rowsAsk = (more: Partial<SearchRowsAsk> = {}): SearchRowsAsk => ({
+	...SCOPE,
+	dimension: "query",
+	limit: 100,
+	...more,
+});
+
+const ASKS: Array<[string, SearchRowsAsk]> = [
+	["by query", rowsAsk()],
+	["a query's pages", rowsAsk({ dimension: "page", query: "acme shoes" })],
+	["a page's queries", rowsAsk({ page: "https://example.com/shoes" })],
+	["a path's queries, any host, query string and fragment cut", rowsAsk({ path: "/shoes" })],
+	["the root's queries, with or without its slash", rowsAsk({ path: "/" })],
+	["a term, any case", rowsAsk({ search: "ACME" })],
+	["the rows shown, again", rowsAsk({ keys: ["acme shoes", "it's none"] })],
+	["no rows shown", rowsAsk({ keys: [] })],
+	["the top one", rowsAsk({ limit: 1 })],
+];
+
+describe("search performance's reads, as Basin SQL takes them", () => {
+	it("keeps to the dialect", () => {
+		expect(checkDialect(searchDaysSql("warehouse.search_by_date_v1_test_0", SCOPE))).toEqual([]);
+		for (const [, ask] of ASKS) {
+			expect(checkDialect(searchRowsSql("warehouse.search_by_query_page_v1_test_0", ask))).toEqual(
+				[],
+			);
+		}
+	});
+
+	it("says a country as alpha-2, Google's unknown region as none", () => {
+		expect(countryAlpha2("usa")).toBe("US");
+		expect(countryAlpha2("GBR")).toBe("GB");
+		expect(countryAlpha2("xkk")).toBe("XK");
+		expect(countryAlpha2("zzz")).toBeNull();
+		expect(countryAlpha2("qqq")).toBe("QQQ");
+		expect(countryAlpha2(null)).toBeNull();
+	});
+
+	it("matches a path with its query string and fragment cut, the root with or without its slash", () => {
+		expect(pathsOf("/shoes?x=1#top")).toEqual(["/shoes"]);
+		expect(pathsOf("/")).toEqual(["/", ""]);
+		expect(pathsOf("")).toEqual(["/", ""]);
+	});
+
+	it("weighs position by impressions, never a plain average, and has none with no impression", () => {
+		const sums = addSums([
+			{ clicks: 40, impressions: 1000, position_weight: 2 * 1000 },
+			{ clicks: 0, impressions: 1, position_weight: 90 * 1 },
+		]);
+		const metrics = metricsOf(sums);
+		expect(metrics.position).toBeCloseTo(2090 / 1001, 10);
+		expect(metrics.position).not.toBeCloseTo((2 + 90) / 2, 0);
+		expect(metrics.ctr).toBeCloseTo(40 / 1001, 10);
+		expect(metricsOf({ clicks: 0, impressions: 0, position_weight: 0 })).toEqual({
+			clicks: 0,
+			impressions: 0,
+			ctr: null,
+			position: null,
+		});
+		expect(sumsOf({ clicks: "3", impressions: 7n, position_weight: null })).toEqual({
+			clicks: 3,
+			impressions: 7,
+			position_weight: 0,
+		});
+	});
+});
+
+describe.skipIf(!hasDuckDb())("search performance's reads, in DuckDB", () => {
+	const read = (ask: SearchRowsAsk) =>
+		duckRows(searchRowsSql(duckTable(QUERY_PAGE), ask)).map((one) => {
+			const metrics = metricsOf(sumsOf(one));
+			return [
+				one.key,
+				metrics.clicks,
+				metrics.impressions,
+				metrics.position === null ? null : Number(metrics.position.toFixed(4)),
+			];
+		});
+
+	it("sums each day of the scope, weighing position by impressions", () => {
+		const days = duckRows(searchDaysSql(duckTable(BY_DATE), SCOPE));
+		expect(days.map((one) => one.date)).toEqual(["2026-12-01", "2026-12-02"]);
+		const total = metricsOf(addSums(days.map(sumsOf)));
+		expect(total).toMatchObject({ clicks: 61, impressions: 2000 });
+		expect(total.position).toBeCloseTo((3 * 1600 + 8 * 400) / 2000, 10);
+	});
+
+	it("breaks down by query, most clicks first, each position weighted by its impressions", () => {
+		expect(read(rowsAsk())).toEqual([
+			["acme shoes", 45, 1101, Number(((2 * 1000 + 90 + 4 * 100) / 1101).toFixed(4))],
+			["Acme Boots", 7, 70, 6],
+			["running shoes", 3, 300, 11],
+			["acme home", 3, 30, Number(((1 * 20 + 3 * 10) / 30).toFixed(4))],
+		]);
+	});
+
+	it("keeps to a query's pages, a page's queries, a path's and a term's", () => {
+		expect(read(rowsAsk({ dimension: "page", query: "acme shoes" })).map((one) => one[0])).toEqual([
+			"https://example.com/shoes",
+			"https://example.com/shoes?color=red#:~:text=red",
+		]);
+		expect(read(rowsAsk({ page: "https://example.com/shoes" }))).toEqual([
+			["acme shoes", 40, 1001, Number((2090 / 1001).toFixed(4))],
+		]);
+		expect(read(rowsAsk({ path: "/shoes" })).map((one) => one[0])).toEqual(["acme shoes"]);
+		expect(read(rowsAsk({ path: "/shoes/" })).map((one) => one[0])).toEqual(["running shoes"]);
+		expect(read(rowsAsk({ path: "/" }))).toEqual([
+			["acme home", 3, 30, Number((50 / 30).toFixed(4))],
+		]);
+		expect(read(rowsAsk({ search: "ACME" })).map((one) => one[0])).toEqual([
+			"acme shoes",
+			"Acme Boots",
+			"acme home",
+		]);
+		expect(read(rowsAsk({ keys: ["acme home", "it's none"] })).map((one) => one[0])).toEqual([
+			"acme home",
+		]);
+		expect(read(rowsAsk({ keys: [] }))).toEqual([]);
+		expect(read(rowsAsk({ limit: 1 })).map((one) => one[0])).toEqual(["acme shoes"]);
+	});
+});
+
+describe.skipIf(!hasDuckDb() || !hasUv())("search performance's reads, in both engines", () => {
+	it("each day's totals", () => {
+		const duck = duckRows(searchDaysSql(duckTable(BY_DATE), SCOPE));
+		const fusion = datafusionWith(searchDaysSql("by_date", SCOPE), { by_date: BY_DATE });
+		expect(comparable(fusion)).toEqual(comparable(duck));
+	});
+	for (const [name, ask] of ASKS) {
+		it(name, () => {
+			const duck = duckRows(searchRowsSql(duckTable(QUERY_PAGE), ask));
+			const fusion = datafusionWith(searchRowsSql("by_query_page", ask), {
+				by_query_page: QUERY_PAGE,
+			});
+			expect(comparable(fusion)).toEqual(comparable(duck));
+		});
+	}
+});

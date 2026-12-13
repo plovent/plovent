@@ -9,6 +9,8 @@
     "./experiments": "./src/experimentschema.ts",
     "./scopes": "./src/scopes.ts",
     "./app-calls": "./src/app-calls.ts",
+    "./search-console": "./src/searchconsoleschema.ts",
+    "./ad-accounts": "./src/adaccountschema.ts",
     "./test-accounts": "./src/test-accounts.ts"
   },
   "scripts": {

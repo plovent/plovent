@@ -2909,6 +2909,84 @@ export const WebServed = v.strictObject({
 	dry_run: v.optional(v.boolean()),
 });
 
+/**
+ * Search Console's clicks, impressions, CTR and position (§5.72), from the
+ * `search_analytics_*` tables its daily read writes: one property's search
+ * type, by day or by query, page, country or device, against the period
+ * before. Of pages and queries, never visitors.
+ */
+export const SearchPerformance = v.strictObject({
+	kind: v.literal("search_performance"),
+	dimension: v.optional(
+		v.pipe(
+			v.picklist(["date", "query", "page", "country", "device"]),
+			v.description("What a row is: `query` unless said; `date`, each day's totals."),
+		),
+	),
+	window: v.optional(
+		v.pipe(
+			Window,
+			v.description(
+				"How many days, and the last one asked: Search Console's data ends about three days ago, so the days end on the last one read where the window ends later, the window's length kept. `-28d` unless said; `all`, the 16 months Google keeps.",
+			),
+		),
+	),
+	property: v.optional(
+		v.pipe(
+			name(2000),
+			v.description(
+				"A connected property, as Search Console lists it (`sc-domain:example.com`), or its connection's id: the first connected unless said, never several summed, as a domain property and a URL-prefix one count the same clicks.",
+			),
+		),
+	),
+	search_type: v.optional(
+		v.pipe(
+			v.picklist(["web", "image", "video", "news"]),
+			v.description("`web` unless said; another only where the connection reads it."),
+		),
+	),
+	query: v.optional(
+		v.pipe(
+			name(2000),
+			v.description('Only this query\'s rows, with `dimension: "page"`: the pages it led to.'),
+		),
+	),
+	page: v.optional(
+		v.pipe(
+			name(2000),
+			v.description(
+				'Only this page\'s rows, its address as Google reports it, with `dimension: "query"`: the queries that led to it.',
+			),
+		),
+	),
+	path: v.optional(
+		v.pipe(
+			name(2000),
+			v.regex(/^\//u, "a path, starting `/`"),
+			v.description(
+				"As `page`, by the page's path on any host, its query string and fragment cut: as the site's own analytics names a page.",
+			),
+		),
+	),
+	search: v.optional(
+		v.pipe(
+			name(200),
+			v.description("Only the rows whose query, page, country or device holds this, any case."),
+		),
+	),
+	compare: v.optional(
+		v.pipe(
+			v.boolean(),
+			v.description("The as many days before too, each row's and the totals: true unless said."),
+		),
+	),
+	limit: v.optional(
+		v.pipe(int(1, 1000), v.description("Rows answered, most clicks first: 100 unless said.")),
+	),
+	timezone: v.optional(name(64)),
+	dry_run: v.optional(v.boolean()),
+});
+
 export const Question = v.variant("kind", [
 	Trend,
 	Funnel,
@@ -2923,6 +3001,7 @@ export const Question = v.variant("kind", [
 	WebAiBots,
 	WebVitals,
 	WebServed,
+	SearchPerformance,
 	Attribution,
 	Heatmap,
 	ScrollDepth,
@@ -3024,6 +3103,7 @@ export type WebStatsQuestion = v.InferOutput<typeof WebStats>;
 export type WebAiBotsQuestion = v.InferOutput<typeof WebAiBots>;
 export type WebVitalsQuestion = v.InferOutput<typeof WebVitals>;
 export type WebServedQuestion = v.InferOutput<typeof WebServed>;
+export type SearchPerformanceQuestion = v.InferOutput<typeof SearchPerformance>;
 export type AttributionQuestion = v.InferOutput<typeof Attribution>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
@@ -8434,6 +8514,85 @@ export const WebServedAnswer = v.object({
 				v.description(
 					"Cloudflare's part: the hosts it was read for, what of the window it keeps, and why it was not read; null where every host the project names was counted by its Worker",
 				),
+			),
+		}),
+	),
+	meta: v.object({
+		window: v.object({ from: v.string(), to: v.string() }),
+		timezone: v.string(),
+	}),
+});
+
+const SearchMetricsAnswer = v.object({
+	clicks: v.number(),
+	impressions: v.number(),
+	ctr: v.pipe(
+		v.nullable(v.number()),
+		v.description("Clicks over impressions, 0 to 1; null with none"),
+	),
+	position: v.pipe(
+		v.nullable(v.number()),
+		v.description(
+			"Average position, weighted by impressions: `sum(position * impressions) / sum(impressions)`; null with none",
+		),
+	),
+});
+
+const SearchDays = v.object({ from: v.string(), to: v.string() });
+
+export const SearchPerformanceAnswer = v.object({
+	kind: v.literal("search_performance"),
+	results: v.nullable(
+		v.object({
+			status: v.pipe(
+				v.picklist(["ok", "not_read", "not_connected", "not_configured"]),
+				v.description(
+					"`not_read`: connected, no day read yet; `not_connected`: no Search Console property connected; `not_configured`: this deployment keeps none",
+				),
+			),
+			detail: v.nullable(v.string()),
+			property: v.nullable(v.string()),
+			properties: v.pipe(
+				v.array(v.string()),
+				v.description("Every property connected, as `property` may name them"),
+			),
+			search_type: v.string(),
+			dimension: v.picklist(["date", "query", "page", "country", "device"]),
+			days: v.pipe(
+				v.nullable(SearchDays),
+				v.description("The Pacific days read, inclusive: Search Console's own"),
+			),
+			previous_days: v.nullable(SearchDays),
+			last_day: v.pipe(
+				v.nullable(v.string()),
+				v.description("The last day the property's tables hold: about three days ago"),
+			),
+			totals: v.pipe(
+				v.nullable(SearchMetricsAnswer),
+				v.description(
+					"`search_analytics_by_date`'s: the only totals that count the queries Google withholds",
+				),
+			),
+			previous_totals: v.nullable(SearchMetricsAnswer),
+			daily: v.pipe(
+				v.array(v.object({ date: v.string(), ...SearchMetricsAnswer.entries })),
+				v.description("Each day's totals, every day of `days` with a row"),
+			),
+			rows: v.array(
+				v.object({
+					key: v.pipe(
+						v.nullable(v.string()),
+						v.description(
+							"The query, the page's address, the country as ISO 3166-1 alpha-2 (null for Google's unknown region), the device, or the date",
+						),
+					),
+					...SearchMetricsAnswer.entries,
+					previous: v.nullable(SearchMetricsAnswer),
+				}),
+			),
+			table: v.pipe(
+				v.nullable(v.string()),
+				v.description("The table the rows were read from, as SQL names it"),
 			),
 		}),
 	),

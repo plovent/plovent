@@ -34,3 +34,42 @@ export function SortButton({
 		</button>
 	);
 }
+
+/**
+ * A cell's value that opens more of it, a panel or another view: a link's
+ * colour, pressed in as other buttons are.
+ */
+export function CellButton({
+	title,
+	onClick,
+	children,
+}: {
+	/** What it opens, on hover. */
+	title: string;
+	onClick: () => void;
+	children: ReactNode;
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			title={title}
+			className="cursor-pointer rounded-corner text-start text-kumo-link transition-transform duration-160 ease-out hover:underline focus-visible:outline-2 focus-visible:outline-kumo-brand active:scale-97 motion-reduce:transition-none motion-reduce:active:scale-100"
+		>
+			{children}
+		</button>
+	);
+}
+
+/** A figure's move, green where it's for the better, red where for the worse, plain where neither. */
+export function Moved({ better, children }: { better: boolean | null; children: ReactNode }) {
+	return (
+		<span
+			className={
+				better === null ? "text-kumo-subtle" : better ? "text-kumo-success" : "text-kumo-danger"
+			}
+		>
+			{children}
+		</span>
+	);
+}

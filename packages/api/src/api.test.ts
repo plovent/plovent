@@ -494,6 +494,7 @@ describe("the OpenAPI document", () => {
 			"recordings",
 			"retention",
 			"scroll_depth",
+			"search_performance",
 			"stickiness",
 			"trend",
 			"web_ai_bots",

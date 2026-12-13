@@ -1,12 +1,37 @@
 /**
- * Search Console connections (API.md §5.72): what their routes take and
- * answer, for the OpenAPI document. The requests are the routes' own
- * valibot schemas (`searchconsole.ts`).
+ * Search Console connections (API.md §5.72): what their routes take, as
+ * the routes (`searchconsole.ts`) validate it, and answer, for the OpenAPI
+ * document and the app. Valibot alone, so the app reads its types without
+ * the reader behind the routes.
  */
 
 import * as v from "valibot";
 import type { OperationId } from "./operations.ts";
-import { ChangeSearchConsole, ConnectSearchConsole } from "./searchconsole.ts";
+
+/** The search types a connection reads: `@plovent/warehouse/search`'s `SEARCH_TYPES`. */
+export const SEARCH_TYPE_NAMES = ["web", "image", "video", "news"] as const;
+
+const ChosenTypes = v.pipe(v.array(v.picklist(SEARCH_TYPE_NAMES)), v.minLength(1), v.maxLength(4));
+
+/** A service account's JSON key, as the file's text or as its object. */
+export const Credentials = v.strictObject({
+	service_account: v.union([v.string(), v.record(v.string(), v.unknown())]),
+});
+
+export const ConnectSearchConsole = v.strictObject({
+	property: v.pipe(v.string(), v.minLength(1), v.maxLength(2000)),
+	credentials: Credentials,
+	/** `web` always; `image`, `video`, `news` each a read of their own from 16 months back. */
+	search_types: v.optional(ChosenTypes),
+	/** Whether to test before keeping it: true unless said. */
+	test: v.optional(v.boolean()),
+});
+
+export const ChangeSearchConsole = v.strictObject({
+	search_types: v.optional(ChosenTypes),
+	paused: v.optional(v.boolean()),
+	credentials: v.optional(Credentials),
+});
 
 const describe = <T extends v.GenericSchema>(schema: T, text: string) =>
 	v.pipe(schema, v.description(text));
@@ -16,7 +41,7 @@ const Problem = describe(
 	"Why the property cannot be read, and exactly what to do where",
 );
 
-const SearchTypes = v.array(v.picklist(["web", "image", "video", "news"]));
+const SearchTypes = v.array(v.picklist(SEARCH_TYPE_NAMES));
 
 const SearchConsoleConnection = describe(
 	v.object({

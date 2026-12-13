@@ -150,6 +150,10 @@ export interface BreakdownRow {
 	/** Its share of the card's first figure, 0 to 1, drawn behind it. */
 	fill: number;
 	value: string;
+	/** Opens what's behind the row, where there's more to it: the row is then a button. */
+	onPick?: () => void;
+	/** What opening it shows, on hover. */
+	pickLabel?: string;
 }
 
 /** A ranked list: each row's label over a bar of its share, its figure at the end. */
@@ -161,16 +165,37 @@ export function BreakdownList({ head, rows }: { head: [string, string]; rows: Br
 				<span>{head[1]}</span>
 			</div>
 			<ol className="flex flex-col gap-0.5">
-				{rows.map((row) => (
-					<li
-						key={row.key}
-						className="breakdown-row relative flex min-w-0 items-center justify-between gap-3 px-2 py-1.5"
-						style={{ "--fill": row.fill } as CSSProperties}
-					>
-						<span className="relative min-w-0 truncate text-kumo-default">{row.label}</span>
-						<span className="relative tabular-nums text-kumo-strong">{row.value}</span>
-					</li>
-				))}
+				{rows.map((row) => {
+					const inner = (
+						<>
+							<span className="relative min-w-0 truncate text-kumo-default">{row.label}</span>
+							<span className="relative tabular-nums text-kumo-strong">{row.value}</span>
+						</>
+					);
+					return (
+						<li
+							key={row.key}
+							className={cx(
+								"breakdown-row relative flex min-w-0",
+								!row.onPick && "items-center justify-between gap-3 px-2 py-1.5",
+							)}
+							style={{ "--fill": row.fill } as CSSProperties}
+						>
+							{row.onPick ? (
+								<button
+									type="button"
+									onClick={row.onPick}
+									title={row.pickLabel}
+									className="relative flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-corner px-2 py-1.5 text-start transition-transform duration-160 ease-out hover:underline focus-visible:outline-2 focus-visible:outline-kumo-brand active:scale-97 motion-reduce:transition-none motion-reduce:active:scale-100"
+								>
+									{inner}
+								</button>
+							) : (
+								inner
+							)}
+						</li>
+					);
+				})}
 			</ol>
 		</div>
 	);
@@ -192,6 +217,60 @@ export function Facts({
 					<dd className="min-w-0 break-words text-kumo-default">{fact.value}</dd>
 				</div>
 			))}
+		</dl>
+	);
+}
+
+/**
+ * A card's headline figures, small, four a row and two on a phone: each its
+ * label, the figure, and its move from the days before, green where it's
+ * for the better.
+ */
+export function Figures({
+	figures,
+	against,
+}: {
+	figures: ReadonlyArray<{
+		key: string;
+		label: string;
+		value: ReactNode;
+		/** Percent change from the days before; null where there's nothing to compare; left out, unsaid. */
+		change?: number | null;
+		increaseIsBad?: boolean;
+	}>;
+	/** What the change is against, for a screen reader and a tooltip. */
+	against: string;
+}) {
+	return (
+		<dl className="grid grid-cols-4 gap-3 max-sm:grid-cols-2">
+			{figures.map((figure) => {
+				const good =
+					figure.change != null &&
+					figure.change !== 0 &&
+					figure.change > 0 !== Boolean(figure.increaseIsBad);
+				return (
+					<div key={figure.key} className="flex min-w-0 flex-col gap-0.5">
+						<dt className="text-xs text-kumo-subtle">{figure.label}</dt>
+						<dd className="text-lg font-semibold tabular-nums text-kumo-strong">{figure.value}</dd>
+						{figure.change !== undefined && (
+							<dd
+								className={cx(
+									"text-xs tabular-nums",
+									figure.change === null || figure.change === 0
+										? "text-kumo-subtle"
+										: good
+											? "text-kumo-success"
+											: "text-kumo-danger",
+								)}
+								title={`Against ${against}`}
+							>
+								{figure.change === null ? "–" : `${figure.change > 0 ? "+" : ""}${figure.change}%`}
+								<span className="sr-only"> against {against}</span>
+							</dd>
+						)}
+					</div>
+				);
+			})}
 		</dl>
 	);
 }

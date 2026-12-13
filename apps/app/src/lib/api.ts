@@ -108,7 +108,11 @@ import type {
 	WebOverviewAnswer,
 	WebStats,
 	WebStatsAnswer,
+	SearchPerformance,
+	SearchPerformanceAnswer,
 } from "@plovent/api/schema";
+import type { AdAccount } from "@plovent/api/ad-accounts";
+import type { COMPONENTS as SearchConsoleSchemas } from "@plovent/api/search-console";
 import type * as v from "valibot";
 
 import { asShown } from "./local.ts";
@@ -173,6 +177,10 @@ interface Questions {
 	web_ai_bots: [v.InferInput<typeof WebAiBots>, v.InferOutput<typeof WebAiBotsAnswer>];
 	web_vitals: [v.InferInput<typeof WebVitals>, v.InferOutput<typeof WebVitalsAnswer>];
 	web_served: [v.InferInput<typeof WebServed>, v.InferOutput<typeof WebServedAnswer>];
+	search_performance: [
+		v.InferInput<typeof SearchPerformance>,
+		v.InferOutput<typeof SearchPerformanceAnswer>,
+	];
 	attribution: [v.InferInput<typeof Attribution>, v.InferOutput<typeof AttributionAnswer>];
 	events: [v.InferInput<typeof Events>, v.InferOutput<typeof EventsAnswer>];
 	persons: [v.InferInput<typeof Persons>, v.InferOutput<typeof PersonsAnswer>];
@@ -771,6 +779,66 @@ export const issueProxySecret = (project: string, label: string, expires_at?: st
 /** Revokes one of the project's proxy secrets, by its id. */
 export const revokeProxySecret = (project: string, id: string) =>
 	call<undefined>(`/tokens/${encodeURIComponent(id)}`, { project, method: "DELETE" });
+
+export type SearchConnection = v.InferOutput<typeof SearchConsoleSchemas.SearchConsoleConnection>;
+export type SearchConnections = v.InferOutput<typeof SearchConsoleSchemas.SearchConsoleConnections>;
+export type SearchConnected = v.InferOutput<typeof SearchConsoleSchemas.SearchConsoleConnected>;
+export type SearchConnect = v.InferInput<typeof SearchConsoleSchemas.ConnectSearchConsole>;
+export type SearchChange = v.InferInput<typeof SearchConsoleSchemas.ChangeSearchConsole>;
+export type SearchRunStarted = v.InferOutput<typeof SearchConsoleSchemas.SearchConsoleRunStarted>;
+export type AdAccountObject = v.InferOutput<typeof AdAccount>;
+
+/** A list the deployment keeps none of (404, 501), or the person may not read (403): null. */
+async function unlessMissing<T>(asked: Promise<T>): Promise<T | null> {
+	try {
+		return await asked;
+	} catch (error) {
+		if (error instanceof ApiError && [403, 404, 501].includes(error.status)) return null;
+		throw error;
+	}
+}
+
+/** The project's Search Console properties (API.md §5.72); null where the deployment keeps none. */
+export const listSearchConnections = (project: string, signal?: AbortSignal) =>
+	unlessMissing(call<SearchConnections>("/search_console", { project, signal }));
+
+/** Connects a property with a service account's key: tested, sealed, never said back. */
+export const connectSearchConsole = (project: string, connect: SearchConnect) =>
+	call<SearchConnected>("/search_console", { project, body: connect });
+
+/** Changes a connection's search types, pauses it, or gives it a new key. */
+export const changeSearchConsole = (project: string, connection: string, change: SearchChange) =>
+	call<SearchConnected>(`/search_console/${encodeURIComponent(connection)}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
+
+/** Tests a connection again: its setup problem set or cleared. */
+export const testSearchConsole = (project: string, connection: string) =>
+	call<SearchConnected>(`/search_console/${encodeURIComponent(connection)}/test`, {
+		project,
+		body: {},
+	});
+
+/** Reads a connection now: four by hand a day. */
+export const syncSearchConsole = (project: string, connection: string) =>
+	call<SearchRunStarted>(`/search_console/${encodeURIComponent(connection)}/sync`, {
+		project,
+		body: {},
+	});
+
+/** Disconnects a property: read no more, its tables' rows kept. */
+export const removeSearchConsole = (project: string, connection: string) =>
+	call<SearchConnected>(`/search_console/${encodeURIComponent(connection)}`, {
+		project,
+		method: "DELETE",
+	});
+
+/** The project's ad accounts (API.md §5.64), listed only; null where the deployment keeps none. */
+export const listAdAccounts = async (project: string, signal?: AbortSignal) =>
+	(await unlessMissing(call<{ results: AdAccountObject[] }>("/ad_accounts", { project, signal })))
+		?.results ?? null;
 
 /**
  * Whether the person signed in can't sign in again yet: no Access, passkey

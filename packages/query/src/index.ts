@@ -697,6 +697,22 @@ export {
 	URL_EXPANDED_REASON,
 } from "./adperformance.ts";
 export {
+	addSums,
+	countryAlpha2,
+	metricsOf,
+	PAGE_PATH_SQL,
+	pathsOf,
+	SEARCH_DIMENSIONS,
+	type SearchDimension,
+	type SearchMetrics,
+	type SearchRowsAsk,
+	type SearchScope,
+	type SearchSums,
+	searchDaysSql,
+	searchRowsSql,
+	sumsOf,
+} from "./searchperformance.ts";
+export {
 	AD_ARMS,
 	AD_ROWS_READ,
 	type AdArm,

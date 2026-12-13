@@ -2450,7 +2450,8 @@ One question per request, as `{"kind": …}`.
 - **Kinds:** `trend`, `funnel`, `funnel_correlation` (§5.33), `retention`,
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
   `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
-  (§5.50), `web_served` (§5.46), `attribution` (§5.70), the
+  (§5.50), `web_served` (§5.46), `search_performance` (§5.72),
+  `attribution` (§5.70), the
   heatmaps', the experiments', `events`, `persons`, `recordings`,
   `actors`, and AI
   observability's `ai_traces`, `ai_trace`, `ai_sessions` and `ai_users`
@@ -18450,7 +18451,7 @@ and nothing more, a refusal and a waiting approval said, the path and the
 option a site pastes, the hosts, and no entry where the deployment keeps
 no links.
 
-### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables]**
+### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, the app's pages, MCP]**
 
 Search Console's clicks, impressions, CTR and positions, read daily into
 tables beside the site's own analytics. The data is about pages and
@@ -18577,8 +18578,65 @@ tables' `TABLES`, `R2_CATALOG_TOKEN`, `R2_SQL_ACCOUNT_ID` and `R2_SQL_BUCKET`
 as for ad accounts (§5.64). A Worker deploy brings it. `GET /v0`'s
 `features.search_console` says whether the deployment has it.
 
-**Not yet.** Reports over the tables, a Connections page and MCP tools;
-AI Overviews' own figures; Bing's; and a live read of a real property.
+**The question: `search_performance`** (`POST /v0/query`, `query:read`;
+MCP `search_performance`), asked, never saved. It reads one property: the
+`property` named (its name or its connection's id; 400 naming those
+connected otherwise), else the first connected, as a domain property and a
+URL-prefix property of one site count the same clicks and are never summed.
+`search_type` is `web` unless sent. `window` is `-28d` unless sent (`all`
+is the 16 months Google keeps) and counts days in `timezone`: they end on
+the window's last day or the last day read, whichever is earlier, as the
+data ends about three days ago, with the window's length kept; `compare`
+(true unless sent) reads as many days before. `dimension` is `query` unless
+sent, or `page`, `country`, `device` or `date`; `search` keeps to rows whose
+value holds it (any case); `limit` is 100 unless sent, at most 1,000. A
+query's pages are `dimension: "page"` with `query`; a page's queries are
+`dimension: "query"` with `page` (its address as Google reports it) or
+`path` (`/pricing`: on any host, its query string and fragment cut, `/`
+matching the bare host too); both read `by_query_page`, refused with
+another dimension (400, `attr` the filter). The answer's `results` say
+`status`: `ok`; `not_connected` (no property); `not_read` (the type is not
+among the connection's search types, or nothing is read yet), with
+`detail` saying what to do; or `not_configured` (no `ADS`). With `ok`:
+`property`, `properties` (each connected), `days` and `previous_days`
+(`{from, to}`, Pacific dates), `last_day` read, `totals` and
+`previous_totals` from `by_date` (`clicks`, `impressions`, `ctr`,
+`position`), `daily` (each day of `days` read, by `date`), and `rows`
+(`key`, its metrics, and `previous`, the days before's for the same key, a
+key not there then all zeros), clicks first, from `table`. `ctr` is clicks
+over impressions summed; `position` is **always weighted by impressions**,
+`sum(position * impressions) / sum(impressions)`, never a plain average,
+and null with no impressions. A country is ISO 3166-1 alpha-2 (`US`;
+Kosovo `XK`), null for Google's unknown `ZZZ`. A breakdown's rows add up to
+less than `totals`, which count the queries Google withholds.
+
+**MCP.** `search_performance` asks the question above (`features:
+["search_console", "query"]`); `search_console_connections` lists the
+project's connections, or one with its last ten runs by `id`, never a key
+(`project:read`). Connecting, testing, reading now and disconnecting stay
+the API's and the app's: a key is a person's to give.
+
+**In the app.** The Overview's Search card, beside Sources: clicks,
+impressions, CTR and average position against the days before, each day's
+clicks, the top five queries and pages, and the day the figures end on;
+with no property, a line linking to Connections. The Search page
+(`/search`): the same figures over the range, then Queries, Pages,
+Countries and Devices, each row's clicks, their change, impressions, CTR,
+position and the places it moved, kept to a term, a query opening the
+pages it led to and a page the queries that led to it, and the note that
+the rows add up to less than the totals. A page of the Overview's Pages
+card opens its top 20 queries by its path. The Connections page
+(`/connections`): each property with its service account, search types,
+last read and setup problem; a form to connect one (its name, the key
+pasted or picked as a file, read in the browser and sent once, and its
+search types); and, for a person with `project:write`, its search types
+changed, read now, tested, paused and disconnected once confirmed. Ad
+accounts are listed there, read only: they are connected with the API
+(§5.64). Each shows only where `features.search_console` (or
+`features.ad_accounts`) says the deployment has it.
+
+**Not yet.** AI Overviews' own figures; Bing's; and a live read of a real
+property.
 
 **Tests.** `packages/warehouse/src/search/property.test.ts` for the
 property's name and the listed one a near miss meant (PostHog's cases);
@@ -18589,7 +18647,15 @@ and the rows' types; `types.test.ts` for the windows; `read.test.ts` for a
 read end to end into an in-memory catalog read back by DuckDB, a first read
 spread over runs, a read taken up where it stopped, a rate limit slept
 through, a setup problem, a disconnect, and the test.
-`packages/api/src/searchconsole.node.test.ts` through the API.
+`packages/api/src/searchconsole.node.test.ts` through the API, and the
+question asked of tables DuckDB reads (the days ending on the last day
+read, position weighted by impressions, a query's pages, a page's queries
+by path on any host, countries, refusals);
+`packages/query/src/searchperformance-dialect.test.ts` for its SQL in R2
+SQL's subset, run in DuckDB and DataFusion alike, and a weighted position
+told from a plain average; `packages/mcp/src/mcp.test.ts` for the tools;
+`apps/app/src/features/search/search.test.tsx` and
+`features/connections/connections.test.tsx` for the pages.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -20244,6 +20310,8 @@ the extension.
 | `destinations` | `GET /v0/hog_functions`; with `id`, `/{id}`; `view` `logs`, `metrics`, `/{id}/logs`, `/{id}/metrics`; `view: "templates"`, `GET /v0/hog_function_templates` (were `destination`, `destination_logs`, `destination_metrics`, `destination_templates`); `view: "test_conversion"`, `POST /v0/hog_functions/{id}/test_conversion` (§5.63) | `hog_function:read`; `hog_function:write` to test a conversion |
 | `ad_accounts` | `action` `status`, `GET /v0/ad_accounts` (with `id`, `/{id}`); `connect`, `POST /v0/ad_accounts`; `test`, `POST …/{id}/test`; `sync`, `POST …/{id}/sync` (§5.64) | `project:write`: never an agent's |
 | `ad_performance` | `view` `performance` (default), `POST /v0/ad_accounts/performance` (§5.64); `match`, `POST /v0/ad_accounts/match`; `suffix`, `GET /v0/ad_accounts/tracking_suffix` (§5.66) | `query:read` |
+| `search_performance` | `POST /v0/query`, `search_performance` (§5.72) | `query:read` |
+| `search_console_connections` | `GET /v0/search_console`; with `id`, `/{id}` (§5.72): read only, connecting is a person's | `project:read` |
 | `batch_exports`, `batch_export_runs`, `batch_export_logs` | `GET /v0/batch_exports`, `/{id}/runs`, `/{id}/logs` | `batch_export:read` |
 | `warehouse_sources`, `warehouse_tables`, `warehouse_syncs`, `warehouse_table_logs` | `GET /v0/external_data_sources`, `/v0/external_data_schemas`, `/v0/external_data_sources/{id}/jobs`, `/v0/external_data_schemas/{id}/logs` | `external_data_source:read` |
 | `views`, `view_lineage` | `GET /v0/warehouse_saved_queries`, `GET /v0/data_modeling_nodes/lineage` | `warehouse_view:read` |

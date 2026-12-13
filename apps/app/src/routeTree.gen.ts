@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AttributionRouteImport } from './routes/attribution'
+import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as FormsRouteImport } from './routes/forms'
 import { Route as FunnelsRouteImport } from './routes/funnels'
 import { Route as InstallRouteImport } from './routes/install'
@@ -18,6 +19,7 @@ import { Route as LinksRouteImport } from './routes/links'
 import { Route as PathsRouteImport } from './routes/paths'
 import { Route as ReplaysRouteImport } from './routes/replays'
 import { Route as RetentionRouteImport } from './routes/retention'
+import { Route as SearchRouteImport } from './routes/search'
 import { Route as SqlRouteImport } from './routes/sql'
 import { Route as TrendsRouteImport } from './routes/trends'
 import { Route as UsageRouteImport } from './routes/usage'
@@ -54,6 +56,11 @@ const AttributionRoute = AttributionRouteImport.update({
   path: '/attribution',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConnectionsRoute = ConnectionsRouteImport.update({
+  id: '/connections',
+  path: '/connections',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FormsRoute = FormsRouteImport.update({
   id: '/forms',
   path: '/forms',
@@ -87,6 +94,11 @@ const ReplaysRoute = ReplaysRouteImport.update({
 const RetentionRoute = RetentionRouteImport.update({
   id: '/retention',
   path: '/retention',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SearchRoute = SearchRouteImport.update({
+  id: '/search',
+  path: '/search',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SqlRoute = SqlRouteImport.update({
@@ -218,6 +230,7 @@ const SlotsEditRoute = SlotsEditRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/attribution': typeof AttributionRoute
+  '/connections': typeof ConnectionsRoute
   '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
@@ -225,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/paths': typeof PathsRoute
   '/replays': typeof ReplaysRoute
   '/retention': typeof RetentionRoute
+  '/search': typeof SearchRoute
   '/sql': typeof SqlRoute
   '/trends': typeof TrendsRoute
   '/usage': typeof UsageRoute
@@ -254,6 +268,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/attribution': typeof AttributionRoute
+  '/connections': typeof ConnectionsRoute
   '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
@@ -261,6 +276,7 @@ export interface FileRoutesByTo {
   '/paths': typeof PathsRoute
   '/replays': typeof ReplaysRoute
   '/retention': typeof RetentionRoute
+  '/search': typeof SearchRoute
   '/sql': typeof SqlRoute
   '/trends': typeof TrendsRoute
   '/usage': typeof UsageRoute
@@ -291,6 +307,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/attribution': typeof AttributionRoute
+  '/connections': typeof ConnectionsRoute
   '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
@@ -298,6 +315,7 @@ export interface FileRoutesById {
   '/paths': typeof PathsRoute
   '/replays': typeof ReplaysRoute
   '/retention': typeof RetentionRoute
+  '/search': typeof SearchRoute
   '/sql': typeof SqlRoute
   '/trends': typeof TrendsRoute
   '/usage': typeof UsageRoute
@@ -329,6 +347,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/attribution'
+    | '/connections'
     | '/forms'
     | '/funnels'
     | '/install'
@@ -336,6 +355,7 @@ export interface FileRouteTypes {
     | '/paths'
     | '/replays'
     | '/retention'
+    | '/search'
     | '/sql'
     | '/trends'
     | '/usage'
@@ -365,6 +385,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/attribution'
+    | '/connections'
     | '/forms'
     | '/funnels'
     | '/install'
@@ -372,6 +393,7 @@ export interface FileRouteTypes {
     | '/paths'
     | '/replays'
     | '/retention'
+    | '/search'
     | '/sql'
     | '/trends'
     | '/usage'
@@ -401,6 +423,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/attribution'
+    | '/connections'
     | '/forms'
     | '/funnels'
     | '/install'
@@ -408,6 +431,7 @@ export interface FileRouteTypes {
     | '/paths'
     | '/replays'
     | '/retention'
+    | '/search'
     | '/sql'
     | '/trends'
     | '/usage'
@@ -438,6 +462,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AttributionRoute: typeof AttributionRoute
+  ConnectionsRoute: typeof ConnectionsRoute
   FormsRoute: typeof FormsRoute
   FunnelsRoute: typeof FunnelsRoute
   InstallRoute: typeof InstallRoute
@@ -445,6 +470,7 @@ export interface RootRouteChildren {
   PathsRoute: typeof PathsRoute
   ReplaysRoute: typeof ReplaysRoute
   RetentionRoute: typeof RetentionRoute
+  SearchRoute: typeof SearchRoute
   SqlRoute: typeof SqlRoute
   TrendsRoute: typeof TrendsRoute
   UsageRoute: typeof UsageRoute
@@ -486,6 +512,13 @@ declare module '@tanstack/react-router' {
       path: '/attribution'
       fullPath: '/attribution'
       preLoaderRoute: typeof AttributionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/connections': {
+      id: '/connections'
+      path: '/connections'
+      fullPath: '/connections'
+      preLoaderRoute: typeof ConnectionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/forms': {
@@ -535,6 +568,13 @@ declare module '@tanstack/react-router' {
       path: '/retention'
       fullPath: '/retention'
       preLoaderRoute: typeof RetentionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/search': {
+      id: '/search'
+      path: '/search'
+      fullPath: '/search'
+      preLoaderRoute: typeof SearchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sql': {
@@ -718,6 +758,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AttributionRoute: AttributionRoute,
+  ConnectionsRoute: ConnectionsRoute,
   FormsRoute: FormsRoute,
   FunnelsRoute: FunnelsRoute,
   InstallRoute: InstallRoute,
@@ -725,6 +766,7 @@ const rootRouteChildren: RootRouteChildren = {
   PathsRoute: PathsRoute,
   ReplaysRoute: ReplaysRoute,
   RetentionRoute: RetentionRoute,
+  SearchRoute: SearchRoute,
   SqlRoute: SqlRoute,
   TrendsRoute: TrendsRoute,
   UsageRoute: UsageRoute,

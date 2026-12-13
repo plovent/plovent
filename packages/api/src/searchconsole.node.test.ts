@@ -10,17 +10,23 @@
 
 import { randomBytes } from "node:crypto";
 import { secretBox } from "@plovent/secrets";
+import type { QueryEngine, QueryPlan } from "@plovent/query";
 import {
+	SEARCH_TYPES,
 	type SearchCredential,
 	SearchConsoles,
 	type SearchReadParams,
 	searchSealedFor,
+	type SearchTableKind,
+	searchTableName,
 } from "@plovent/warehouse/search";
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
+import { duckRows, hasDuckDb } from "../../query/src/engines.fixture.ts";
 import { type Answer, fakeFetch, serviceAccount } from "../../warehouse/src/ads/fakes.fixture.ts";
 import { type ApiEnv, handleApi } from "./api.ts";
 import type { SearchDeps, SearchStore } from "./searchconsole.ts";
+import { SEARCH_TYPE_NAMES } from "./searchconsoleschema.ts";
 import { MemoryTokenStore } from "./tokens.ts";
 
 type Json = Record<string, unknown>;
@@ -63,7 +69,10 @@ function fakeGoogle(sites: () => Site[] | Answer) {
 
 const restricted = (siteUrl: string): Site => ({ siteUrl, permissionLevel: "siteRestrictedUser" });
 
-async function setup(google: SearchDeps["fetch"], options: { boxed?: boolean } = {}) {
+async function setup(
+	google: SearchDeps["fetch"],
+	options: { boxed?: boolean; engine?: QueryEngine } = {},
+) {
 	const tokens = new MemoryTokenStore();
 	const box = options.boxed === false ? null : await secretBox(randomBytes(32).toString("base64"));
 	const started: SearchReadParams[] = [];
@@ -89,7 +98,12 @@ async function setup(google: SearchDeps["fetch"], options: { boxed?: boolean } =
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 			}),
 			ENV,
-			{ tokens, now: () => NOW, searchConsole },
+			{
+				tokens,
+				now: () => NOW,
+				searchConsole,
+				...(options.engine ? { engine: options.engine } : {}),
+			},
 		);
 		if (!response) throw new Error("not an API path");
 		const text = await response.text();
@@ -106,6 +120,10 @@ const connectBody = async (property: string, key?: SearchCredential) => ({
 });
 
 describe("connecting a Search Console property", () => {
+	it("takes the search types the read reads, as the app's schema names them without the warehouse", () => {
+		expect([...SEARCH_TYPE_NAMES]).toEqual([...SEARCH_TYPES]);
+	});
+
 	it("brings a pasted name to Search Console's form, tests it, seals its key, never says it back, and reads it at once", async () => {
 		const google = fakeGoogle(() => [restricted("sc-domain:example.com")]);
 		const t = await setup(google.fetch);
@@ -349,5 +367,203 @@ describe("a property once connected", () => {
 		expect(schema.text).toContain("search_analytics_by_query_page");
 		expect(schema.text).toContain("search_sitemaps");
 		expect(schema.text).not.toContain("search_analytics_by_device");
+	});
+});
+
+// ---- search_performance -------------------------------------------------------------
+
+type Rows = Array<Record<string, string | number>>;
+
+const PROPERTY = "sc-domain:example.com";
+
+/** A row of a table, the property's `web` results unless said. */
+const at = (date: string, clicks: number, impressions: number, position: number, more = {}) => ({
+	property: PROPERTY,
+	search_type: "web",
+	date,
+	clicks,
+	impressions,
+	ctr: impressions ? clicks / impressions : 0,
+	position,
+	...more,
+});
+
+/**
+ * The tables a read made, as rows: run by DuckDB with each table's location
+ * read as those rows, so the SQL the question asks is the SQL run.
+ */
+const TABLES: Partial<Record<SearchTableKind, Rows>> = {
+	by_date: [
+		// The period before.
+		at("2026-12-01", 20, 200, 4),
+		// The days asked: weighted, (2 × 100 + 10 × 300) / 400 = 8; a plain average would say 6.
+		at("2026-12-04", 10, 100, 2),
+		at("2026-12-10", 5, 300, 10),
+		// Long before, and another property's.
+		at("2026-11-01", 999, 999, 1),
+		at("2026-12-04", 999, 999, 1, { property: "https://example.com/" }),
+	],
+	by_query: [
+		at("2026-12-01", 20, 150, 3, { query: "acme" }),
+		at("2026-12-04", 8, 80, 1, { query: "acme" }),
+		at("2026-12-10", 2, 20, 9, { query: "acme" }),
+		at("2026-12-10", 3, 200, 12, { query: "boots" }),
+	],
+	by_country: [
+		at("2026-12-04", 10, 100, 2, { country: "usa" }),
+		at("2026-12-10", 5, 300, 10, { country: "zzz" }),
+	],
+	by_query_page: [
+		at("2026-12-04", 8, 80, 1, { query: "acme", page: "https://example.com/shoes?x=1" }),
+		at("2026-12-04", 1, 10, 5, { query: "boots", page: "https://www.example.com/shoes" }),
+		at("2026-12-04", 2, 20, 9, { query: "acme", page: "https://example.com/" }),
+	],
+};
+
+const valuesOf = (rows: Rows) => {
+	const columns = Object.keys(rows[0] ?? {});
+	const value = (v: unknown) =>
+		typeof v === "number" ? String(v) : `'${String(v).replaceAll("'", "''")}'`;
+	return `(SELECT * FROM (VALUES ${rows.map((row) => `(${columns.map((c) => value(row[c])).join(", ")})`).join(", ")}) AS t(${columns.join(", ")}))`;
+};
+
+/** DuckDB, each table's location read as its rows; the SQL it was asked kept. */
+function duckEngine() {
+	const asked: string[] = [];
+	const engine: QueryEngine = {
+		run: async (plan: QueryPlan) => {
+			asked.push(plan.sql);
+			let sql = plan.sql;
+			for (const [kind, rows] of Object.entries(TABLES)) {
+				sql = sql.replaceAll(
+					`warehouse.${searchTableName("shop", kind as SearchTableKind)}`,
+					valuesOf(rows as Rows),
+				);
+			}
+			return { rows: duckRows(sql) };
+		},
+	};
+	return { engine, asked };
+}
+
+describe.skipIf(!hasDuckDb())("search performance, asked of the tables", () => {
+	async function connected(read = true) {
+		const { engine, asked } = duckEngine();
+		const t = await setup(fakeGoogle(() => [restricted(PROPERTY)]).fetch, { engine });
+		const made = await t.call("POST", "/v0/search_console", ADMIN, await connectBody(PROPERTY));
+		const id = String((made.body.connection as Json).id);
+		if (read) {
+			const kept = t.consoles.state.connection(id);
+			if (!kept) throw new Error("not kept");
+			t.consoles.state.putConnection({ ...kept, read_through: { web: "2026-12-10" } });
+			t.consoles.tablesMade(Object.keys(TABLES) as SearchTableKind[]);
+		}
+		const reader = await t.issue(["query:read"]);
+		const ask = (question: Json) =>
+			t.call("POST", "/v0/query", reader, { kind: "search_performance", ...question });
+		return { t, id, ask, asked };
+	}
+
+	it("says when nothing is connected, and when a property is connected and not read yet", async () => {
+		const { engine } = duckEngine();
+		const t = await setup(fakeGoogle(() => []).fetch, { engine });
+		const reader = await t.issue(["query:read"]);
+		const none = await t.call("POST", "/v0/query", reader, { kind: "search_performance" });
+		expect(none.status).toBe(200);
+		expect(none.body.results).toMatchObject({ status: "not_connected", rows: [], totals: null });
+		const { ask } = await connected(false);
+		expect((await ask({})).body.results).toMatchObject({
+			status: "not_read",
+			property: PROPERTY,
+			last_day: null,
+		});
+	});
+
+	it("ends the days on the last one read, weighs position by impressions, and compares each row with the days before", async () => {
+		const { ask, asked } = await connected();
+		const answer = await ask({ window: { from: "-7d" } });
+		expect(answer.status).toBe(200);
+		const results = answer.body.results as Json;
+		expect(results).toMatchObject({
+			status: "ok",
+			property: PROPERTY,
+			properties: [PROPERTY],
+			search_type: "web",
+			dimension: "query",
+			// Seven days, ending on the last one the tables hold, three before today.
+			days: { from: "2026-12-04", to: "2026-12-10" },
+			previous_days: { from: "2026-11-27", to: "2026-12-03" },
+			last_day: "2026-12-10",
+			totals: { clicks: 15, impressions: 400, ctr: 15 / 400, position: 8 },
+			previous_totals: { clicks: 20, impressions: 200, position: 4 },
+			table: "search_analytics_by_query",
+		});
+		expect((results.daily as Json[]).map((day) => day.date)).toEqual(["2026-12-04", "2026-12-10"]);
+		expect(results.rows).toEqual([
+			{
+				key: "acme",
+				clicks: 10,
+				impressions: 100,
+				ctr: 0.1,
+				position: (1 * 80 + 9 * 20) / 100,
+				previous: { clicks: 20, impressions: 150, ctr: 20 / 150, position: 3 },
+			},
+			{
+				key: "boots",
+				clicks: 3,
+				impressions: 200,
+				ctr: 0.015,
+				position: 12,
+				previous: { clicks: 0, impressions: 0, ctr: null, position: null },
+			},
+		]);
+		// The days before asked again only for the rows shown.
+		expect(asked.at(-1)).toContain("query IN ('acme', 'boots')");
+		expect(asked.every((sql) => sql.includes(`property = '${PROPERTY}'`))).toBe(true);
+	});
+
+	it("reads a day's totals, countries as alpha-2, a query's pages, and a page's queries by its path on any host", async () => {
+		const { ask } = await connected();
+		const daily = (await ask({ dimension: "date", window: { from: "-7d" }, compare: false })).body
+			.results as Json;
+		expect(daily).toMatchObject({ previous_days: null, previous_totals: null });
+		expect((daily.rows as Json[]).map((row) => [row.key, row.clicks, row.previous])).toEqual([
+			["2026-12-10", 5, null],
+			["2026-12-04", 10, null],
+		]);
+		const countries = (await ask({ dimension: "country", window: { from: "-7d" } })).body
+			.results as Json;
+		expect((countries.rows as Json[]).map((row) => row.key)).toEqual(["US", null]);
+		const pages = (
+			await ask({ dimension: "page", query: "acme", window: { from: "-7d" }, compare: false })
+		).body.results as Json;
+		expect(pages.table).toBe("search_analytics_by_query_page");
+		expect((pages.rows as Json[]).map((row) => row.key)).toEqual([
+			"https://example.com/shoes?x=1",
+			"https://example.com/",
+		]);
+		const onPath = (
+			await ask({ dimension: "query", path: "/shoes", window: { from: "-7d" }, compare: false })
+		).body.results as Json;
+		expect((onPath.rows as Json[]).map((row) => [row.key, row.position])).toEqual([
+			["acme", 1],
+			["boots", 5],
+		]);
+	});
+
+	it("refuses filters that don't go with the breakdown, and a property not connected", async () => {
+		const { ask } = await connected();
+		expect((await ask({ dimension: "query", query: "acme" })).body).toMatchObject({
+			attr: "query",
+		});
+		expect((await ask({ dimension: "country", page: "https://example.com/" })).body).toMatchObject({
+			attr: "page",
+		});
+		expect((await ask({ page: "https://example.com/", path: "/" })).body).toMatchObject({
+			attr: "path",
+		});
+		const unknown = await ask({ property: "https://elsewhere.com/" });
+		expect(unknown.status).toBe(400);
+		expect(unknown.body.detail).toContain(PROPERTY);
 	});
 });

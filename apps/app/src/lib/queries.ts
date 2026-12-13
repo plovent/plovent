@@ -45,6 +45,8 @@ import {
 	listFormSubmissions,
 	listForms,
 	listLinks,
+	listAdAccounts,
+	listSearchConnections,
 	getSlotForm,
 	listSlotCatalogue,
 	listSlotDrafts,
@@ -505,4 +507,20 @@ export const pageVersions = (project: string, id: string) =>
 		queryKey: ["pages", project, "versions", id],
 		queryFn: ({ signal }) => listPageVersions(project, id, signal),
 		staleTime: 5_000,
+	});
+
+/** The project's Search Console connections, or null where the deployment keeps none. */
+export const searchConnections = (project: string) =>
+	queryOptions({
+		queryKey: ["search-console", project],
+		queryFn: ({ signal }) => listSearchConnections(project, signal),
+		staleTime: 60_000,
+	});
+
+/** The project's ad accounts, listed, or null where the deployment keeps none. */
+export const adAccounts = (project: string) =>
+	queryOptions({
+		queryKey: ["ad-accounts", project],
+		queryFn: ({ signal }) => listAdAccounts(project, signal),
+		staleTime: 60_000,
 	});

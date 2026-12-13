@@ -3,7 +3,7 @@ title: Search Console
 description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
 ---
 
-Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You can query it with [SQL](/docs/sql) next to your own events.
+Plovent reads your site's Google Search Console data once a day and keeps it: clicks, impressions, click-through rate and average position, by day, query, page, country and device, plus the sitemaps Google knows about. You see it on the Overview and the Search page, an agent asks it over MCP, and you can query it with [SQL](/docs/sql) next to your own events.
 
 Search Console's data is about pages and searches, never about people. Nothing joins a search to a visitor, a session or an event, so it needs no line in your privacy notice.
 
@@ -15,7 +15,9 @@ Plovent reads Search Console with a Google service account that you own. No Plov
 2. **Turn on the API.** In the same project, open **APIs & Services → Library**, find **Google Search Console API**, and choose **Enable**.
 3. **Make a key.** On the service account, open **Keys → Add key → Create new key → JSON**. Your browser downloads a key file. Treat it like a password.
 4. **Let it read the property.** In [Search Console](https://search.google.com/search-console), open your property, then **Settings → Users and permissions → Add user**. Enter the service account's email (it ends in `iam.gserviceaccount.com`) and choose **Restricted**. Restricted is enough to read every report.
-5. **Connect it to your project** with a credential that has `project:write`:
+5. **Connect it to your project.** In the app, open **Connections**, enter the property, paste the key file's contents or pick the file, choose any search types beside web, and choose **Connect**. The key is read in your browser and sent once.
+
+   Or with the API, with a credential that has `project:write`:
 
    ```bash
    curl https://plovent.example.com/v0/search_console \
@@ -27,7 +29,7 @@ Plovent reads Search Console with a Google service account that you own. No Plov
 
 Give the property as Search Console lists it: `sc-domain:example.com` for a domain property, or `https://www.example.com/` for a URL-prefix property. Plovent tidies a pasted name (quotes, capitals, a missing trailing slash). If you give a bare host such as `example.com`, it tells you which listed property you meant.
 
-The connection is checked with Google straight away. If the service account can't see the property yet, the connection is kept and the answer says exactly what to do. When you've done it, `POST /v0/search_console/{id}/test` checks again.
+The connection is checked with Google straight away. If the service account can't see the property yet, the connection is kept and Connections says exactly what to do. When you've done it, **Test** (or `POST /v0/search_console/{id}/test`) checks again.
 
 The key is stored encrypted and is never shown again. Only a person can connect a property: an agent's credential is refused, even one with `project:write`.
 
@@ -38,7 +40,36 @@ The key is stored encrypted and is never shown again. Only a person can connect 
 - **Web search** is always read. Add `"search_types": ["image", "video", "news"]` (any of them) to read those too. Each is read back 16 months on its own.
 - **Sitemaps** are read once a day.
 
-`POST /v0/search_console/{id}/sync` reads now, up to four times a day.
+**Read now** on Connections (or `POST /v0/search_console/{id}/sync`) reads now, up to four times a day. Connections also changes a property's search types, pauses it, and disconnects it.
+
+## In the app
+
+Every figure here ends on the last day Google has finished, about three days ago, and says which day that is. A range of 7 days shows the 7 days to that day, against the 7 before.
+
+**The Overview's Search card**, beside Sources: clicks, impressions, click-through rate and average position, each against the days before; clicks each day; and the top five queries and pages. With no property connected, it links to Connections.
+
+**The Search page** shows the same four figures over the range, then a table on each of four tabs:
+
+- **Queries**: each search your site showed up for, with its clicks, how they changed, impressions, click-through rate, average position, and how many places it moved (▲ is up the page). Choose a query to see the pages it led to.
+- **Pages**: each page that showed up in results, the same figures. Choose a page to see the queries that led to it.
+- **Countries**: where the searchers were.
+- **Devices**: desktop, mobile or tablet.
+
+The search box keeps a tab to the rows that hold what you type. If several properties are connected, pick one: a domain property and a URL-prefix property of the same site count the same clicks, so they are never added together.
+
+**A page's searches.** On the Overview's Pages card, choose a page to see its visitors and the top 20 Google searches that led to it, matched by its path on any host.
+
+Average position is always weighted by impressions: a query seen 1,000 times at position 3 counts more than one seen once at position 40.
+
+## Asking with the API and MCP
+
+The `search_performance` question (`POST /v0/query`) answers what the app shows: totals, each day, and rows by query, page, country, device or date, with the days before beside them.
+
+```json
+{ "kind": "search_performance", "dimension": "query", "window": { "from": "-28d" }, "limit": 20 }
+```
+
+Add `"page"` or `"path": "/pricing"` with `"dimension": "query"` for a page's queries, or `"query"` with `"dimension": "page"` for a query's pages. Agents ask the same over MCP with the `search_performance` tool, and list connections with `search_console_connections`. Connecting stays a person's.
 
 ## The tables
 
