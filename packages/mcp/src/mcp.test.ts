@@ -645,6 +645,7 @@ describe("what the server may answer from", () => {
 			"ad_performance",
 			"ad_accounts",
 			"search_performance",
+			"search_opportunities",
 			"search_console_connections",
 			"web_vitals",
 			"attribution",
@@ -766,7 +767,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 97;
+	const NONPARKED = 98;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -808,8 +809,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// slot variant proposed and gated (§5.52); a decided flag's graduation (§5.54); the
 		// global holdout's lift (§5.55); the evidence pack its hypotheses cite (§5.56); its
 		// variants' triage (§5.57); the week's findings, and muting a type of them (§5.58); and
-		// routers, made, changed and simulated (§5.62); Search Console's performance and its
-		// connections (§5.72). 121
+		// routers, made, changed and simulated (§5.62); Search Console's performance, its findings
+		// and its connections (§5.72). 121
 		// until 2026-11-14, when related tools were folded into one each (an `action`, a `view`,
 		// or one by its `id`), their old names still answered (`RETIRED`).
 		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);
@@ -1909,5 +1910,25 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"global_holdout",
 			"report_gap",
 		]);
+	});
+});
+
+describe("Google Search's tools (API.md §5.72)", () => {
+	it("asks the deployment for search findings and for pages beside their landing conversions", () => {
+		const tool = (name: string) => TOOLS.find((one) => one.name === name);
+		expect(tool("search_opportunities")?.request({ limit: 5 })).toEqual({
+			method: "POST",
+			path: "/v0/query",
+			body: { limit: 5, kind: "search_opportunities" },
+		});
+		const goal = { event: "purchase" };
+		expect(
+			tool("search_performance")?.request({ dimension: "page", conversion_goal: goal }),
+		).toEqual({
+			method: "POST",
+			path: "/v0/query",
+			body: { dimension: "page", conversion_goal: goal, kind: "search_performance" },
+		});
+		expect(tool("search_opportunities")?.feature).toEqual(["search_console", "query"]);
 	});
 });

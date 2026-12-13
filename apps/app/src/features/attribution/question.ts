@@ -42,6 +42,7 @@ export const BREAKDOWNS: Record<Breakdown, string> = {
 	referring_domain: "Referring site",
 	entry_pathname: "Entry page",
 	link: "Campaign link",
+	google_organic_landing: "Google organic landing",
 };
 export const DEFAULT_BREAKDOWN: Breakdown = "channel_type";
 

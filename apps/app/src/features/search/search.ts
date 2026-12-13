@@ -39,6 +39,8 @@ export const SearchPageSearch = v.object({
 	query: text(2000),
 	/** A page opened, by its address: the queries that led to it. */
 	page: text(2000),
+	/** The event whose conversions are credited to the pages Google's organic results landed visits on. */
+	goal: text(400),
 });
 export type SearchPageSearch = v.InferOutput<typeof SearchPageSearch>;
 
@@ -162,3 +164,21 @@ export const WITHHELD =
 	"Google leaves out rare queries to protect searchers' privacy, so the rows add up to less than the totals above, which count every search. Position is averaged by impressions.";
 
 export const DOCS = "https://plovent.com/docs/search";
+
+/** A page's Google organic sessions and the conversions credited to them, by the page's address. */
+export type Landings = Map<string, { sessions: number; conversions: number }>;
+
+/** Each page's landing, by its address, from an answer asked with a goal. */
+export function landingsOf(results: SearchAnswer | null | undefined): Landings | null {
+	if (!results || results.status !== "ok" || !results.landing) return null;
+	const landings: Landings = new Map();
+	for (const row of results.rows) {
+		if (row.key !== null && row.landing) landings.set(row.key, row.landing);
+	}
+	return landings;
+}
+
+/** A search finding, as `search_opportunities` answers one. */
+export type SearchFinding = NonNullable<
+	AnswerTo<{ kind: "search_opportunities" }>["results"]
+>["findings"][number];

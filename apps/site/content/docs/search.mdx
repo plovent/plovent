@@ -51,7 +51,7 @@ Every figure here ends on the last day Google has finished, about three days ago
 **The Search page** shows the same four figures over the range, then a table on each of four tabs:
 
 - **Queries**: each search your site showed up for, with its clicks, how they changed, impressions, click-through rate, average position, and how many places it moved (▲ is up the page). Choose a query to see the pages it led to.
-- **Pages**: each page that showed up in results, the same figures. Choose a page to see the queries that led to it.
+- **Pages**: each page that showed up in results, the same figures. Choose a page to see the queries that led to it. Pick an event under **Credit conversions of** to add two columns: each page's organic sessions (visits from Google's search results that landed on it) and the conversions of that event credited to them. See [conversions from search](#conversions-from-search).
 - **Countries**: where the searchers were.
 - **Devices**: desktop, mobile or tablet.
 
@@ -59,7 +59,42 @@ The search box keeps a tab to the rows that hold what you type. If several prope
 
 **A page's searches.** On the Overview's Pages card, choose a page to see its visitors and the top 20 Google searches that led to it, matched by its path on any host.
 
+**Findings.** The Overview's findings card lists what in your search figures is worth acting on, five at a time, each in a sentence that names the query and page. See [search findings](#search-findings).
+
 Average position is always weighted by impressions: a query seen 1,000 times at position 3 counts more than one seen once at position 40.
+
+## Conversions from search
+
+Search Console says how often a page was clicked; your own analytics says what those visitors did. Plovent puts the two side by side by **landing page**:
+
+- **Organic sessions** are visits whose channel is Organic Search and whose referrer is Google (any country's Google), without a Microsoft Ads click. A Google ad, Bing's results and a direct visit don't count.
+- **Conversions** are the goal's conversions in the same days, credited to those visits by your project's [attribution](/docs/attribution) model and lookback. A visitor who came from a Google ad on Monday and from Google's results on Friday, then bought, shares the credit as the model says: other visits keep their part.
+- **Matched by page.** A Search Console page and a visit are the same page when the host and path match, with the query string and fragment ignored: `https://example.com/pricing?ref=a` landed on `example.com/pricing`.
+
+Searches themselves never get conversions. Google doesn't pass the search to your site, so there is no honest way to say which query a visitor typed, and Plovent doesn't guess.
+
+With the API, add a goal to a pages question:
+
+```json
+{
+	"kind": "search_performance",
+	"dimension": "page",
+	"window": { "from": "-28d" },
+	"conversion_goal": { "event": "purchase" }
+}
+```
+
+Each row then has `landing: { sessions, conversions }`, and `results.landing` says the model and lookback used.
+
+## Search findings
+
+Plovent looks for three things in your Search Console figures, each ending on the last day Google finished:
+
+- **Low click-through rate on page one**: a query and page seen at least 100 times in the last 7 days, ranking 20 or better, yet clicked under 2% of the time. Its title and description may not answer the search.
+- **Striking distance**: a query and page ranking between 5 and 20 over the last 28 days, seen at least 100 times. Strengthening the page could move it up.
+- **Falling page**: a page whose clicks over the last 28 days fell by a fifth or more, from at least 100 in the 28 days before.
+
+At most 20, the most impressions first. The thresholds are PostHog's where it has them. Ask for them with `{ "kind": "search_opportunities" }` on `POST /v0/query`, or with the `search_opportunities` MCP tool.
 
 ## Asking with the API and MCP
 
@@ -69,7 +104,7 @@ The `search_performance` question (`POST /v0/query`) answers what the app shows:
 { "kind": "search_performance", "dimension": "query", "window": { "from": "-28d" }, "limit": 20 }
 ```
 
-Add `"page"` or `"path": "/pricing"` with `"dimension": "query"` for a page's queries, or `"query"` with `"dimension": "page"` for a query's pages. Agents ask the same over MCP with the `search_performance` tool, and list connections with `search_console_connections`. Connecting stays a person's.
+Add `"page"` or `"path": "/pricing"` with `"dimension": "query"` for a page's queries, or `"query"` with `"dimension": "page"` for a query's pages. Agents ask the same over MCP with the `search_performance` tool, ask for findings with `search_opportunities`, and list connections with `search_console_connections`. Connecting stays a person's.
 
 ## The tables
 

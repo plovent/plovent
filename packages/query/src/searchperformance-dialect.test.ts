@@ -4,7 +4,8 @@
  * breakdown's rows most clicks first, kept to a query, a page, a path or a
  * term, and the period before's rows by the values shown. Position is
  * weighted by impressions, never a plain average; a page is matched by its
- * path with its host, query string and fragment cut.
+ * path with its host, query string and fragment cut. Then search findings'
+ * reads: low CTR on the first pages, striking distance and falling pages.
  */
 
 import { describe, expect, it } from "vitest";
@@ -28,6 +29,12 @@ import {
 	searchRowsSql,
 	sumsOf,
 } from "./searchperformance.ts";
+import {
+	fallingPagesSql,
+	lowCtrSql,
+	SEARCH_OPPORTUNITY_RULES,
+	strikingDistanceSql,
+} from "./searchopportunities.ts";
 
 const SCOPE: SearchScope = {
 	property: "sc-domain:example.com",
@@ -260,6 +267,112 @@ describe.skipIf(!hasDuckDb() || !hasUv())("search performance's reads, in both e
 			const fusion = datafusionWith(searchRowsSql("by_query_page", ask), {
 				by_query_page: QUERY_PAGE,
 			});
+			expect(comparable(fusion)).toEqual(comparable(duck));
+		});
+	}
+});
+
+// ---- Search findings -----------------------------------------------------------------
+
+const BY_PAGE: FusionTable = {
+	columns: {
+		property: "string",
+		search_type: "string",
+		date: "string",
+		page: "string",
+		clicks: "int",
+		impressions: "int",
+		ctr: "double",
+		position: "double",
+	},
+	rows: [
+		// From 100 clicks to 60: falling. From 100 to 81, or 99 to 10: not said.
+		["2026-11-01", "https://example.com/blog", 100, 2000, 3],
+		["2026-12-01", "https://example.com/blog", 60, 1800, 4],
+		["2026-11-01", "https://example.com/steady", 100, 900, 3],
+		["2026-12-01", "https://example.com/steady", 81, 900, 3],
+		["2026-11-01", "https://example.com/small", 99, 900, 3],
+		["2026-12-01", "https://example.com/small", 10, 900, 3],
+		// Gone altogether: falling to none.
+		["2026-11-02", "https://example.com/gone", 300, 3000, 2],
+		// Before the days before.
+		["2026-10-01", "https://example.com/steady", 999, 9999, 1],
+	].map(([date, page, clicks, impressions, position]) => ({
+		property: "sc-domain:example.com",
+		search_type: "web",
+		date,
+		page,
+		clicks,
+		impressions,
+		ctr: 0,
+		position,
+	})),
+};
+
+const FINDINGS: Array<[string, (location: string) => string]> = [
+	["low CTR on the first pages", (location) => lowCtrSql(location, SCOPE, 20)],
+	["striking distance", (location) => strikingDistanceSql(location, SCOPE, 20)],
+	["falling pages", (location) => fallingPagesSql(location, SCOPE, "2026-10-30", 20)],
+];
+
+describe("search findings' reads, as Basin SQL takes them", () => {
+	it("keeps to the dialect", () => {
+		for (const [, sql] of FINDINGS) {
+			expect(checkDialect(sql("warehouse.search_by_query_page_v1_test_0"))).toEqual([]);
+		}
+	});
+
+	it("names where each threshold comes from, and holds PostHog's", () => {
+		expect(SEARCH_OPPORTUNITY_RULES.low_ctr).toEqual({
+			days: 7,
+			minImpressions: 100,
+			maxCtr: 0.02,
+			maxPosition: 20,
+		});
+		expect(SEARCH_OPPORTUNITY_RULES.striking_distance).toMatchObject({
+			minPosition: 5,
+			maxPosition: 20,
+			minImpressions: 100,
+		});
+	});
+});
+
+describe.skipIf(!hasDuckDb())("search findings' reads, in DuckDB", () => {
+	const keys = (rows: Array<Record<string, unknown>>) =>
+		rows.map((one) => [one.query ?? null, one.page]);
+
+	it("finds pairs seen 100 times or more at 20 or better, clicked under 2% of the time, position weighted", () => {
+		const low = duckRows(lowCtrSql(duckTable(QUERY_PAGE), SCOPE, 20));
+		// 3 in 300 at 11: 1%. The shoes page is clicked 4% of the time; the boots seen 70 times.
+		expect(keys(low)).toEqual([["running shoes", "https://www.example.com/shoes/"]]);
+		// Its days alone: the shoes seen once, at 90, on the second day.
+		const none = duckRows(lowCtrSql(duckTable(QUERY_PAGE), { ...SCOPE, from: SCOPE.to }, 20));
+		expect(keys(none)).toEqual([]);
+	});
+
+	it("finds pairs in striking distance, 5 to 20 by weighted position, seen 100 times or more", () => {
+		const near = duckRows(strikingDistanceSql(duckTable(QUERY_PAGE), SCOPE, 20));
+		// The shoes page weighs 2.09 and its address with a query string 4: too high.
+		expect(keys(near)).toEqual([["running shoes", "https://www.example.com/shoes/"]]);
+	});
+
+	it("finds pages whose clicks fell a fifth or more from 100 or more, the most impressions now first", () => {
+		const falling = duckRows(fallingPagesSql(duckTable(BY_PAGE), SCOPE, "2026-10-30", 20));
+		expect(
+			falling.map((one) => [one.page, metricsOf(sumsOf(one)).clicks, Number(one.previous_clicks)]),
+		).toEqual([
+			["https://example.com/blog", 60, 100],
+			["https://example.com/gone", 0, 300],
+		]);
+	});
+});
+
+describe.skipIf(!hasDuckDb() || !hasUv())("search findings' reads, in both engines", () => {
+	for (const [name, sql] of FINDINGS) {
+		it(name, () => {
+			const table = name === "falling pages" ? BY_PAGE : QUERY_PAGE;
+			const duck = duckRows(sql(duckTable(table)));
+			const fusion = datafusionWith(sql("findings"), { findings: table });
 			expect(comparable(fusion)).toEqual(comparable(duck));
 		});
 	}

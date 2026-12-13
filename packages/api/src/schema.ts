@@ -1553,7 +1553,7 @@ export const Attribution = v.strictObject({
 		v.pipe(
 			v.picklist(ATTRIBUTION_BREAKDOWNS),
 			v.description(
-				"What of a session a row is: its channel type, a UTM tag, the site that referred it, the path it entered on, or `link`, the key of the campaign link its landing address names (`plv_l`). `channel_type` unless said.",
+				"What of a session a row is: its channel type, a UTM tag, the site that referred it, the path it entered on, `link`, the key of the campaign link its landing address names (`plv_l`), or `google_organic_landing`, the host and path a session from Google's organic results entered on (null for any other session, which still shares credit). `channel_type` unless said.",
 			),
 		),
 	),
@@ -2980,10 +2980,48 @@ export const SearchPerformance = v.strictObject({
 			v.description("The as many days before too, each row's and the totals: true unless said."),
 		),
 	),
+	conversion_goal: v.optional(
+		v.pipe(
+			ConversionGoal,
+			v.description(
+				"With `dimension: \"page\"` and no `query`: each page's Google organic sessions over the same Pacific days, and the goal's conversions credited to them under the project's attribution model and lookback (§5.70), joined by the landing page's host and path alone. A query is never credited: no referrer carries it.",
+			),
+		),
+	),
 	limit: v.optional(
 		v.pipe(int(1, 1000), v.description("Rows answered, most clicks first: 100 unless said.")),
 	),
 	timezone: v.optional(name(64)),
+	dry_run: v.optional(v.boolean()),
+});
+
+/**
+ * Search findings (§5.72): low CTR on the first pages, striking distance and
+ * falling pages, from one property's Search Console tables, the busiest
+ * first. Of pages and queries, never visitors.
+ */
+export const SearchOpportunities = v.strictObject({
+	kind: v.literal("search_opportunities"),
+	property: v.optional(
+		v.pipe(
+			name(2000),
+			v.description(
+				"A connected property, or its connection's id: the first connected unless said.",
+			),
+		),
+	),
+	search_type: v.optional(
+		v.pipe(
+			v.picklist(["web", "image", "video", "news"]),
+			v.description("`web` unless said; another only where the connection reads it."),
+		),
+	),
+	limit: v.optional(
+		v.pipe(
+			int(1, 20),
+			v.description("Findings answered, most impressions first: 20 unless said, at most 20."),
+		),
+	),
 	dry_run: v.optional(v.boolean()),
 });
 
@@ -3002,6 +3040,7 @@ export const Question = v.variant("kind", [
 	WebVitals,
 	WebServed,
 	SearchPerformance,
+	SearchOpportunities,
 	Attribution,
 	Heatmap,
 	ScrollDepth,
@@ -3104,6 +3143,7 @@ export type WebAiBotsQuestion = v.InferOutput<typeof WebAiBots>;
 export type WebVitalsQuestion = v.InferOutput<typeof WebVitals>;
 export type WebServedQuestion = v.InferOutput<typeof WebServed>;
 export type SearchPerformanceQuestion = v.InferOutput<typeof SearchPerformance>;
+export type SearchOpportunitiesQuestion = v.InferOutput<typeof SearchOpportunities>;
 export type AttributionQuestion = v.InferOutput<typeof Attribution>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
@@ -8540,6 +8580,21 @@ const SearchMetricsAnswer = v.object({
 
 const SearchDays = v.object({ from: v.string(), to: v.string() });
 
+const SearchLandingAnswer = v.object({
+	sessions: v.pipe(
+		v.number(),
+		v.description(
+			"Sessions from Google's organic results that entered on the page in the days read: the channel `Organic Search`, a Google referrer, no `msclkid`",
+		),
+	),
+	conversions: v.pipe(
+		v.number(),
+		v.description(
+			"The goal's conversions in the days read credited to those sessions under the project's model, in parts of one",
+		),
+	),
+});
+
 export const SearchPerformanceAnswer = v.object({
 	kind: v.literal("search_performance"),
 	results: v.nullable(
@@ -8588,11 +8643,35 @@ export const SearchPerformanceAnswer = v.object({
 					),
 					...SearchMetricsAnswer.entries,
 					previous: v.nullable(SearchMetricsAnswer),
+					landing: v.pipe(
+						v.nullable(SearchLandingAnswer),
+						v.description(
+							"With `conversion_goal`, the page's Google organic sessions and the conversions credited to them; else null",
+						),
+					),
 				}),
 			),
 			table: v.pipe(
 				v.nullable(v.string()),
 				v.description("The table the rows were read from, as SQL names it"),
+			),
+			landing: v.pipe(
+				v.nullable(
+					v.object({
+						model: AttributionModel,
+						lookback_days: v.number(),
+						...SearchLandingAnswer.entries,
+						more: v.pipe(
+							v.boolean(),
+							v.description(
+								"More landing pages were credited than the 1,000 read: the sums are of those",
+							),
+						),
+					}),
+				),
+				v.description(
+					"With `conversion_goal`: the project's model and lookback the goal was credited under, and every Google organic landing's sessions and conversions summed, pages not among `rows` too",
+				),
 			),
 		}),
 	),
@@ -8600,6 +8679,60 @@ export const SearchPerformanceAnswer = v.object({
 		window: v.object({ from: v.string(), to: v.string() }),
 		timezone: v.string(),
 	}),
+});
+
+const SearchOpportunityMetrics = v.object({
+	clicks: v.number(),
+	impressions: v.number(),
+	ctr: v.nullable(v.number()),
+	position: v.pipe(v.nullable(v.number()), v.description("Weighted by impressions")),
+});
+
+export const SearchOpportunitiesAnswer = v.object({
+	kind: v.literal("search_opportunities"),
+	results: v.nullable(
+		v.object({
+			status: v.pipe(
+				v.picklist(["ok", "not_read", "not_connected", "not_configured"]),
+				v.description(
+					"`not_read`: connected, no day read yet; `not_connected`: no Search Console property connected; `not_configured`: this deployment keeps none",
+				),
+			),
+			detail: v.nullable(v.string()),
+			property: v.nullable(v.string()),
+			properties: v.array(v.string()),
+			search_type: v.string(),
+			last_day: v.pipe(
+				v.nullable(v.string()),
+				v.description("The last day the property's tables hold: each rule's days end on it"),
+			),
+			rules: v.pipe(
+				v.record(v.string(), v.record(v.string(), v.number())),
+				v.description("Each type's days and thresholds, as the findings were found by them"),
+			),
+			findings: v.array(
+				v.object({
+					type: v.pipe(
+						v.picklist(["low_ctr", "striking_distance", "falling_page"]),
+						v.description(
+							"`low_ctr`: a query and page seen 100 times or more over the last 7 days, ranking 20 or better, clicked under 2% of the time; `striking_distance`: a query and page ranking 5 to 20 over the last 28 days, seen 100 times or more; `falling_page`: a page's clicks over the last 28 days down a fifth or more from 100 or more the 28 before",
+						),
+					),
+					query: v.pipe(v.nullable(v.string()), v.description("Null for a falling page")),
+					page: v.pipe(v.string(), v.description("The page's address as Google reports it")),
+					days: SearchDays,
+					...SearchOpportunityMetrics.entries,
+					previous: v.pipe(
+						v.nullable(SearchOpportunityMetrics),
+						v.description("A falling page's 28 days before; else null"),
+					),
+					sentence: v.pipe(v.string(), v.description("The finding, said with its numbers")),
+				}),
+			),
+			more: v.pipe(v.number(), v.description("Findings past `limit`, not answered")),
+		}),
+	),
+	meta: v.object({}),
 });
 
 const AttributionCreditAnswer = v.object({
@@ -8629,6 +8762,10 @@ export const AttributionRowAnswer = v.object({
 		v.description(
 			"People with a session of this value in the window or the lookback before it, converters or not.",
 		),
+	),
+	sessions: v.pipe(
+		v.number(),
+		v.description("Sessions of this value begun in the window, converting or not."),
 	),
 	influenced_conversions: v.pipe(
 		v.number(),

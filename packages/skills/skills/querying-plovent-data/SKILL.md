@@ -46,7 +46,8 @@ not a reason to use it.
 | `funnel_correlation` | What goes with converting through a funnel |
 | `web_overview`, `web_stats` | A site's visitors, views, sessions and bounce rate, and tables of its pages, sources and devices |
 | `web_ai_bots` | Which AI companies' bots read the site and what for, as Cloudflare counts them, beside the visits their assistants sent back |
-| `search_performance` | How the site does on Google Search, from Search Console: clicks, impressions, CTR and position (weighted by impressions) by query, page, country, device or day, against the days before; a query's pages, a page's queries (`page` or `path`). The days end about three days ago, where Google's data does. MCP's `search_console_connections` lists the properties connected |
+| `search_performance` | How the site does on Google Search, from Search Console: clicks, impressions, CTR and position (weighted by impressions) by query, page, country, device or day, against the days before; a query's pages, a page's queries (`page` or `path`). The days end about three days ago, where Google's data does. With `dimension: "page"` and a `conversion_goal`, each page's Google organic sessions and the conversions credited to them, joined by page alone: a query never gets conversions. MCP's `search_console_connections` lists the properties connected |
+| `search_opportunities` | What in the Search Console figures is worth acting on, at most 20, each naming its query and page: low CTR on the first pages (rewrite the title and description), striking distance (strengthen the page), falling pages |
 | `attribution` | Which channels, campaigns or referrers a goal's conversions came by, across sessions: each conversion's credit shared among the person's earlier visits within a lookback, under five models side by side |
 | `events`, `persons` | Rows: the events themselves, or people as they are now |
 | `actors` | Who is behind one number of another question |

@@ -621,7 +621,7 @@ import {
 	vitalsReaderOf,
 } from "./account-analytics.ts";
 import { askWebServed } from "./webserved.ts";
-import { askSearchPerformance } from "./searchperformance.ts";
+import { askSearchOpportunities, askSearchPerformance } from "./searchperformance.ts";
 import { askWebVitals } from "./webvitals.ts";
 import * as evaluationsApi from "./evaluations.ts";
 import * as evaluationBackfillsApi from "./evaluationbackfills.ts";
@@ -1744,6 +1744,9 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			// Search Console's clicks and positions (§5.72): read from the tables its daily read writes.
 			if (question.kind === "search_performance") {
 				return json(await askSearchPerformance(question, asking));
+			}
+			if (question.kind === "search_opportunities") {
+				return json(await askSearchOpportunities(question, asking));
 			}
 			return json(await ask(question, asking));
 		},
@@ -5147,6 +5150,9 @@ export async function askSaved(
 	// Its rows are Search Console's tables', read as they are now (§5.72).
 	if (question.kind === "search_performance") {
 		throw invalid("invalid_value", "`search_performance` is asked, never saved", "kind");
+	}
+	if (question.kind === "search_opportunities") {
+		throw invalid("invalid_value", "`search_opportunities` is asked, never saved", "kind");
 	}
 	const now = options.now ?? Date.now;
 	const meter = checkMeter(checking);

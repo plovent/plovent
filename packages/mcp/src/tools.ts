@@ -3052,7 +3052,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "search_performance",
 		title: "Google Search: clicks, impressions, CTR and position",
 		description:
-			"From Search Console's daily read (`search_console_connections`): one connected property's clicks, impressions, CTR and average position (weighted by impressions) by `dimension` (`query` default; `page`, `country` as alpha-2, `device`, or `date`), each row against the days before, with `by_date`'s totals, the only ones counting the queries Google withholds, so rows add up to less. `query` with `dimension: \"page\"` is a query's pages; `page` (its address) or `path` with `dimension: \"query\"`, a page's queries. The days end on `results.last_day`, about three days ago, the window's length kept: say which days. Pages and queries only, never visitors. Read it before and after a change to a page's title or content; raw rows: SQL's `search_analytics_*`.",
+			"From Search Console's daily read (`search_console_connections`): one connected property's clicks, impressions, CTR and average position (weighted by impressions) by `dimension` (`query` default; `page`, `country` as alpha-2, `device`, or `date`), each row against the days before, with `by_date`'s totals, the only ones counting the queries Google withholds, so rows add up to less. `query` with `dimension: \"page\"` is a query's pages; `page` (its address) or `path` with `dimension: \"query\"`, a page's queries. The days end on `results.last_day`, about three days ago, the window's length kept: say which days. With `dimension: \"page\"` and a `conversion_goal`, each page's Google organic sessions and the goal's conversions credited to them under the project's model (`row.landing`), joined by page alone: never ask conversions of a query. Pages and queries only, never visitors. Read it before and after a change to a page's title or content; raw rows: SQL's `search_analytics_*`.",
 		scopes: ["query:read"],
 		feature: ["search_console", "query"],
 		inputSchema: question("SearchPerformance"),
@@ -3061,6 +3061,21 @@ const TOOLS_ALL: readonly Tool[] = [
 			method: "POST",
 			path: "/v0/query",
 			body: { ...args, kind: "search_performance" },
+		}),
+	},
+	{
+		name: "search_opportunities",
+		title: "Google Search: what to fix",
+		description:
+			"Search findings from Search Console's daily read, at most 20, most impressions first, each naming its query and page with its figures and Plovent's `sentence`: `low_ctr`, a query and page seen 100+ times in the last 7 days at position 20 or better yet clicked under 2% (rewrite its title and description for that query); `striking_distance`, a pair at 5 to 20 with 100+ impressions in 28 days (strengthen that page); `falling_page`, a page's clicks over 28 days down 20%+ from 100+ the 28 before (read its queries with `search_performance`). Days end on `results.last_day`, about three days ago: say which. Position weighted by impressions; pages and queries only, never visitors.",
+		scopes: ["query:read"],
+		feature: ["search_console", "query"],
+		inputSchema: question("SearchOpportunities"),
+		outputSchema: answer("SearchOpportunitiesAnswer"),
+		request: (args) => ({
+			method: "POST",
+			path: "/v0/query",
+			body: { ...args, kind: "search_opportunities" },
 		}),
 	},
 	{

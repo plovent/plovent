@@ -713,6 +713,14 @@ export {
 	sumsOf,
 } from "./searchperformance.ts";
 export {
+	fallingPagesSql,
+	lowCtrSql,
+	SEARCH_OPPORTUNITIES_MAX,
+	SEARCH_OPPORTUNITY_RULES,
+	type SearchOpportunityType,
+	strikingDistanceSql,
+} from "./searchopportunities.ts";
+export {
 	AD_ARMS,
 	AD_ROWS_READ,
 	type AdArm,
@@ -748,6 +756,7 @@ export {
 	type AttributionTotals,
 	attributionQuery,
 	halfLifeSeconds,
+	landingKeyOf,
 	LOOKBACK_DAYS,
 	readAttribution,
 } from "./attribution.ts";

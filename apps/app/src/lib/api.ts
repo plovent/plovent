@@ -110,6 +110,8 @@ import type {
 	WebStatsAnswer,
 	SearchPerformance,
 	SearchPerformanceAnswer,
+	SearchOpportunities,
+	SearchOpportunitiesAnswer,
 } from "@plovent/api/schema";
 import type { AdAccount } from "@plovent/api/ad-accounts";
 import type { COMPONENTS as SearchConsoleSchemas } from "@plovent/api/search-console";
@@ -180,6 +182,10 @@ interface Questions {
 	search_performance: [
 		v.InferInput<typeof SearchPerformance>,
 		v.InferOutput<typeof SearchPerformanceAnswer>,
+	];
+	search_opportunities: [
+		v.InferInput<typeof SearchOpportunities>,
+		v.InferOutput<typeof SearchOpportunitiesAnswer>,
 	];
 	attribution: [v.InferInput<typeof Attribution>, v.InferOutput<typeof AttributionAnswer>];
 	events: [v.InferInput<typeof Events>, v.InferOutput<typeof EventsAnswer>];

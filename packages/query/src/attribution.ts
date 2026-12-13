@@ -28,6 +28,15 @@
  * - **Nothing is dropped**: a conversion with no touch is counted as
  *   unattributed, and one of no one (an event kept on its own before
  *   consent) as unlinked.
+ * - **A Google organic landing** (`google_organic_landing`, API.md §5.72's
+ *   landing conversions) is the host and path a session entered on, its
+ *   query string and fragment cut, where its channel type is `Organic
+ *   Search`, its referrer one of Google's and it carries no Microsoft Ads
+ *   click (`msclkid`), as PostHog's search report credits one
+ *   (`search_conversion_query_runner.py` at 91bf421c). Every other session
+ *   names nothing and is still a touch, so it keeps its share of credit: a
+ *   landing page is credited what Google's organic visits to it earned, and
+ *   never a search query, which no referrer carries.
  *
  * Where it differs from PostHog: a touch's time is its first page or screen
  * view, where PostHog's is its first event of any kind; touches that tie on
@@ -42,7 +51,7 @@
  * every figure of a row is taken from that one join.
  */
 
-import { param } from "./adperformance.ts";
+import { carries, param } from "./adperformance.ts";
 import { quantizeWindow } from "./catalog.ts";
 import { channelStages } from "./channels.ts";
 import {
@@ -97,7 +106,35 @@ export const ATTRIBUTION_BREAKDOWNS = [
 	"referring_domain",
 	"entry_pathname",
 	"link",
+	"google_organic_landing",
 ] as const;
+
+/**
+ * The referring domains a Google organic session came from: Google's own,
+ * any country's (`www.google.com`, `google.co.uk`), as PostHog's search
+ * report tells one (`search_conversion_query_runner.py` at 91bf421c).
+ */
+export const GOOGLE_DOMAIN = "(^|\\.)google\\.[a-z.]+$";
+
+/**
+ * The landing page an address is, as `google_organic_landing` names one:
+ * its host in lower case and its path, the scheme, any user and port, the
+ * query string and fragment cut, the bare host's path `/`. What
+ * `domainSql` and `pathSql` read of a session's entry, so Search Console's
+ * page `https://Example.com/pricing?x=1` and a visit's
+ * `https://example.com/pricing#plans` are both `example.com/pricing`.
+ * Null where the address names no host with a dot.
+ */
+export function landingKeyOf(url: string): string | null {
+	const host = url
+		.replace(/^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?(?:\/\/)?(?:[^@/?#]*@)?([^:/?#]*)[\s\S]*$/u, "$1")
+		.toLowerCase();
+	if (!host.includes(".")) return null;
+	const path = /^[^/]*\/\//u.test(url)
+		? url.replace(/^[^/]*\/\/[^/?#]*([^?#]*)[\s\S]*$/u, "$1")
+		: "";
+	return `${host}${path === "" ? "/" : path}`;
+}
 
 /** The landing address's parameter a campaign link names itself in (`@plovent/api`'s `LINK_PARAM`). */
 const LINK_PARAM = "plv_l";
@@ -166,6 +203,7 @@ const DIMENSION: Record<AttributionBreakdown, string> = {
 	referring_domain: "entry_referring_domain",
 	entry_pathname: "entry_pathname",
 	link: "entry_link",
+	google_organic_landing: "entry_google_organic",
 };
 
 /** The event property a UTM breakdown reads. */
@@ -266,9 +304,10 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 	];
 
 	// The sessions: the views of everyone, over the window and the lookback before it.
-	const channelled = query.breakdown === "channel_type" || query.exclude_direct === true;
+	const organic = query.breakdown === "google_organic_landing";
+	const channelled = query.breakdown === "channel_type" || query.exclude_direct === true || organic;
 	const ruled = channelled && b.channelRules !== undefined;
-	const located = query.breakdown === "entry_pathname" || ruled;
+	const located = query.breakdown === "entry_pathname" || ruled || organic;
 	const viewed = new Set([...base, "session_id", "sample_interval", ...filtered]);
 	const text = (key: string) => `nullif(nullif(${read(key, viewed)}, ''), 'null')`;
 	const fields: Record<string, string> = {};
@@ -287,6 +326,8 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 	if (located) fields.url = text("$current_url");
 	// A campaign link's key, where the page's address names one (API.md §5.71).
 	if (query.breakdown === "link") fields.link = param(b, text("$current_url"), LINK_PARAM);
+	// A Microsoft Ads click, by its property or its landing address: no Google organic visit.
+	if (organic) fields.msclkid = text("msclkid");
 	const viewWhere = [
 		windowSql(reach, b, "e."),
 		sessionIdSql("e.session_id", b),
@@ -321,6 +362,11 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 					`${own("gad_source")} AS ch_a`,
 					`${own("CASE WHEN gclid IS NULL THEN 0 ELSE 1 END")} AS ch_g`,
 					`${own("CASE WHEN fbclid IS NULL THEN 0 ELSE 1 END")} AS ch_f`,
+				]
+			: []),
+		...(organic
+			? [
+					`${own(`CASE WHEN msclkid IS NOT NULL OR ${carries(b, "coalesce(url, '')", ["msclkid"])} THEN 1 ELSE 0 END`)} AS ch_ms`,
 				]
 			: []),
 	];
@@ -370,6 +416,17 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 		ctes.push(`as_ch3 AS (SELECT *, ${(channel as string[]).join(", ")} FROM as_ch2)`);
 		sessions = "as_ch3";
 	}
+	if (organic) {
+		// Google's organic results: the channel, a Google referrer, no Microsoft Ads click. Its
+		// value is the page it entered on, host and path, the query string and fragment cut.
+		const google = dialect.regex(`lower(coalesce(ch_r, ''))`, literal(GOOGLE_DOMAIN));
+		ctes.push(`as_go AS (
+    SELECT *, CASE WHEN channel_type = 'Organic Search' AND ch_ms = 0 AND ${google} AND entry_hostname <> ''
+        THEN lower(entry_hostname) || CASE WHEN entry_pathname = '' THEN '/' ELSE entry_pathname END END AS entry_google_organic
+    FROM ${sessions}
+)`);
+		sessions = "as_go";
+	}
 	// A touch names its value, or nothing: never null, which a join and a group would lose.
 	const dimension = `coalesce(${DIMENSION[query.breakdown]}, '')`;
 	const touching = [
@@ -403,10 +460,12 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
     FROM as_dim s
     LEFT JOIN ac_link c ON ${credited.join(" AND ")}
 )`);
-	// A conversion's touches from its last (`d`), how many (`n`), and each one's decay.
+	// A conversion's touches from its last (`d`), how many (`n`), each one's decay, and a
+	// session's first row (`sn`), to count it once however many conversions it may be credited for.
 	ctes.push(`ak AS (
     SELECT *,
         row_number() OVER (PARTITION BY part ORDER BY ste DESC, sid DESC) AS d,
+        row_number() OVER (PARTITION BY sid ORDER BY part) AS sn,
         count(*) OVER (PARTITION BY part) AS n,
         exp(-${Math.LN2} * (cte - ste) / ${halfLife}) AS r,
         ${firstWeight("spk", ["dim"], "sw")} AS visitor_w
@@ -420,7 +479,7 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
     FROM ak
 )`);
 	ctes.push(`acredit AS (
-    SELECT dim, visitor_w, cw, val, d, dn,
+    SELECT dim, visitor_w, cw, val, d, dn, sn, ste, sw,
         CASE WHEN cid IS NOT NULL AND d <= ${touches} THEN 1 ELSE 0 END AS live,
         CASE WHEN d = nl THEN 1.0 ELSE 0.0 END AS k_first,
         CASE WHEN d = 1 THEN 1.0 ELSE 0.0 END AS k_last,
@@ -433,6 +492,7 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 		`sum(CASE WHEN live = 1 THEN ${k} * cw ELSE 0 END) AS ${name}_c, sum(CASE WHEN live = 1 THEN ${k} * cw * val ELSE 0 END) AS ${name}_v`;
 	ctes.push(`ag AS (
     SELECT dim, sum(visitor_w) AS visitors,
+        sum(CASE WHEN sn = 1 AND ste >= ${query.window.from.getTime() / 1000} THEN sw ELSE 0 END) AS sessions,
         sum(CASE WHEN live = 1 AND dn = 1 THEN cw ELSE 0 END) AS influenced,
         sum(CASE WHEN live = 1 AND dn = 1 THEN cw * val ELSE 0 END) AS influenced_value,
         ${ATTRIBUTION_MODELS.map((model) => credit(`k_${COLUMN[model]}`, COLUMN[model])).join(",\n        ")},
@@ -453,6 +513,7 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 
 	const figures = [
 		"visitors",
+		"sessions",
 		"influenced",
 		"influenced_value",
 		...ATTRIBUTION_MODELS.flatMap((model) => [`${COLUMN[model]}_c`, `${COLUMN[model]}_v`]),
@@ -517,6 +578,8 @@ export type AttributionRow = {
 	breakdown_value: string | null;
 	/** People with a session of this value in the window or the lookback before it. */
 	visitors: number;
+	/** Sessions of this value begun in the window. */
+	sessions: number;
 	/** Conversions with at least one credited touch of this value: rows overlap. */
 	influenced_conversions: number;
 	influenced_value: number | null;
@@ -615,6 +678,7 @@ export function readAttribution(
 			return {
 				breakdown_value: dim === "" ? null : dim,
 				visitors,
+				sessions: round(num(row.sessions)),
 				influenced_conversions: round(num(row.influenced)),
 				influenced_value: valued ? round(num(row.influenced_value)) : null,
 				...models,

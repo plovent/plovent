@@ -10,7 +10,8 @@
 
 import { randomBytes } from "node:crypto";
 import { secretBox } from "@plovent/secrets";
-import type { QueryEngine, QueryPlan } from "@plovent/query";
+import { type BuildOptions, LOCAL_CATALOG, type QueryEngine, type QueryPlan } from "@plovent/query";
+import { type Made, madeEngine, sessionId } from "@plovent/query/made";
 import {
 	SEARCH_TYPES,
 	type SearchCredential,
@@ -20,7 +21,7 @@ import {
 	type SearchTableKind,
 	searchTableName,
 } from "@plovent/warehouse/search";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { duckRows, hasDuckDb } from "../../query/src/engines.fixture.ts";
 import { type Answer, fakeFetch, serviceAccount } from "../../warehouse/src/ads/fakes.fixture.ts";
@@ -71,15 +72,21 @@ const restricted = (siteUrl: string): Site => ({ siteUrl, permissionLevel: "site
 
 async function setup(
 	google: SearchDeps["fetch"],
-	options: { boxed?: boolean; engine?: QueryEngine } = {},
+	options: {
+		boxed?: boolean;
+		engine?: QueryEngine;
+		project?: string;
+		build?: Pick<BuildOptions, "catalog" | "dialect">;
+	} = {},
 ) {
+	const project = options.project ?? "shop";
 	const tokens = new MemoryTokenStore();
 	const box = options.boxed === false ? null : await secretBox(randomBytes(32).toString("base64"));
 	const started: SearchReadParams[] = [];
 	let n = 0;
 	const consoles = new SearchConsoles(
 		nodeSql(),
-		"shop",
+		project,
 		{ start: async (params) => void started.push(params) },
 		() => NOW,
 		() => `0000000${++n}`,
@@ -97,12 +104,13 @@ async function setup(
 				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 			}),
-			ENV,
+			{ ...ENV, PROJECT_ID: project },
 			{
 				tokens,
 				now: () => NOW,
 				searchConsole,
 				...(options.engine ? { engine: options.engine } : {}),
+				...(options.build ? { build: options.build } : {}),
 			},
 		);
 		if (!response) throw new Error("not an API path");
@@ -427,20 +435,28 @@ const valuesOf = (rows: Rows) => {
 	return `(SELECT * FROM (VALUES ${rows.map((row) => `(${columns.map((c) => value(row[c])).join(", ")})`).join(", ")}) AS t(${columns.join(", ")}))`;
 };
 
-/** DuckDB, each table's location read as its rows; the SQL it was asked kept. */
-function duckEngine() {
+/**
+ * DuckDB, each table's location read as its rows; the SQL it was asked
+ * kept. With an engine of the project's events, the rest of a plan is that
+ * engine's.
+ */
+function duckEngine(
+	tables: Partial<Record<SearchTableKind, Rows>> = TABLES,
+	project = "shop",
+	events?: QueryEngine,
+) {
 	const asked: string[] = [];
 	const engine: QueryEngine = {
 		run: async (plan: QueryPlan) => {
 			asked.push(plan.sql);
 			let sql = plan.sql;
-			for (const [kind, rows] of Object.entries(TABLES)) {
+			for (const [kind, rows] of Object.entries(tables)) {
 				sql = sql.replaceAll(
-					`warehouse.${searchTableName("shop", kind as SearchTableKind)}`,
+					`warehouse.${searchTableName(project, kind as SearchTableKind)}`,
 					valuesOf(rows as Rows),
 				);
 			}
-			return { rows: duckRows(sql) };
+			return events ? events.run({ ...plan, sql }) : { rows: duckRows(sql) };
 		},
 	};
 	return { engine, asked };
@@ -507,6 +523,7 @@ describe.skipIf(!hasDuckDb())("search performance, asked of the tables", () => {
 				ctr: 0.1,
 				position: (1 * 80 + 9 * 20) / 100,
 				previous: { clicks: 20, impressions: 150, ctr: 20 / 150, position: 3 },
+				landing: null,
 			},
 			{
 				key: "boots",
@@ -515,6 +532,7 @@ describe.skipIf(!hasDuckDb())("search performance, asked of the tables", () => {
 				ctr: 0.015,
 				position: 12,
 				previous: { clicks: 0, impressions: 0, ctr: null, position: null },
+				landing: null,
 			},
 		]);
 		// The days before asked again only for the rows shown.
@@ -567,3 +585,306 @@ describe.skipIf(!hasDuckDb())("search performance, asked of the tables", () => {
 		expect(unknown.body.detail).toContain(PROPERTY);
 	});
 });
+
+// ---- Google organic landings' conversions ---------------------------------------------
+
+describe.skipIf(!hasDuckDb())(
+	"search performance's pages beside the conversions they landed",
+	() => {
+		const cleanups: Array<() => void> = [];
+		afterAll(() => {
+			for (const done of cleanups) done();
+		});
+
+		let sessions = 0;
+		const landing = (person: string, at: string, url: string, properties: Json = {}): Made => ({
+			person,
+			event: "$pageview",
+			at,
+			session: sessionId(++sessions, at.slice(0, 10)),
+			properties: {
+				$current_url: url,
+				$pathname: new URL(url).pathname,
+				$referring_domain: "www.google.com",
+				...properties,
+			},
+		});
+		const bought = (person: string, at: string): Made => ({ person, event: "purchase", at });
+		const PRICING = "https://example.com/pricing";
+
+		// PostHog's case of landing pages that keep out what Google's organic results did not
+		// send and of a query never credited (`test_marketing_search_query_runner.py` at 91bf421c).
+		const EVENTS: Made[] = [
+			// From Google's results, bought from: its query string cut.
+			landing("organic", "2026-12-08 18:00:00", `${PRICING}?ref=a#plans`),
+			bought("organic", "2026-12-08 19:00:00"),
+			// The last Pacific day read, late in the evening: 05:00 UTC the day after.
+			landing("late", "2026-12-11 05:00:00", PRICING),
+			bought("late", "2026-12-11 05:30:00"),
+			// The day after it in Pacific time: not among the days.
+			landing("after", "2026-12-11 09:00:00", PRICING),
+			bought("after", "2026-12-11 09:30:00"),
+			// A Google ad, Bing's results, a Microsoft Ads click: no organic landing, credit kept.
+			landing("paid", "2026-12-08 18:00:00", PRICING, { utm_source: "google", utm_medium: "cpc" }),
+			bought("paid", "2026-12-08 19:00:00"),
+			landing("bing", "2026-12-08 18:00:00", PRICING, { $referring_domain: "www.bing.com" }),
+			bought("bing", "2026-12-08 19:00:00"),
+			landing("msclkid", "2026-12-08 18:00:00", `${PRICING}?msclkid=m`),
+			bought("msclkid", "2026-12-08 19:00:00"),
+			// A visit from Google that bought nothing.
+			landing("browsing", "2026-12-09 18:00:00", "https://www.example.com/blog"),
+		];
+		const PAGES: Partial<Record<SearchTableKind, Rows>> = {
+			by_date: [at("2026-12-08", 30, 600, 3)],
+			by_page: [
+				at("2026-12-08", 20, 400, 2, { page: PRICING }),
+				at("2026-12-08", 9, 150, 5, { page: "https://www.example.com/blog" }),
+				at("2026-12-08", 1, 50, 9, { page: "https://example.com/about" }),
+			],
+		};
+
+		async function asking() {
+			const events = madeEngine(EVENTS);
+			cleanups.push(events.done);
+			const { engine } = duckEngine(PAGES, "test", events.engine);
+			const t = await setup(fakeGoogle(() => [restricted(PROPERTY)]).fetch, {
+				engine,
+				project: "test",
+				build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
+			});
+			const made = await t.call("POST", "/v0/search_console", ADMIN, await connectBody(PROPERTY));
+			const id = String((made.body.connection as Json).id);
+			const kept = t.consoles.state.connection(id);
+			if (!kept) throw new Error("not kept");
+			t.consoles.state.putConnection({ ...kept, read_through: { web: "2026-12-10" } });
+			t.consoles.tablesMade(Object.keys(PAGES) as SearchTableKind[]);
+			const reader = await t.issue(["query:read"]);
+			return (question: Json) =>
+				t.call("POST", "/v0/query", reader, { kind: "search_performance", ...question });
+		}
+
+		it("sets each page's Google organic sessions and the conversions credited to them beside its clicks, by host and path", async () => {
+			const ask = await asking();
+			const answer = await ask({
+				dimension: "page",
+				window: { from: "-7d" },
+				conversion_goal: { event: "purchase" },
+			});
+			expect(answer.status).toBe(200);
+			const results = answer.body.results as Json;
+			expect(results.days).toEqual({ from: "2026-12-04", to: "2026-12-10" });
+			const rows = Object.fromEntries(
+				(results.rows as Json[]).map((row) => [row.key, [row.clicks, row.landing]]),
+			);
+			expect(rows).toEqual({
+				[PRICING]: [20, { sessions: 2, conversions: 2 }],
+				"https://www.example.com/blog": [9, { sessions: 1, conversions: 0 }],
+				"https://example.com/about": [1, { sessions: 0, conversions: 0 }],
+			});
+			expect(results.landing).toEqual({
+				model: "last_touch",
+				lookback_days: 90,
+				sessions: 3,
+				conversions: 2,
+				more: false,
+			});
+			// Without a goal, nothing is read of the site's own events.
+			const plain = (await ask({ dimension: "page", window: { from: "-7d" } })).body
+				.results as Json;
+			expect(plain.landing).toBeNull();
+			expect((plain.rows as Json[]).every((row) => row.landing === null)).toBe(true);
+		});
+
+		it("never credits a query: a goal is refused but with pages, and with a query's pages", async () => {
+			const ask = await asking();
+			const goal = { event: "purchase" };
+			for (const question of [
+				{ conversion_goal: goal },
+				{ dimension: "country", conversion_goal: goal },
+				{ dimension: "page", query: "acme", conversion_goal: goal },
+			]) {
+				const refused = await ask(question);
+				expect(refused.status).toBe(400);
+				expect(refused.body).toMatchObject({ attr: "conversion_goal" });
+			}
+		});
+	},
+);
+
+// ---- search_opportunities -------------------------------------------------------------
+
+describe.skipIf(!hasDuckDb())("search findings, asked of the tables", () => {
+	// The last day read is 2026-12-10: low CTR over Dec 4 to 10, the rest over Nov 13 to Dec 10
+	// against Oct 16 to Nov 12.
+	const pair = (date: string, query: string, page: string, c: number, i: number, p: number) =>
+		at(date, c, i, p, { query, page });
+	const FINDINGS: Partial<Record<SearchTableKind, Rows>> = {
+		by_date: [at("2026-12-10", 1, 1, 1)],
+		by_query_page: [
+			// Low CTR: 1 click in 300 at 3, summed over two days.
+			pair("2026-12-05", "acme shoes", "https://example.com/shoes", 1, 200, 3),
+			pair("2026-12-09", "acme shoes", "https://example.com/shoes", 0, 100, 3),
+			// Clicked enough: 2%, no finding.
+			pair("2026-12-09", "acme", "https://example.com/", 4, 200, 1),
+			// Seen too rarely: 99 impressions.
+			pair("2026-12-09", "rare", "https://example.com/rare", 0, 99, 2),
+			// Past the second page: weighted (10 × 100 + 40 × 100) / 200 = 25.
+			pair("2026-12-09", "deep", "https://example.com/deep", 0, 100, 10),
+			pair("2026-12-08", "deep", "https://example.com/deep", 0, 100, 40),
+			// Striking distance over 28 days, the low-CTR pair's days aside: 8 at 150 impressions.
+			pair("2026-11-20", "running shoes", "https://example.com/run", 10, 150, 8),
+			// At 4, too high for striking distance; clicked enough for no low CTR.
+			pair("2026-11-20", "boots", "https://example.com/boots", 30, 500, 4),
+		],
+		by_page: [
+			// Falling: 100 clicks before, 60 now (down 40%).
+			at("2026-10-20", 100, 2000, 3, { page: "https://example.com/blog" }),
+			at("2026-11-20", 60, 1800, 4, { page: "https://example.com/blog" }),
+			// Down 19%: no finding.
+			at("2026-10-20", 100, 900, 3, { page: "https://example.com/steady" }),
+			at("2026-11-20", 81, 900, 3, { page: "https://example.com/steady" }),
+			// Down by half, from too few clicks to say.
+			at("2026-10-20", 99, 900, 3, { page: "https://example.com/small" }),
+			at("2026-11-20", 40, 900, 3, { page: "https://example.com/small" }),
+		],
+	};
+
+	async function asking() {
+		const { engine, asked } = duckEngine(FINDINGS);
+		const t = await setup(fakeGoogle(() => [restricted(PROPERTY)]).fetch, { engine });
+		const made = await t.call("POST", "/v0/search_console", ADMIN, await connectBody(PROPERTY));
+		const id = String((made.body.connection as Json).id);
+		const kept = t.consoles.state.connection(id);
+		if (!kept) throw new Error("not kept");
+		t.consoles.state.putConnection({ ...kept, read_through: { web: "2026-12-10" } });
+		t.consoles.tablesMade(Object.keys(FINDINGS) as SearchTableKind[]);
+		const reader = await t.issue(["query:read"]);
+		return {
+			ask: (question: Json = {}) =>
+				t.call("POST", "/v0/query", reader, { kind: "search_opportunities", ...question }),
+			asked,
+		};
+	}
+
+	it("finds low CTR on the first pages, striking distance and falling pages, the most impressions first, each naming its query and page", async () => {
+		const { ask, asked } = await asking();
+		const answer = await ask();
+		expect(answer.status).toBe(200);
+		const results = answer.body.results as Json;
+		expect(results).toMatchObject({ status: "ok", property: PROPERTY, last_day: "2026-12-10" });
+		const findings = results.findings as Json[];
+		expect(findings.map((one) => [one.type, one.query, one.page])).toEqual([
+			["falling_page", null, "https://example.com/blog"],
+			["low_ctr", "acme shoes", "https://example.com/shoes"],
+			["striking_distance", "running shoes", "https://example.com/run"],
+		]);
+		expect(findings[0]).toMatchObject({
+			days: { from: "2026-11-13", to: "2026-12-10" },
+			clicks: 60,
+			previous: { clicks: 100, impressions: 2000 },
+			sentence:
+				"https://example.com/blog had 60 clicks from Google in the 28 days to Dec 10, down 40% from 100 in the 28 days before.",
+		});
+		expect(findings[1]).toMatchObject({
+			days: { from: "2026-12-04", to: "2026-12-10" },
+			clicks: 1,
+			impressions: 300,
+			position: 3,
+			previous: null,
+			sentence:
+				'"acme shoes" showed https://example.com/shoes 300 times in the 7 days to Dec 10, at position 3.0, and was clicked 0.3% of the time: its title and description may not answer the search.',
+		});
+		expect(findings[2]).toMatchObject({ position: 8, impressions: 150 });
+		expect(results.more).toBe(0);
+		// The low-CTR pair is said once, though it is in striking distance's days too at 3; the
+		// days before the falling page's read in the same pass.
+		expect(asked.some((sql) => sql.includes("'2026-10-16'"))).toBe(true);
+		const one = (await ask({ limit: 1 })).body.results as Json;
+		expect((one.findings as Json[]).map((finding) => finding.type)).toEqual(["falling_page"]);
+		expect(one.more).toBe(2);
+	});
+
+	it("says when nothing is connected, and is asked, never saved", async () => {
+		const { engine } = duckEngine(FINDINGS);
+		const t = await setup(fakeGoogle(() => []).fetch, { engine });
+		const reader = await t.issue(["query:read"]);
+		const none = await t.call("POST", "/v0/query", reader, { kind: "search_opportunities" });
+		expect(none.body.results).toMatchObject({ status: "not_connected", findings: [] });
+		const tooMany = await t.call("POST", "/v0/query", reader, {
+			kind: "search_opportunities",
+			limit: 21,
+		});
+		expect(tooMany.status).toBe(400);
+	});
+});
+
+// ---- PostHog's organic case -----------------------------------------------------------
+
+describe.skipIf(!hasDuckDb())(
+	"search performance as PostHog's search report reads organic rows",
+	() => {
+		// `test_organic_positions_are_weighted_and_details_keep_query_page_filters`
+		// (`test_marketing_search_query_runner.py` at 91bf421c), its rows on our days.
+		const row = (date: string, query: string, page: string, c: number, i: number, p: number) =>
+			at(date, c, i, p, { query, page });
+		const ORGANIC: Partial<Record<SearchTableKind, Rows>> = {
+			by_date: [at("2026-12-08", 105, 1050, 8), at("2026-11-30", 8, 200, 4)],
+			by_query: [
+				at("2026-12-08", 100, 1000, 8.2, { query: "analytics" }),
+				at("2026-12-08", 5, 50, 2, { query: "other" }),
+				at("2026-11-30", 8, 200, 4, { query: "analytics" }),
+			],
+			by_query_page: [
+				row("2026-12-08", "analytics", "https://example.com/a", 10, 100, 1),
+				row("2026-12-08", "analytics", "https://example.com/b", 90, 900, 9),
+				row("2026-12-08", "other", "https://example.com/a?variant=example#plans", 5, 50, 2),
+				row("2026-11-30", "analytics", "https://example.com/a", 8, 200, 4),
+			],
+		};
+
+		it("weighs positions, and keeps a query's pages and a page's queries to their filters, by address or by path", async () => {
+			const { engine } = duckEngine(ORGANIC);
+			const t = await setup(fakeGoogle(() => [restricted(PROPERTY)]).fetch, { engine });
+			const made = await t.call("POST", "/v0/search_console", ADMIN, await connectBody(PROPERTY));
+			const id = String((made.body.connection as Json).id);
+			const kept = t.consoles.state.connection(id);
+			if (!kept) throw new Error("not kept");
+			t.consoles.state.putConnection({ ...kept, read_through: { web: "2026-12-10" } });
+			t.consoles.tablesMade(Object.keys(ORGANIC) as SearchTableKind[]);
+			const reader = await t.issue(["query:read"]);
+			const ask = async (question: Json) =>
+				(
+					await t.call("POST", "/v0/query", reader, {
+						kind: "search_performance",
+						window: { from: "-7d" },
+						...question,
+					})
+				).body.results as Json;
+			// The pairs summed: (1 × 100 + 9 × 900) / 1000 = 8.2, and the week before's 4.
+			const pairs = (await ask({ dimension: "page", query: "analytics" })).rows as Json[];
+			expect(pairs.map((one) => one.key).sort()).toEqual([
+				"https://example.com/a",
+				"https://example.com/b",
+			]);
+			expect(pairs.reduce((sum, one) => sum + Number(one.clicks), 0)).toBe(100);
+			const queries = (await ask({})).rows as Json[];
+			expect(queries[0]).toMatchObject({
+				key: "analytics",
+				clicks: 100,
+				impressions: 1000,
+				ctr: 0.1,
+				position: 8.2,
+				previous: { position: 4 },
+			});
+			// By its address as Google reports it, only that address; by its path, the query string cut.
+			const exact = (await ask({ page: "https://example.com/a" })).rows as Json[];
+			expect(exact.map((one) => [one.key, one.clicks])).toEqual([["analytics", 10]]);
+			const byPath = (await ask({ path: "/a" })).rows as Json[];
+			expect(byPath.map((one) => one.key).sort()).toEqual(["analytics", "other"]);
+			expect(byPath.reduce((sum, one) => sum + Number(one.clicks), 0)).toBe(15);
+			// A page named with a quote in it is a page, never SQL.
+			const quoted = await ask({ page: "https://example.com/a' OR 1=1 --" });
+			expect(quoted.rows).toEqual([]);
+		});
+	},
+);

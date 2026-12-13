@@ -6,30 +6,36 @@
  * query opening the pages it led to and each page the queries that led to
  * it. Search Console's figures end about three days ago, so the days shown
  * end there, the range's length kept. Of pages and queries, never visitors.
+ * Once a goal is picked, as the Links page picks one, the Pages tab sets
+ * each page's Google organic sessions and the conversions credited to them
+ * beside its clicks, joined by the page alone: no query is ever credited.
  */
 
 import { Input } from "@cloudflare/kumo/components/input";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Select } from "@cloudflare/kumo/components/select";
-import { Stack, Text } from "@plovent/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { Row, Stack, Text } from "@plovent/ui";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { SubmitOnEnter } from "../../components/bits.tsx";
 import { Card, CardTabs, Kpi, KpiRow } from "../../components/cards.tsx";
+import { EventPicker } from "../../components/event-picker.tsx";
 import { Panel } from "../../components/panel.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Wide } from "../../components/slot.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import { answer, discovery, searchConnections } from "../../lib/queries.ts";
+import { answer, discovery, eventNames, searchConnections } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { MODELS } from "../attribution/question.ts";
 import { PerformanceTable, Withheld } from "./performance-table.tsx";
 import {
 	DOCS,
 	daysSaid,
 	headline,
+	landingsOf,
 	rowLabel,
 	SEARCH_TABS,
 	type SearchPageSearch,
@@ -204,27 +210,43 @@ function Breakdown({
 			}
 		>
 			<Stack gap="s">
-				<SubmitOnEnter search onSubmit={() => set({ q: draft?.trim() || undefined })}>
-					<Input
-						aria-label={`Search ${SEARCH_TABS.find((one) => one.value === tab)?.label.toLowerCase()}`}
-						placeholder={
-							tab === "page"
-								? "Search pages, then Enter"
-								: tab === "query"
-									? "Search queries, then Enter"
-									: "Search, then Enter"
-						}
-						size="sm"
-						maxLength={200}
-						className="w-72 max-w-full"
-						value={draft ?? search.q ?? ""}
-						onChange={(event) => setDraft(event.target.value)}
-					/>
-				</SubmitOnEnter>
+				<Row gap="m" alignItems="center" flexWrap>
+					<SubmitOnEnter search onSubmit={() => set({ q: draft?.trim() || undefined })}>
+						<Input
+							aria-label={`Search ${SEARCH_TABS.find((one) => one.value === tab)?.label.toLowerCase()}`}
+							placeholder={
+								tab === "page"
+									? "Search pages, then Enter"
+									: tab === "query"
+										? "Search queries, then Enter"
+										: "Search, then Enter"
+							}
+							size="sm"
+							maxLength={200}
+							className="w-72 max-w-full"
+							value={draft ?? search.q ?? ""}
+							onChange={(event) => setDraft(event.target.value)}
+						/>
+					</SubmitOnEnter>
+					{tab === "page" && (
+						<Row gap="xs" alignItems="center">
+							<Text variant="small" tone="muted" wrap="nowrap">
+								Credit conversions of
+							</Text>
+							<Asked fallback={<Placeholder height="kpi" />}>
+								<GoalPicker
+									goal={search.goal ?? null}
+									onGoal={(goal) => set({ goal: goal ?? undefined })}
+								/>
+							</Asked>
+						</Row>
+					)}
+				</Row>
 				<Asked fallback={<Placeholder height="list" />}>
 					<Rows
 						tab={tab}
 						term={search.q}
+						goal={tab === "page" ? search.goal : undefined}
 						property={property}
 						onOpen={(key) =>
 							set(
@@ -239,31 +261,62 @@ function Breakdown({
 	);
 }
 
+/** The event a page's landings are credited with, picked from the project's own. */
+function GoalPicker({
+	goal,
+	onGoal,
+}: {
+	goal: string | null;
+	onGoal: (goal: string | null) => void;
+}) {
+	const project = useProject();
+	const { data } = useSuspenseQuery(eventNames(project.id));
+	return (
+		<EventPicker
+			// A page view is the visit itself, not what it led to.
+			events={data.map((event) => event.name).filter((name) => name !== "$pageview")}
+			value={goal}
+			label="Conversion event"
+			placeholder="Pick an event"
+			onChange={onGoal}
+			onClear={() => onGoal(null)}
+		/>
+	);
+}
+
 /** The rows of a tab: a query's and a page's searched by the deployment, a country's and a device's here. */
 function Rows({
 	tab,
 	term,
+	goal,
 	property,
 	onOpen,
 }: {
 	tab: SearchTab;
 	term: string | undefined;
+	/** On the Pages tab, the event credited to the pages Google's organic results landed visits on. */
+	goal: string | undefined;
 	property: string | undefined;
 	onOpen: (key: string) => void;
 }) {
 	const project = useProject();
 	const { from } = useRange();
 	const searched = tab === "query" || tab === "page";
-	const { data } = useSuspenseQuery(
-		answer(
+	const fields = {
+		dimension: tab,
+		...(property ? { property } : {}),
+		...(searched && term ? { search: term } : {}),
+	};
+	const { data } = useSuspenseQuery(answer(project.id, searchQuestion(from, fields)));
+	// The conversions beside the rows, never in their way: the rows show whether or not they answer.
+	const credited = useQuery({
+		...answer(
 			project.id,
-			searchQuestion(from, {
-				dimension: tab,
-				...(property ? { property } : {}),
-				...(searched && term ? { search: term } : {}),
-			}),
+			searchQuestion(from, { ...fields, conversion_goal: { event: goal ?? "" } }),
 		),
-	);
+		enabled: goal !== undefined,
+		throwOnError: false,
+	});
 	const results = data.results;
 	if (!results || results.status !== "ok") return null;
 	const lowered = term?.toLowerCase();
@@ -283,13 +336,25 @@ function Rows({
 			/>
 		);
 	}
+	const landing = credited.data?.results?.landing;
+	const model = landing ? MODELS[landing.model].label.toLowerCase() : null;
 	return (
-		<PerformanceTable
-			tab={tab}
-			rows={rows}
-			compared={results.previous_days !== null}
-			{...(searched ? { onOpen: (row) => row.key !== null && onOpen(row.key) } : {})}
-		/>
+		<Stack gap="s">
+			<PerformanceTable
+				tab={tab}
+				rows={rows}
+				compared={results.previous_days !== null}
+				{...(searched ? { onOpen: (row) => row.key !== null && onOpen(row.key) } : {})}
+				{...(goal !== undefined
+					? { landings: { goal, byPage: landingsOf(credited.data?.results), model } }
+					: {})}
+			/>
+			{goal !== undefined && (
+				<Text variant="small" tone="muted" wrap="pretty">
+					{`Organic sessions are visits from Google's search results that landed on the page in ${daysSaid(results.days)}, matched by its address without the query string; conversions are those of ${goal} in the same days credited to them${model ? `, ${model}` : ""}, the project's attribution model. A search query is never credited: Google doesn't pass it to the site.`}
+				</Text>
+			)}
+		</Stack>
 	);
 }
 

@@ -2450,8 +2450,8 @@ One question per request, as `{"kind": …}`.
 - **Kinds:** `trend`, `funnel`, `funnel_correlation` (§5.33), `retention`,
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
   `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
-  (§5.50), `web_served` (§5.46), `search_performance` (§5.72),
-  `attribution` (§5.70), the
+  (§5.50), `web_served` (§5.46), `search_performance` and
+  `search_opportunities` (§5.72), `attribution` (§5.70), the
   heatmaps', the experiments', `events`, `persons`, `recordings`,
   `actors`, and AI
   observability's `ai_traces`, `ai_trace`, `ai_sessions` and `ai_users`
@@ -18069,7 +18069,7 @@ someone an ad brought on Monday went to whatever Friday's visit was.
 | --- | --- | --- |
 | `window` | When the **conversions** happened. Sessions are read from `lookback_days` before its start. | the last 30 days |
 | `conversion_goal` | Required: an event or an action, with its own `filters`, as `web_stats`' takes one. | |
-| `breakdown` | What of a session a row is: `channel_type`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain`, `entry_pathname`, or `link`, the key of the campaign link it arrived by (§5.71). | `channel_type` |
+| `breakdown` | What of a session a row is: `channel_type`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain`, `entry_pathname`, `link`, the key of the campaign link it arrived by (§5.71), or `google_organic_landing`, the page a session from Google's organic results entered on (§5.72). | `channel_type` |
 | `lookback_days` | How long before a conversion a session can be credited for it: a whole number, 1 to 90. | the project's `attribution.window_days` (§5.16), 90 until set |
 | `conversions` | `all`, every conversion; `first`, each person's earliest in the window alone. | `all` |
 | `value_property` | The conversion's own property summed as its value. `null` for none. | `revenue` |
@@ -18107,6 +18107,14 @@ a server sent has no session to read one from.
   that names one carries in its address's `plv_l`, which a campaign link's
   redirect sets (§5.71): the address says it, so a visit that did not come
   through the redirect and names a key all the same is that link's too.
+  For `google_organic_landing` it is the host, in lower case, and path its
+  first view with an address entered on, the query string and fragment
+  cut (`example.com/pricing`), where its channel type is `Organic Search`,
+  its first view's referring domain one of Google's (`(^|\.)google\.[a-z.]+$`,
+  any country's) and it carries no Microsoft Ads click (`msclkid`, as a
+  property or in the address), as PostHog's search report credits a
+  landing; every other session names nothing, and is still a touch, so it
+  keeps its share. A search query is never a value: no referrer carries it.
 - **It is credited for a conversion** of the same person where it began no
   more than `lookback_days` before the conversion and no later than it,
   both ends counted, to the second.
@@ -18153,6 +18161,7 @@ a server sent has no session to read one from.
       {
         "breakdown_value": "Paid Search",
         "visitors": 2300,
+        "sessions": 2600,
         "influenced_conversions": 40,
         "influenced_value": 1800,
         "first_touch": { "conversions": 31, "value": 1400, "conversion_rate": 0.013478 },
@@ -18170,6 +18179,8 @@ a server sent has no session to read one from.
 
 - **`visitors`**: people with a session of that value in the window or the
   lookback before it, converters or not, once a value, after exclusions.
+- **`sessions`**: sessions of that value begun in the window, converting
+  or not, after exclusions; the lookback's are touches, never counted here.
 - **`influenced_conversions`**, `influenced_value`: conversions with at
   least one credited touch of that value, each once a value, so rows
   overlap and do not sum to the total.
@@ -18451,7 +18462,7 @@ and nothing more, a refusal and a waiting approval said, the path and the
 option a site pastes, the hosts, and no entry where the deployment keeps
 no links.
 
-### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, the app's pages, MCP]**
+### 5.72 Search and SEO: Search Console's data **[built: the connection, the daily read, the tables, the question, landing conversions, search findings, the app's pages, MCP]**
 
 Search Console's clicks, impressions, CTR and positions, read daily into
 tables beside the site's own analytics. The data is about pages and
@@ -18610,8 +18621,63 @@ and null with no impressions. A country is ISO 3166-1 alpha-2 (`US`;
 Kosovo `XK`), null for Google's unknown `ZZZ`. A breakdown's rows add up to
 less than `totals`, which count the queries Google withholds.
 
+**Landing conversions.** With `conversion_goal` (an event or an action and
+its filters, as `attribution`'s, §5.70), asked with `dimension: "page"` and
+no `query` (400, `attr: "conversion_goal"`, otherwise), each row's
+`landing` is the page's Google organic sessions over the same days and the
+goal's conversions in those days credited to them, and `results.landing`
+says the model and lookback they were credited under, every landing page's
+`sessions` and `conversions` summed, and `more` where more than 1,000
+landing pages were credited (the sums are then of those). It is an
+`attribution` question by `google_organic_landing` (§5.70) over the same
+Pacific days (`timezone` `America/Los_Angeles`, as Search Console's), the
+project's model (`attribution.model`) and lookback (`attribution.window_days`),
+no value read, the test account filters by their default: a Google organic
+session is one whose channel type is `Organic Search`, whose referring
+domain is Google's in any country and which carries no `msclkid`; a paid
+click, Bing's results, a Microsoft Ads click and a direct visit are not,
+yet stay touches and keep their share of a conversion. Search Console's
+page and the session's entry are joined by **the landing page alone**,
+host in lower case and path, the query string and fragment cut, so
+`https://example.com/pricing` and a visit to
+`https://example.com/pricing?ref=a#plans` are one page; a page Google
+reports with no such sessions has zeros. Nothing joins a query to a
+session, a person or a conversion: a referrer from Google carries no query,
+so a query gets no conversions (a query's pages are refused a goal). It reads
+the site's events as `attribution` does, priced and held to its budget the
+same way, beside Search Console's tables; without a goal, none are read.
+
+**Search findings: `search_opportunities`** (`POST /v0/query`,
+`query:read`; MCP `search_opportunities`), asked, never saved: what in one
+property's figures is worth acting on, each finding naming its query and
+page. `property` and `search_type` as `search_performance`'s; `limit` 1 to
+20, 20 unless sent. Every rule's days end on the last day read, and its
+position is weighted by impressions; the thresholds are `@plovent/query`'s
+`SEARCH_OPPORTUNITY_RULES`, answered as `rules`:
+
+| `type` | A finding where | Read from | Source |
+| --- | --- | --- | --- |
+| `low_ctr` | a query and page, over the last 7 days read: 100 impressions or more, CTR under 2%, position 20 or better | `by_query_page` | PostHog's search opportunity signal (`GSC_MIN_IMPRESSIONS`, `GSC_MAX_CTR`, `GSC_MAX_POSITION`), summed over the seven days where PostHog takes one |
+| `striking_distance` | a query and page, over the last 28 days: position 5 to 20, 100 impressions or more | `by_query_page` | PostHog's marketing recommendation (`_in_striking_distance`, `STRIKING_MIN_MONTHLY_IMPRESSIONS`), without its brand, competitor and five-click conditions |
+| `falling_page` | a page, its clicks over the last 28 days down 20% or more from 100 or more over the 28 before | `by_page` | set here: a fifth of at least 100 clicks is past a month's ordinary drift |
+
+Each type reads its 20 busiest; a pair with low CTR is said once, as that,
+its days being the latest. The findings are ordered by impressions over
+their own days, then clicks, at most `limit`, and `more` says how many
+found past it. Each says `type`, `query` (null for a falling page), `page`
+as Google reports it, `days`, `clicks`, `impressions`, `ctr`, `position`,
+`previous` (a falling page's 28 days before, else null) and `sentence`,
+Plovent's words with the numbers put in: `"acme shoes" showed
+https://example.com/shoes 300 times in the 7 days to Dec 10, at position
+3.0, and was clicked 0.3% of the time: its title and description may not
+answer the search.` `status`, `detail`, `property`, `properties` and
+`last_day` as `search_performance`'s. The findings are computed when
+asked, from the tables, and never kept.
+
 **MCP.** `search_performance` asks the question above (`features:
-["search_console", "query"]`); `search_console_connections` lists the
+["search_console", "query"]`), landing conversions with it;
+`search_opportunities` asks for the findings (the same features);
+`search_console_connections` lists the
 project's connections, or one with its last ten runs by `id`, never a key
 (`project:read`). Connecting, testing, reading now and disconnecting stay
 the API's and the app's: a key is a person's to give.
@@ -18624,7 +18690,13 @@ with no property, a line linking to Connections. The Search page
 Countries and Devices, each row's clicks, their change, impressions, CTR,
 position and the places it moved, kept to a term, a query opening the
 pages it led to and a page the queries that led to it, and the note that
-the rows add up to less than the totals. A page of the Overview's Pages
+the rows add up to less than the totals. On the Pages tab a goal is picked
+from the project's events, as the Links page picks one, and kept in the
+address (`goal`): each page then has its Google organic sessions and the
+conversions credited to them beside its clicks, under the project's model,
+and a note that no search query is credited. The Overview's findings card
+adds, under the week's digest (or alone where there is none), the first
+five search findings in their sentences and how many more there are. A page of the Overview's Pages
 card opens its top 20 queries by its path. The Connections page
 (`/connections`): each property with its service account, search types,
 last read and setup problem; a form to connect one (its name, the key
@@ -18653,7 +18725,20 @@ read, position weighted by impressions, a query's pages, a page's queries
 by path on any host, countries, refusals);
 `packages/query/src/searchperformance-dialect.test.ts` for its SQL in R2
 SQL's subset, run in DuckDB and DataFusion alike, and a weighted position
-told from a plain average; `packages/mcp/src/mcp.test.ts` for the tools;
+told from a plain average, and the findings' SQL the same way, each rule's
+edges held; `packages/query/src/attribution.test.ts` for
+`google_organic_landing` (PostHog's case of landing pages that keep out what
+search did not send: a paid click, Google's click id, Bing, a Microsoft Ads
+click and a direct visit are no organic landing yet keep their share, an
+organic visit after a paid one is last and not first, a query string cut,
+a session before the window credited and not counted) and a landing page's
+name; `searchconsole.node.test.ts` too for landing conversions through the
+API over the site's events and Search Console's tables in DuckDB (Pacific
+days, the join by page, zeros for a page with none, a goal refused but with
+pages), PostHog's case of organic positions weighted and a query's pages
+and a page's queries kept to their filters (by address, by path, a quoted
+page never SQL), and the findings (each rule's edges, a low-CTR pair said
+once, `limit` and `more`); `packages/mcp/src/mcp.test.ts` for the tools;
 `apps/app/src/features/search/search.test.tsx` and
 `features/connections/connections.test.tsx` for the pages.
 
@@ -20311,6 +20396,7 @@ the extension.
 | `ad_accounts` | `action` `status`, `GET /v0/ad_accounts` (with `id`, `/{id}`); `connect`, `POST /v0/ad_accounts`; `test`, `POST …/{id}/test`; `sync`, `POST …/{id}/sync` (§5.64) | `project:write`: never an agent's |
 | `ad_performance` | `view` `performance` (default), `POST /v0/ad_accounts/performance` (§5.64); `match`, `POST /v0/ad_accounts/match`; `suffix`, `GET /v0/ad_accounts/tracking_suffix` (§5.66) | `query:read` |
 | `search_performance` | `POST /v0/query`, `search_performance` (§5.72) | `query:read` |
+| `search_opportunities` | `POST /v0/query`, `search_opportunities` (§5.72) | `query:read` |
 | `search_console_connections` | `GET /v0/search_console`; with `id`, `/{id}` (§5.72): read only, connecting is a person's | `project:read` |
 | `batch_exports`, `batch_export_runs`, `batch_export_logs` | `GET /v0/batch_exports`, `/{id}/runs`, `/{id}/logs` | `batch_export:read` |
 | `warehouse_sources`, `warehouse_tables`, `warehouse_syncs`, `warehouse_table_logs` | `GET /v0/external_data_sources`, `/v0/external_data_schemas`, `/v0/external_data_sources/{id}/jobs`, `/v0/external_data_schemas/{id}/logs` | `external_data_source:read` |

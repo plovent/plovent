@@ -6,7 +6,9 @@
  * queries; the note on what Google withholds; a page of the Overview's
  * Pages card opening its top 20 searches by its path; a line to Connections
  * where no property is connected; and no entry where the deployment keeps
- * none. Position is shown as the API weighs it, by impressions.
+ * none. Position is shown as the API weighs it, by impressions. Then a
+ * goal's conversions credited to each page's Google organic landings, the
+ * goal kept in the address, and the search findings on the Overview.
  */
 
 import { act } from "react";
@@ -77,10 +79,17 @@ const ROWS: Record<string, unknown[]> = {
 	device: [{ key: "MOBILE", ...metrics(90, 3500, 6), previous: null }],
 };
 
+/** What a `search_performance` question the page asks holds. */
+type Asked = Partial<Record<"dimension" | "search" | "page" | "path" | "query", string>> & {
+	compare?: boolean;
+	conversion_goal?: unknown;
+};
+
 /** What `search_performance` answers, by what it was asked. */
-function searchAnswer(asked: Record<string, string | number | boolean | undefined>, status = "ok") {
+function searchAnswer(asked: Asked, status = "ok") {
 	const dimension = String(asked.dimension ?? "query");
 	const ok = status === "ok";
+	const goal = asked.conversion_goal !== undefined;
 	const rows =
 		dimension === "date"
 			? [{ key: "2026-12-10", ...metrics(15, 400, 8), previous: null }]
@@ -115,12 +124,22 @@ function searchAnswer(asked: Record<string, string | number | boolean | undefine
 					]
 				: [],
 			rows: ok
-				? rows.filter(
-						(row) =>
-							!asked.search || String((row as { key: string }).key).includes(String(asked.search)),
-					)
+				? rows
+						.filter(
+							(row) =>
+								!asked.search ||
+								String((row as { key: string }).key).includes(String(asked.search)),
+						)
+						.map((row) => ({
+							...(row as object),
+							landing: goal ? { sessions: 64, conversions: 2.5 } : null,
+						}))
 				: [],
 			table: ok ? `search_analytics_by_${dimension}` : null,
+			landing:
+				ok && goal
+					? { model: "last_touch", lookback_days: 30, sessions: 64, conversions: 2.5, more: false }
+					: null,
 		},
 		meta: { window: { from: "", to: "" }, timezone: "UTC" },
 	};
@@ -132,10 +151,16 @@ function api(options: { connected?: boolean } = {}) {
 		if (sent.path === "/search_console") {
 			return Response.json({ results: connected ? [CONNECTION] : [], tables: [] });
 		}
+		if (sent.path.startsWith("/events?")) {
+			return Response.json({ events: [{ name: "$pageview" }, { name: "purchase" }] });
+		}
 		if (sent.method === "POST" && sent.path === "/query") {
-			const asked = sent.body as Record<string, string | number | boolean | undefined>;
+			const asked = sent.body as Asked & { kind?: string };
 			if (asked.kind === "search_performance") {
 				return Response.json(searchAnswer(asked, connected ? "ok" : "not_connected"));
+			}
+			if (asked.kind === "search_opportunities") {
+				return Response.json(opportunities(connected));
 			}
 			if (asked.kind === "web_stats") {
 				return Response.json({
@@ -148,6 +173,34 @@ function api(options: { connected?: boolean } = {}) {
 			}
 		}
 		return undefined;
+	};
+}
+
+/** What `search_opportunities` answers: six findings, the busiest first. */
+function opportunities(connected: boolean) {
+	const finding = (n: number) => ({
+		type: n === 0 ? "falling_page" : "low_ctr",
+		query: n === 0 ? null : `query ${n}`,
+		page: `https://example.com/p${n}`,
+		days: { from: "2026-12-04", to: "2026-12-10" },
+		...metrics(1, 300 - n, 3),
+		previous: n === 0 ? metrics(100, 2000, 3) : null,
+		sentence: n === 0 ? "https://example.com/p0 had 1 click, down 99%." : `Finding ${n}.`,
+	});
+	return {
+		kind: "search_opportunities",
+		results: {
+			status: connected ? "ok" : "not_connected",
+			detail: null,
+			property: connected ? CONNECTION.property : null,
+			properties: connected ? [CONNECTION.property] : [],
+			search_type: "web",
+			last_day: connected ? "2026-12-10" : null,
+			rules: {},
+			findings: connected ? [0, 1, 2, 3, 4, 5].map(finding) : [],
+			more: connected ? 1 : 0,
+		},
+		meta: {},
 	};
 }
 
@@ -333,4 +386,70 @@ test("the Overview's Search card says where to connect a property where none is"
 	unmount = app.unmount;
 	await until(() => app.host.textContent?.includes("Connect Search Console") ?? false);
 	expect(app.host.textContent).toContain("See the Google searches that bring people here");
+});
+
+test("sets a goal's conversions credited to Google's organic landings beside each page, the goal kept in the address", async () => {
+	const app = await renderApp(
+		`/search?${new URLSearchParams({ tab: JSON.stringify("page"), goal: JSON.stringify("purchase") })}`,
+		api(),
+		HAS,
+	);
+	unmount = app.unmount;
+	await until(() => rows(app.host).some((row) => row[row.length - 1] === "2.5"));
+	expect(searchQuestions(app.sent)).toContainEqual({
+		...ON,
+		window: { from: "-7d" },
+		dimension: "page",
+		conversion_goal: { event: "purchase" },
+	});
+	expect([...app.host.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual([
+		"Page",
+		"Clicks",
+		"Change",
+		"Impressions",
+		"CTR",
+		"Position",
+		"Moved",
+		"Organic sessions",
+		"Conversions",
+	]);
+	expect(rows(app.host)[0]?.slice(-2)).toEqual(["64", "2.5"]);
+	expect(app.host.textContent).toContain("A search query is never credited");
+	expect(app.host.textContent).toContain("last touch");
+	unmount();
+	// The Queries tab asks no conversions, whatever the address keeps.
+	const queries = await renderApp(
+		`/search?${new URLSearchParams({ goal: JSON.stringify("purchase") })}`,
+		api(),
+		HAS,
+	);
+	unmount = queries.unmount;
+	await until(() => rows(queries.host).length > 0);
+	expect(searchQuestions(queries.sent).some((one) => one.conversion_goal !== undefined)).toBe(
+		false,
+	);
+	expect([...queries.host.querySelectorAll("thead th")].map((th) => th.textContent)).not.toContain(
+		"Conversions",
+	);
+});
+
+test("the Overview's findings card says what in Google Search is worth acting on, five at most", async () => {
+	const app = await renderApp("/", api(), HAS);
+	unmount = app.unmount;
+	await until(() => app.host.textContent?.includes("On Google Search, to Dec 10") ?? false);
+	expect(
+		app.sent.some(
+			(one) => (one.body as { kind?: string } | undefined)?.kind === "search_opportunities",
+		),
+	).toBe(true);
+	expect(app.host.textContent).toContain("https://example.com/p0 had 1 click, down 99%.");
+	expect(app.host.textContent).toContain("Finding 4.");
+	expect(app.host.textContent).not.toContain("Finding 5.");
+	expect(app.host.textContent).toContain("2 more through the search_opportunities tool.");
+	unmount();
+	// None connected: no findings asked of it shown.
+	const none = await renderApp("/", api({ connected: false }), HAS);
+	unmount = none.unmount;
+	await until(() => none.host.textContent?.includes("Connect Search Console") ?? false);
+	expect(none.host.textContent).not.toContain("On Google Search");
 });

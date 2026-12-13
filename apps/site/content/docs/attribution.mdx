@@ -10,6 +10,7 @@ Someone clicks an ad on Monday, reads a newsletter on Wednesday and buys on Frid
 Pick a goal, such as a `purchase` or `signed_up` event, and a range. For each channel, campaign or referrer you get:
 
 - **Visitors**: how many people arrived by it.
+- **Sessions**: how many visits it brought in the range itself.
 - **Influenced conversions**: how many conversions had at least one visit by it beforehand.
 - **Credited conversions**, and their value and conversion rate, under each of five models at once.
 
@@ -39,7 +40,7 @@ A visit is one session, whatever brought it: ads, search, a link from another si
 - **Your agent**: the `attribution` tool. "Which campaigns did last month's signups come by?" is enough.
 - **The API**: `POST /v0/query` with `{"kind": "attribution", "conversion_goal": {"event": "purchase"}}`. API.md §5.70 has every field.
 
-Break the answer down by channel, UTM source, medium, campaign, term or content, referring site, the page people entered on, or the [campaign link](/docs/links) they followed.
+Break the answer down by channel, UTM source, medium, campaign, term or content, referring site, the page people entered on, the [campaign link](/docs/links) they followed, or the page Google's search results landed them on (`google_organic_landing`, which the [Search page](/docs/search#conversions-from-search) uses; other visits name nothing but keep their share of the credit).
 
 ## What to know
 

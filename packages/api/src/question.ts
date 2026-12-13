@@ -337,6 +337,7 @@ const KINDS = new Set([
 	"web_vitals",
 	"web_served",
 	"search_performance",
+	"search_opportunities",
 	"attribution",
 	"heatmap",
 	"scroll_depth",
@@ -447,7 +448,8 @@ export type WholeQuestion = Exclude<
 			| "web_ai_bots"
 			| "web_vitals"
 			| "web_served"
-			| "search_performance";
+			| "search_performance"
+			| "search_opportunities";
 	}
 >;
 

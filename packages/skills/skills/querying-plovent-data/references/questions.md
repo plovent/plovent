@@ -279,7 +279,7 @@ purchase on Friday by someone an ad brought on Monday.
 | Field | What it does |
 | --- | --- |
 | `conversion_goal` | Required: an event or an action, with its own `filters` |
-| `breakdown` | `channel_type` (unless said), `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain`, `entry_pathname`, or `link` (a campaign link's key) |
+| `breakdown` | `channel_type` (unless said), `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referring_domain`, `entry_pathname`, `link` (a campaign link's key), or `google_organic_landing` (the page a visit from Google's organic results landed on; other visits name nothing and keep their share) |
 | `lookback_days` | How long before a conversion a visit can be credited, 1 to 90: the project's unless said, 90 unless set |
 | `conversions` | `all` (unless said), or `first` for each person's earliest in the window |
 | `value_property` | The conversion's property summed as value: `revenue` unless said, `null` for none |
@@ -289,7 +289,7 @@ purchase on Friday by someone an ad brought on Monday.
 
 `window` is when the conversions happened; visits are read from the lookback
 before it too. The answer's `rows` each have `breakdown_value`, `visitors`,
-`influenced_conversions`, and for each of `first_touch`, `last_touch`,
+`sessions` (begun in the window), `influenced_conversions`, and for each of `first_touch`, `last_touch`,
 `linear`, `time_decay` and `position_based` its `conversions`, `value` and
 `conversion_rate`. A model's conversions sum over the rows to
 `totals.attributed`; `influenced_conversions` overlap and do not.
@@ -321,6 +321,15 @@ Your own link leads only to one of the project's hosts or one a person
 listed (`links.agent_hosts`): 403 `agent_link_host` otherwise, and the fix
 is a person's, never another address that redirects there. A link is never
 deleted; archive one you made by mistake.
+
+### Conversions from Google Search
+
+`search_performance` with `"dimension": "page"` and a `conversion_goal`
+sets each page's Google organic sessions and the conversions credited to
+them (the project's model and lookback) beside its Search Console clicks,
+as `row.landing`, over the same Pacific days. The join is by landing page
+alone: Google passes no query to the site, so never credit a query with a
+conversion, and say the page earned it.
 
 ## Limits
 

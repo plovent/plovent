@@ -3,7 +3,8 @@
  * country or device with its clicks, impressions, CTR and average position,
  * weighted by impressions, and how its clicks and position moved against the
  * days before. A query's and a page's rows open what's behind them: the
- * pages a query led to, the queries that led to a page.
+ * pages a query led to, the queries that led to a page. Pages may carry
+ * their Google organic sessions and the conversions credited to them.
  */
 
 import { Table } from "@cloudflare/kumo/components/table";
@@ -12,11 +13,13 @@ import { Text } from "@plovent/ui";
 import { Breaks } from "../../components/bits.tsx";
 import { CellButton, Moved, ScrollX } from "../../components/table-parts.tsx";
 import { formatCount } from "../../lib/format.ts";
+import { formatCredit } from "../attribution/question.ts";
 import {
 	formatChange,
 	formatCtr,
 	formatMove,
 	formatPosition,
+	type Landings,
 	percentChange,
 	positionMove,
 	rowLabel,
@@ -36,6 +39,7 @@ export function PerformanceTable({
 	rows,
 	compared,
 	onOpen,
+	landings,
 }: {
 	tab: SearchTab;
 	rows: readonly SearchRow[];
@@ -43,7 +47,10 @@ export function PerformanceTable({
 	compared: boolean;
 	/** Opens a row's own breakdown, where it has one. */
 	onOpen?: (row: SearchRow) => void;
+	/** A page's organic sessions and credited conversions of a goal: dashes until they answer. */
+	landings?: { goal: string; byPage: Landings | null; model: string | null };
 }) {
+	const dash = <Text tone="muted">–</Text>;
 	return (
 		<ScrollX>
 			<Table>
@@ -73,6 +80,22 @@ export function PerformanceTable({
 							>
 								Moved
 							</Table.Head>
+						)}
+						{landings && (
+							<>
+								<Table.Head
+									className="whitespace-nowrap text-end"
+									title="Visits from Google's search results that landed on the page"
+								>
+									Organic sessions
+								</Table.Head>
+								<Table.Head
+									className="whitespace-nowrap text-end"
+									title={`Conversions of ${landings.goal} credited to those visits${landings.model ? `, ${landings.model}` : ""}`}
+								>
+									Conversions
+								</Table.Head>
+							</>
 						)}
 					</Table.Row>
 				</Table.Header>
@@ -116,6 +139,20 @@ export function PerformanceTable({
 									<Table.Cell className="text-end tabular-nums max-md:hidden">
 										<Moved better={move.better}>{move.text}</Moved>
 									</Table.Cell>
+								)}
+								{landings && (
+									<>
+										<Table.Cell className="text-end tabular-nums">
+											{landings.byPage && row.key !== null
+												? formatCount(landings.byPage.get(row.key)?.sessions ?? 0)
+												: dash}
+										</Table.Cell>
+										<Table.Cell className="text-end tabular-nums">
+											{landings.byPage && row.key !== null
+												? formatCredit(landings.byPage.get(row.key)?.conversions ?? 0)
+												: dash}
+										</Table.Cell>
+									</>
 								)}
 							</Table.Row>
 						);

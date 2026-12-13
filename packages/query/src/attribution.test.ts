@@ -20,6 +20,7 @@ import {
 	ATTRIBUTION_MODELS,
 	attributionQuery,
 	halfLifeSeconds,
+	landingKeyOf,
 	readAttribution,
 } from "./attribution.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
@@ -831,5 +832,112 @@ describe.skipIf(!hasDuckDb())("attribution, where it is Plovent's own", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe.skipIf(!hasDuckDb())("attribution to Google organic landings", () => {
+	/** One session of one view, landing on `url`, arrived by what `properties` say. */
+	const landing = (
+		person: string,
+		at: string,
+		url: string,
+		properties: Record<string, unknown>,
+	) => {
+		const path = new URL(url).pathname;
+		return {
+			person,
+			event: "$pageview",
+			at,
+			session: sessionId(++sessions, at),
+			properties: { $current_url: url, $pathname: path, ...properties },
+		} satisfies Made;
+	};
+	const google = { $referring_domain: "www.google.com" };
+	const pricing = "https://example.com/pricing";
+
+	// PostHog's case of landing pages that keep out what Google's organic results did not send
+	// (`test_marketing_search_query_runner.py` at 91bf421c), each visit bought from on the day.
+	const EVENTS: Made[] = [
+		landing("organic", ONE_DAY_BEFORE, `${pricing}?variant=a#plans`, google),
+		landing("country", ONE_DAY_BEFORE, pricing, { $referring_domain: "www.google.co.uk" }),
+		landing("other-host", ONE_DAY_BEFORE, "https://shop.example.com/pricing", google),
+		// Paid, by its tags or Google's click id; Bing's organic; a Microsoft Ads click from Google.
+		landing("paid", ONE_DAY_BEFORE, pricing, {
+			...google,
+			utm_source: "google",
+			utm_medium: "cpc",
+		}),
+		landing("auto-tagged", ONE_DAY_BEFORE, `${pricing}?gclid=g1`, { ...google, gclid: "g1" }),
+		landing("bing", ONE_DAY_BEFORE, pricing, { $referring_domain: "www.bing.com" }),
+		landing("msclkid", ONE_DAY_BEFORE, `${pricing}?msclkid=m1`, google),
+		landing("direct", ONE_DAY_BEFORE, pricing, { $referring_domain: "$direct" }),
+		// A paid touch, then an organic one: the organic is last, not first.
+		landing("journey", TWO_DAYS_BEFORE, pricing, { utm_source: "google", utm_medium: "cpc" }),
+		landing("journey", ONE_DAY_BEFORE, `${pricing}#plans`, google),
+		// An organic visit that bought nothing, and one before the window that bought in it.
+		landing("browsing", ONE_DAY_BEFORE, pricing, google),
+		landing("early", "2022-12-31 12:00:00", "https://example.com/", google),
+		...[
+			"organic",
+			"country",
+			"other-host",
+			"paid",
+			"auto-tagged",
+			"bing",
+			"msclkid",
+			"direct",
+			"journey",
+		].map((person) => conversion(person, CONVERSION_AT, null)),
+		conversion("early", "2023-01-01 10:00:00", null),
+	];
+	const organic = { breakdown: "google_organic_landing", value_property: null } as const;
+
+	it("credits a landing page only with what Google's organic visits to it earned", async () => {
+		const read = await ask(EVENTS, organic);
+		const rows = Object.fromEntries(read.rows.map((row) => [row.breakdown_value ?? "", row]));
+		expect(Object.keys(rows).sort()).toEqual([
+			"",
+			"example.com/",
+			"example.com/pricing",
+			"shop.example.com/pricing",
+		]);
+		// The query string and fragment cut; Google's other countries counted; paid, Bing's and
+		// Microsoft's clicks not; the journey's organic visit is last, not first.
+		expect(rows["example.com/pricing"]).toMatchObject({
+			sessions: 4,
+			visitors: 4,
+			last_touch: { conversions: 3, value: null },
+			first_touch: { conversions: 2 },
+			linear: { conversions: 2.5 },
+		});
+		expect(rows["shop.example.com/pricing"]).toMatchObject({
+			sessions: 1,
+			last_touch: { conversions: 1 },
+		});
+		// Begun before the window: credited, never counted among its sessions.
+		expect(rows["example.com/"]).toMatchObject({ sessions: 0, last_touch: { conversions: 1 } });
+		// The rest keep their share: whatever else they arrived by.
+		expect(rows[""]).toMatchObject({ sessions: 6, last_touch: { conversions: 5 } });
+		expect(read.totals).toMatchObject({ conversions: 10, attributed: 10 });
+	});
+
+	it("credits among Google's organic visits alone where the rest are left out", async () => {
+		const read = await ask(EVENTS, { ...organic, exclude_unattributed: true });
+		expect(read.rows.map((row) => row.breakdown_value)).not.toContain(null);
+		expect(read.rows.find((row) => row.breakdown_value === "example.com/pricing")).toMatchObject({
+			first_touch: { conversions: 3 },
+			last_touch: { conversions: 3 },
+		});
+		expect(read.totals).toMatchObject({ attributed: 5, unattributed: 5 });
+	});
+});
+
+describe("a landing page's name, as Search Console's page and a visit's entry share it", () => {
+	it("is the host in lower case and the path, the query string, fragment, user and port cut", () => {
+		expect(landingKeyOf("https://Example.com/Pricing?x=1#plans")).toBe("example.com/Pricing");
+		expect(landingKeyOf("https://user@www.example.com:8443/a/")).toBe("www.example.com/a/");
+		expect(landingKeyOf("https://example.com")).toBe("example.com/");
+		expect(landingKeyOf("https://example.com/?q")).toBe("example.com/");
+		expect(landingKeyOf("https://localhost/")).toBeNull();
 	});
 });

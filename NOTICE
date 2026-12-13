@@ -531,8 +531,23 @@ PostHog's marketing analytics — https://github.com/PostHog/posthog
       the window's bounds of
       posthog/models/team/team_marketing_analytics_config.py; the SQL is
       plovent's own
+    packages/query/src/attribution.ts (google_organic_landing)
+      a Google organic landing as its search report credits one: the
+      channel, Google's referring domains and no msclkid, other sessions
+      keeping their share, from search_conversion_query_runner.py
     packages/query/src/attribution.test.ts
-      its tests' cases: test_attribution_table_query_runner.py
+      its tests' cases: test_attribution_table_query_runner.py; and the
+      idea of test_marketing_search_query_runner.py's
+      test_landing_pages_exclude_non_search_traffic_and_keep_currencies
+      and test_posthog_landing_page_conversions_respect_source_model_
+      filters_and_comparison, for landings
+    packages/query/src/searchopportunities.ts
+      the low-CTR thresholds of products/signals/backend/emission/
+      google_search_console_opportunities.py (GSC_MIN_IMPRESSIONS,
+      GSC_MAX_CTR, GSC_MAX_POSITION, GSC_LOOKBACK_DAYS) and the striking
+      distance rule of products/marketing_analytics/backend/hogql_queries/
+      marketing_recommendations.py (STRIKING_MIN_MONTHLY_IMPRESSIONS,
+      _in_striking_distance)
 
 PostHog's session replay — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
