@@ -27,7 +27,8 @@ const WORKERS = "https://developers.cloudflare.com/workers/platform/pricing/";
 const OBSERVABILITY = "https://developers.cloudflare.com/workers/observability/";
 const R2 = "https://developers.cloudflare.com/r2/pricing/";
 /** R2 Standard storage at $0.0185, announced 2026-12-08: new pay-as-you-go subscriptions from 2027-01-01, existing ones from 2027-03-15. */
-const R2_STORAGE_2027 = "https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/";
+const R2_STORAGE_2027 =
+	"https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/";
 const R2_SQL = "https://developers.cloudflare.com/r2-sql/platform/pricing/";
 const PIPELINES = "https://developers.cloudflare.com/pipelines/platform/pricing/";
 const DO = "https://developers.cloudflare.com/durable-objects/platform/pricing/";
