@@ -27,7 +27,7 @@ import type { AnswerTo, Question } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
 import { answer } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
-import { DOCS, daysSaid, formatCtr, formatPosition, shortPage } from "./search.ts";
+import { DOCS, daysSaid, formatCtr, formatPosition, formatSearchDay, shortPage } from "./search.ts";
 
 export type BingResults = NonNullable<AnswerTo<{ kind: "bing_performance" }>["results"]>;
 
@@ -175,7 +175,7 @@ export function Bing({
 				<BingTable by={by} rows={results.rows} />
 			)}
 			<Text variant="small" tone="muted" wrap="pretty">
-				{`${BING_NOTE} Read to ${daysSaid(results.days ? { from: results.days.to, to: results.days.to } : null)}. `}
+				{`${BING_NOTE}${results.days ? ` Read to ${formatSearchDay(results.days.to)}.` : ""} `}
 				<Link href={BING_DOCS} target="_blank" rel="noreferrer">
 					What Bing gives
 				</Link>

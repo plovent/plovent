@@ -241,9 +241,11 @@ function Totals({ property }: { property: string | undefined }) {
 					/>
 				))}
 			</KpiRow>
-			<Text variant="small" tone="muted">
-				{`Google Search, ${daysSaid(results.days)}: Search Console's figures end about three days ago.`}
-			</Text>
+			<Wide>
+				<Text variant="small" tone="muted">
+					{`Google Search, ${daysSaid(results.days)}: Search Console's figures end about three days ago.`}
+				</Text>
+			</Wide>
 		</>
 	);
 }
@@ -580,7 +582,16 @@ function Rows({
 		throwOnError: false,
 	});
 	const results = data.results;
-	if (!results || results.status !== "ok") return null;
+	if (!results) return null;
+	if (results.status !== "ok") {
+		// Said here too, as AI Overviews' tab says it: an empty card reads as broken.
+		return (
+			<Nothing
+				title={results.status === "not_read" ? "Not read yet" : "Nothing to show"}
+				description={results.detail ?? "Search Console's figures couldn't be read."}
+			/>
+		);
+	}
 	const lowered = term?.toLowerCase();
 	const rows =
 		searched || !lowered

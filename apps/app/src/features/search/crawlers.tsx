@@ -24,7 +24,7 @@ import type { AnswerTo, Question } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
 import { answer } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
-import { DOCS } from "./search.ts";
+import { DOCS, shortPage } from "./search.ts";
 
 export type CrawlsResults = NonNullable<AnswerTo<{ kind: "crawls" }>["results"]>;
 export type CrawlFinding = CrawlsResults["findings"][number];
@@ -130,7 +130,8 @@ function Finding({ finding }: { finding: CrawlFinding }) {
 		<Stack gap="xs">
 			<Text variant="small" wrap="pretty">
 				<Badge variant={SEVERITY[finding.severity].badge}>{SEVERITY[finding.severity].word}</Badge>{" "}
-				{finding.title}
+				{/* It names a path, which may have nowhere to break. */}
+				<Breaks>{finding.title}</Breaks>
 			</Text>
 			<Text variant="small" tone="muted" wrap="pretty">
 				{finding.fix}
@@ -203,7 +204,7 @@ function PathTable({ rows }: { rows: CrawlsResults["paths"] }) {
 							<Table.Cell className="min-w-40 max-w-0 w-1/2">
 								<Breaks>{row.path}</Breaks>
 								{row.in_sitemap && (
-									<Text variant="small" tone="muted">
+									<Text variant="small" tone="muted" display="block">
 										In the sitemap
 									</Text>
 								)}
@@ -212,9 +213,10 @@ function PathTable({ rows }: { rows: CrawlsResults["paths"] }) {
 								{row.agent ?? row.category ?? "Unnamed"}
 							</Table.Cell>
 							<Table.Cell className={end}>{formatCount(row.requests)}</Table.Cell>
-							<Table.Cell className={end}>
+							<Table.Cell className={`${end} min-w-32`}>
 								{row.last_status ?? "–"}
-								{row.redirect ? ` → ${row.redirect}` : ""}
+								{/* Where it redirected to, without its scheme, broken rather than widening the table. */}
+								{row.redirect && <Breaks>{` → ${shortPage(row.redirect)}`}</Breaks>}
 							</Table.Cell>
 							<Table.Cell className={`${end} max-md:hidden`}>{formatCount(row.errors)}</Table.Cell>
 							<Table.Cell className="max-md:hidden">

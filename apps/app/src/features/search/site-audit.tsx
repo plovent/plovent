@@ -23,7 +23,7 @@ import type { AnswerTo } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
 import { answer } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
-import { DOCS } from "./search.ts";
+import { DOCS, formatSearchDay } from "./search.ts";
 
 export type SiteAuditResults = NonNullable<AnswerTo<{ kind: "site_audit" }>["results"]>;
 export type SiteAuditFinding = SiteAuditResults["findings"][number];
@@ -148,7 +148,7 @@ export function SiteAudit() {
 					</Text>
 				))}
 				<Text variant="small" tone="muted" wrap="pretty">
-					{`${formatCount(results.pages)} ${results.pages === 1 ? "page" : "pages"} on ${results.hosts.join(", ")} read, each as last fetched in the 7 days to ${results.days?.to ?? "today"}. `}
+					{`${formatCount(results.pages)} ${results.pages === 1 ? "page" : "pages"} on ${results.hosts.join(", ")} read, each as last fetched in the 7 days to ${results.days ? formatSearchDay(results.days.to) : "today"}. `}
 					<Link href={AUDIT_DOCS} target="_blank" rel="noreferrer">
 						What is checked
 					</Link>
