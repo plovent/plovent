@@ -15,7 +15,7 @@ import { PRESETS } from "@plovent/api";
 import { SHIPPED_SKILLS, skillExamples } from "@plovent/skills";
 import { describe, expect, it } from "vitest";
 import { handleMcp, MODERN } from "./server.ts";
-import { TOOLS, withAliases } from "./tools.ts";
+import { tools as registered, withAliases } from "./tools.ts";
 
 type Json = Record<string, unknown>;
 
@@ -51,7 +51,7 @@ type Json = Record<string, unknown>;
  * (`update_flag`, `update_experiment`), a tool's other answers by a `view`
  * (`recording`, `heatmap`, `destinations`, `experiment`'s exposures), and a
  * list and its one by an `id` (`changes`, `insights`, `flags`…), their old
- * names still answered (`RETIRED`); the policy and the Cloudflare pivot said
+ * names still answered (`retiredTools()`); the policy and the Cloudflare pivot said
  * shorter, and the longest descriptions trimmed. The MCP spec (2026-07-28)
  * has no deferred listing, and a list must not change with other calls, so
  * nothing is hidden behind a discovery tool. The agent template's list went
@@ -75,7 +75,7 @@ const tokens = (value: unknown): number =>
 	value === undefined ? 0 : Math.ceil(JSON.stringify(value).length / 4);
 
 /** Every feature a tool needs: a deployment that has them all. */
-const FEATURES = [...new Set(TOOLS.flatMap((tool) => [tool.feature ?? []].flat()))];
+const FEATURES = [...new Set(registered().flatMap((tool) => [tool.feature ?? []].flat()))];
 
 /**
  * A request's answer's text, for a token holding these scopes, on a
@@ -174,7 +174,7 @@ describe("the tools' list", () => {
 
 	it("costs no more than its budget a tool, for any token", async () => {
 		const { tools } = await listed(["*"]);
-		expect(tools.length).toBe(TOOLS.length);
+		expect(tools.length).toBe(registered().length);
 		const over = tools
 			.map((tool) => [tool.name, tokens(tool)] as const)
 			.filter(([, cost]) => cost > BUDGET.tool);
@@ -207,7 +207,7 @@ describe("a sketch", () => {
 				if (example.path !== "/v0/query" || typeof body?.kind !== "string") continue;
 				const { kind, ...args } = body;
 				// The tool that asks this kind: its request is this body.
-				const tool = TOOLS.find((one) => {
+				const tool = registered().find((one) => {
 					const asked = one.request(args);
 					return (
 						"method" in asked &&
@@ -231,7 +231,7 @@ describe("a sketch", () => {
 });
 
 describe("`tool_schema`", () => {
-	const trend = TOOLS.find((tool) => tool.name === "trend");
+	const trend = registered().find((tool) => tool.name === "trend");
 	if (!trend) throw new Error("no trend tool");
 
 	it("says a tool's whole arguments, where the list sketches them", async () => {

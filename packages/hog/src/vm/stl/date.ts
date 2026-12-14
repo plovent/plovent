@@ -69,7 +69,8 @@ export function toUnixTimestamp(input: HogDateTime | HogDate | string, zone?: st
     if (isHogDate(input)) {
         return toHogDateTime(input).dt
     }
-    return (parseDateLike(input, zone) ?? INVALID).toSeconds()
+    // NaN for unparseable input, as an invalid luxon DateTime's `.toSeconds()` is.
+    return parseDateLike(input, zone)?.toSeconds() ?? Number.NaN
 }
 
 export function fromUnixTimestamp(input: number): HogDateTime {
@@ -145,10 +146,11 @@ export function parseDateLike(input: string, zone?: string): DateTime | null {
     return dt.isValid ? dt : null
 }
 
-// NOTE: `toUnixTimestamp` keeps each VM's own failure mode for unparseable input. Here it is an
-// invalid luxon DateTime, so `.toSeconds()` is NaN. Python raises, and Rust returns null.
-// `toDate` and `toDateTime` do not use this value. They return null for unparseable input, as Rust does.
-const INVALID = DateTime.invalid('not a date-like string')
+// NOTE: `toUnixTimestamp` keeps each VM's own failure mode for unparseable input. Here it is NaN,
+// what an invalid luxon DateTime's `.toSeconds()` gives. Python raises, and Rust returns null.
+// `toDate` and `toDateTime` return null for unparseable input, as Rust does. No invalid DateTime is
+// made at import: luxon's `DateTime.invalid` builds the system locale's Intl formatter, which cost
+// the Worker that imports this module about 33 ms of startup.
 
 export function toDate(input: string | number): HogDate | null {
     // Previously `DateTime.fromISO(input)` with no zone, i.e. the *system* zone — same class of

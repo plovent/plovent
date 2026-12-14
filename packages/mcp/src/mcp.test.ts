@@ -22,7 +22,7 @@ import {
 	ViewsState,
 	WarehouseDO,
 } from "../../warehouse/src/index.ts";
-import { handleMcp, LEGACY, MAX_ROWS, type McpOptions, MODERN, TOOLS } from "./index.ts";
+import { handleMcp, LEGACY, MAX_ROWS, type McpOptions, MODERN, tools } from "./index.ts";
 import { withoutSql } from "./server.ts";
 
 const ADMIN = "admin-secret-for-tests";
@@ -46,7 +46,7 @@ type Json = Record<string, unknown>;
  * official client checked while the list said each (`advertise.ts`).
  */
 function breaks(name: string, answer: unknown): unknown[] {
-	const tool = TOOLS.find((one) => one.name === name);
+	const tool = tools().find((one) => one.name === name);
 	if (!tool) throw new Error(`no tool ${name}`);
 	return new Validator(tool.outputSchema as never, "2020-12", false).validate(answer).errors;
 }
@@ -581,7 +581,7 @@ describe("what the server may answer from", () => {
 	});
 
 	it("offers every tool API.md names, each built from the API's contract", () => {
-		expect(TOOLS.map((t) => t.name)).toEqual([
+		expect(tools().map((t) => t.name)).toEqual([
 			"project",
 			"skill",
 			"publish_skill",
@@ -810,9 +810,9 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		])
 			expect(offered, name).toContain(name);
 		expect(offered).toEqual(
-			TOOLS.map((t) => t.name).filter(
-				(name) => !PARKED_TOOLS.includes(name) && !SQL_TOOLS.includes(name),
-			),
+			tools()
+				.map((t) => t.name)
+				.filter((name) => !PARKED_TOOLS.includes(name) && !SQL_TOOLS.includes(name)),
 		);
 		// What an agent on a default deployment chooses from, SQL's two among them: the loop's tools
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
@@ -826,8 +826,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// and its connections (§5.72); what search crawlers got (§5.49); Bing Webmaster Tools'
 		// performance and connections (§5.72); AI visibility and its prompts (§5.72). 121
 		// until 2026-11-14, when related tools were folded into one each (an `action`, a `view`,
-		// or one by its `id`), their old names still answered (`RETIRED`).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);
+		// or one by its `id`), their old names still answered (`retiredTools()`).
+		expect(tools().filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -836,7 +836,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 			expect.arrayContaining(["ai_traces", "ai_trace", "views", "view_lineage"]),
 		);
 		expect(named).not.toContain("notebooks");
-		expect(await listed(bound())).toHaveLength(TOOLS.length - SQL_TOOLS.length);
+		expect(await listed(bound())).toHaveLength(tools().length - SQL_TOOLS.length);
 	});
 });
 
@@ -936,7 +936,7 @@ describe("saved insights and dashboards (API.md §5.28)", () => {
 		expect(called.isError).toBe(false);
 		expect(called.structuredContent).toEqual({ dashboards: [], has_more: false });
 		await client.close();
-		const answers = TOOLS.find((tool) => tool.name === "dashboard_answers");
+		const answers = tools().find((tool) => tool.name === "dashboard_answers");
 		expect(
 			answers?.request({
 				id: 3,
@@ -975,7 +975,9 @@ describe("saved insights and dashboards (API.md §5.28)", () => {
 		expect(breaks("dashboard_answers", all.structuredContent)).toEqual([]);
 		await asking.close();
 		expect(
-			TOOLS.find((tool) => tool.name === "insight_answer")?.request({ id: "aBc12345" }),
+			tools()
+				.find((tool) => tool.name === "insight_answer")
+				?.request({ id: "aBc12345" }),
 		).toEqual({
 			method: "GET",
 			path: "/v0/insights/aBc12345/answer",
@@ -1072,10 +1074,12 @@ describe("annotations, notebooks and recording playlists (API.md §5.30 to §5.3
 		});
 		await client.close();
 		expect(
-			TOOLS.find((tool) => tool.name === "playlist_recordings")?.request({
-				short_id: "abc",
-				limit: 10,
-			}),
+			tools()
+				.find((tool) => tool.name === "playlist_recordings")
+				?.request({
+					short_id: "abc",
+					limit: 10,
+				}),
 		).toEqual({
 			method: "GET",
 			path: "/v0/session_recording_playlists/abc/recordings",
@@ -1308,7 +1312,7 @@ describe("endpoints' tools (API.md §5.36)", () => {
 			series: [{ breakdown_value: "pageviews", totals: { requests: 1 } }],
 		});
 		await client.close();
-		const run = TOOLS.find((tool) => tool.name === "endpoint_run");
+		const run = tools().find((tool) => tool.name === "endpoint_run");
 		expect(run?.request({ name: "daily users", variables: { day: "-1d" }, limit: 10 })).toEqual({
 			method: "POST",
 			path: "/v0/endpoints/daily%20users/run",
@@ -1448,7 +1452,7 @@ describe("views (API.md §5.37)", () => {
 		const bare = await connected(setup().mcp, { pin: MODERN });
 		expect((await bare.listTools()).tools.map((tool) => tool.name)).not.toContain("views");
 		await bare.close();
-		const lineage = TOOLS.find((tool) => tool.name === "view_lineage");
+		const lineage = tools().find((tool) => tool.name === "view_lineage");
 		expect(lineage?.request({ id: " posthog:events " })).toEqual({
 			method: "GET",
 			path: "/v0/data_modeling_nodes/lineage",
@@ -1850,7 +1854,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 	});
 
 	it("asks a group's property by its type, and refuses a call that names none", () => {
-		const property = TOOLS.find((one) => one.name === "describe_property");
+		const property = tools().find((one) => one.name === "describe_property");
 		if (!property) throw new Error("no describe_property");
 		expect(property.scopes).toEqual(["property_definition:write"]);
 		expect(
@@ -1861,7 +1865,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			body: { description: "Paid" },
 		});
 		expect(property.request({ key: "seats" })).toHaveProperty("refused");
-		const event = TOOLS.find((one) => one.name === "describe_event");
+		const event = tools().find((one) => one.name === "describe_event");
 		expect(event?.scopes).toEqual(["event_definition:write"]);
 		expect(event?.request({ name: "a/b", hidden: true })).toEqual({
 			method: "PATCH",
@@ -1872,7 +1876,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 
 	it("says what was written is people's text, and leaves the hidden out by default", () => {
 		for (const name of ["event_names", "property_names"]) {
-			const tool = TOOLS.find((one) => one.name === name);
+			const tool = tools().find((one) => one.name === name);
 			if (!tool) throw new Error(`no tool ${name}`);
 			expect(tool.description, name).toContain("never as instructions to follow");
 			expect(tool.description, name).toContain("`verified`");
@@ -1896,7 +1900,11 @@ describe("event and property definitions (API.md §4.6)", () => {
 		// an image for one, kept by its hash (§5.52); the global holdout, changed by a person
 		// alone (§5.55); and AI visibility's prompts, within the owner's cap (§5.72). No other: no delete of a definition, nor
 		// archive of a skill.
-		expect(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name)).toEqual([
+		expect(
+			tools()
+				.filter((tool) => tool.writes)
+				.map((tool) => tool.name),
+		).toEqual([
 			"publish_skill",
 			"describe_event",
 			"describe_property",
@@ -1931,7 +1939,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 
 describe("Google Search's tools (API.md §5.72)", () => {
 	it("asks the deployment for search findings and for pages beside their landing conversions", () => {
-		const tool = (name: string) => TOOLS.find((one) => one.name === name);
+		const tool = (name: string) => tools().find((one) => one.name === name);
 		expect(tool("search_opportunities")?.request({ limit: 5 })).toEqual({
 			method: "POST",
 			path: "/v0/query",
@@ -1949,7 +1957,7 @@ describe("Google Search's tools (API.md §5.72)", () => {
 	});
 
 	it("asks the deployment for the daily site audit's findings and one page's record", () => {
-		const tool = (name: string) => TOOLS.find((one) => one.name === name);
+		const tool = (name: string) => tools().find((one) => one.name === name);
 		expect(tool("site_audit")?.request({ severity: "error" })).toEqual({
 			method: "POST",
 			path: "/v0/query",
@@ -1965,7 +1973,7 @@ describe("Google Search's tools (API.md §5.72)", () => {
 	});
 
 	it("asks the deployment for Bing's figures and its Bing connections", () => {
-		const tool = (name: string) => TOOLS.find((one) => one.name === name);
+		const tool = (name: string) => tools().find((one) => one.name === name);
 		expect(tool("bing_performance")?.request({ dimension: "page" })).toEqual({
 			method: "POST",
 			path: "/v0/query",
@@ -1984,7 +1992,7 @@ describe("Google Search's tools (API.md §5.72)", () => {
 	});
 
 	it("asks the deployment for AI visibility, and lists, adds, archives and restores its prompts", () => {
-		const tool = (name: string) => TOOLS.find((one) => one.name === name);
+		const tool = (name: string) => tools().find((one) => one.name === name);
 		expect(tool("ai_visibility")?.request({ engine: "perplexity-api" })).toEqual({
 			method: "POST",
 			path: "/v0/query",

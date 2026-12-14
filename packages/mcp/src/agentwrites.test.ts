@@ -7,7 +7,7 @@
 import { type ApiEnv, type ApiOptions, handleApi, MemoryTokenStore } from "@plovent/api";
 import { describe, expect, it } from "vitest";
 import { MemoryFlagStore } from "../../flags/src/index.ts";
-import { handleMcp, MODERN, TOOLS } from "./index.ts";
+import { handleMcp, MODERN, tools } from "./index.ts";
 
 const ADMIN = "admin-secret-for-tests";
 const NOW = Date.parse("2026-10-08T12:00:00Z");
@@ -402,7 +402,7 @@ describe("the tools' list", () => {
 			// AI visibility's prompts are asked within the owner's cap of prompts and dollars a day (§5.72).
 			"ai_visibility_prompts",
 		]);
-		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
+		for (const tool of tools().filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);
 			expect(
 				tool.scopes.every(

@@ -26,7 +26,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { LibraryDO, objectLibrary, savepoints } from "../../library/src/index.ts";
-import { handleMcp, LEGACY, type McpOptions, MODERN, TOOLS } from "./index.ts";
+import { handleMcp, LEGACY, type McpOptions, MODERN, tools } from "./index.ts";
 import { PAGE, SKILLS_EXTENSION } from "./skills.ts";
 
 const ADMIN = "admin-secret-for-tests";
@@ -768,7 +768,7 @@ describe("the skills tool, and the tools the skills name", () => {
 	});
 
 	it("are named in Plovent's skills only where the server has them", () => {
-		const names = new Set(TOOLS.map((tool) => tool.name));
+		const names = new Set(tools().map((tool) => tool.name));
 		const problems = SHIPPED_SKILLS.flatMap((skill) => [
 			...toolProblems(shippedSkillMd(skill), `${skill.name}/SKILL.md`, names),
 			...skill.files.flatMap((file) =>

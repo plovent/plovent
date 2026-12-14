@@ -8,10 +8,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { TOOLS } from "./tools.ts";
+import { tools } from "./tools.ts";
 
 const tool = (name: string) => {
-	const found = TOOLS.find((one) => one.name === name);
+	const found = tools().find((one) => one.name === name);
 	if (!found) throw new Error(`no tool ${name}`);
 	return found;
 };

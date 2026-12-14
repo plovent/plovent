@@ -11,31 +11,33 @@ import {
 	issuePropertiesParsed,
 	movedOnly,
 	operationName,
-	RETIRED,
+	retiredTools,
 	retiredCall,
-	TOOLS,
+	tools,
 } from "./tools.ts";
 
-const argumentsOf = (tool: (typeof TOOLS)[number]) =>
+const argumentsOf = (tool: ReturnType<typeof tools>[number]) =>
 	Object.keys((tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {});
 
 describe("tools' arguments", () => {
 	it("are each named", () => {
-		const unnamed = TOOLS.filter((tool) => argumentsOf(tool).includes("undefined")).map(
-			(tool) => tool.name,
-		);
+		const unnamed = tools()
+			.filter((tool) => argumentsOf(tool).includes("undefined"))
+			.map((tool) => tool.name);
 		expect(unnamed).toEqual([]);
 	});
 
 	it("never take the project's header", () => {
-		const headers = TOOLS.filter((tool) =>
-			argumentsOf(tool).some((name) => name.toLowerCase() === "x-plovent-project"),
-		).map((tool) => tool.name);
+		const headers = tools()
+			.filter((tool) =>
+				argumentsOf(tool).some((name) => name.toLowerCase() === "x-plovent-project"),
+			)
+			.map((tool) => tool.name);
 		expect(headers).toEqual([]);
 	});
 
 	it("keep an operation's query parameters", () => {
-		const events = TOOLS.find((tool) => tool.name === "event_names");
+		const events = tools().find((tool) => tool.name === "event_names");
 		expect(events && argumentsOf(events).length).toBeGreaterThan(0);
 	});
 });
@@ -91,14 +93,16 @@ describe("answers an agent reads", () => {
 				has_more: false,
 			},
 		});
-		const schema = JSON.stringify(TOOLS.find((tool) => tool.name === "error_issues")?.outputSchema);
+		const schema = JSON.stringify(
+			tools().find((tool) => tool.name === "error_issues")?.outputSchema,
+		);
 		expect(schema).not.toContain("as their JSON");
 	});
 });
 
 describe("an issue's AI diagnosis (API.md §5.22)", () => {
 	const named = (name: string) => {
-		const found = TOOLS.find((tool) => tool.name === name);
+		const found = tools().find((tool) => tool.name === name);
 		if (!found) throw new Error(`no tool ${name}`);
 		return found;
 	};
@@ -173,7 +177,7 @@ describe("an issue's AI diagnosis (API.md §5.22)", () => {
 
 describe("a saved experiment's variant, folded into the replay and heatmap tools (API.md §5.18)", () => {
 	const named = (name: string) => {
-		const tool = TOOLS.find((one) => one.name === name);
+		const tool = tools().find((one) => one.name === name);
 		if (!tool) throw new Error(`no tool ${name}`);
 		return tool;
 	};
@@ -222,7 +226,7 @@ describe("a saved experiment's variant, folded into the replay and heatmap tools
 
 describe("tools folded into one (API.md §9)", () => {
 	const named = (name: string) => {
-		const tool = TOOLS.find((one) => one.name === name);
+		const tool = tools().find((one) => one.name === name);
 		if (!tool) throw new Error(`no tool ${name}`);
 		return tool;
 	};
@@ -302,12 +306,12 @@ describe("tools folded into one (API.md §9)", () => {
 			"error_issue_releases",
 			"experiment_exposures",
 		];
-		expect([...RETIRED.keys()].sort()).toEqual(
+		expect([...retiredTools().keys()].sort()).toEqual(
 			[...routes.map(([old]) => old), ...questions].sort(),
 		);
-		for (const old of RETIRED.keys())
+		for (const old of retiredTools().keys())
 			expect(
-				TOOLS.map((tool) => tool.name),
+				tools().map((tool) => tool.name),
 				old,
 			).not.toContain(old);
 	});

@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { TOOLS } from "../packages/mcp/src/tools.ts";
+import { tools } from "../packages/mcp/src/tools.ts";
 import {
 	apiSectionRefs,
 	apiSections,
@@ -33,11 +33,15 @@ describe("the docs", () => {
 		expect(await problems()).toEqual([]);
 	});
 
-	it("read the tools registered as `TOOLS` is", () => {
+	it("read the tools registered as `tools()` lists them", () => {
 		const names = TOOL_FILES.flatMap((path) =>
 			registeredTools(readFileSync(join(ROOT, path), "utf8")),
 		);
-		expect(names.sort()).toEqual(TOOLS.map((tool) => tool.name).sort());
+		expect(names.sort()).toEqual(
+			tools()
+				.map((tool) => tool.name)
+				.sort(),
+		);
 	});
 });
 

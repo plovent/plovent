@@ -75,10 +75,11 @@ import {
 } from "./skills.ts";
 import {
 	canonicalArgs,
+	once,
 	operationName,
 	orRefused,
 	retiredCall,
-	TOOLS,
+	tools,
 	type Tool,
 	type ToolRequest,
 	withAliases,
@@ -504,7 +505,7 @@ async function skillsMethod(
 /** The tools this token's scopes, and this deployment's features and products, allow. */
 function offered(root: Root): Tool[] {
 	const held = root.token?.scopes ?? [];
-	return TOOLS.filter(
+	return tools().filter(
 		(tool) =>
 			[tool.feature ?? []].flat().every((feature) => root.features?.[feature] === true) &&
 			// A parked product's tools are not offered at all (API.md §3.12).
@@ -543,8 +544,13 @@ function carriesMeta(schema: unknown): boolean {
 }
 
 /** The tools whose own answers carry a meta's SQL, kept where `include_sql` asks for it; every other answer goes without. */
-const SQL_TOOLS = new Set(
-	TOOLS.filter((tool) => carriesMeta(tool.outputSchema)).map((t) => t.name),
+const sqlTools = once(
+	() =>
+		new Set(
+			tools()
+				.filter((tool) => carriesMeta(tool.outputSchema))
+				.map((t) => t.name),
+		),
 );
 
 /** The argument that keeps it, which no API route takes: the server's own. */
@@ -557,7 +563,7 @@ const INCLUDE_SQL = {
 /** A tool's input, with `include_sql` where its answers carry SQL. */
 function inputOf(tool: Tool): Json {
 	const schema = withAliases(tool, tool.inputSchema);
-	if (!SQL_TOOLS.has(tool.name)) return schema;
+	if (!sqlTools().has(tool.name)) return schema;
 	const properties = isObject(schema.properties) ? schema.properties : {};
 	return { ...schema, properties: { ...properties, include_sql: INCLUDE_SQL } };
 }
@@ -699,7 +705,7 @@ async function callTool(context: Context, asked: Json): Promise<Json | Reply> {
 	const result = answered instanceof Reply ? answered : guardAnswer(String(params.name), answered);
 	const { root, options, caller, request } = context;
 	if (!options.record || !root.project?.id) return result;
-	const tool = TOOLS.find((t) => t.name === params.name);
+	const tool = tools().find((t) => t.name === params.name);
 	context.seen.note = noteOf({
 		project: root.project.id,
 		at,
@@ -762,12 +768,12 @@ async function answerTool(context: Context, params: Json): Promise<Json | Reply>
 		return retried;
 	}
 	// The server's own argument: what the API is asked never names it.
-	const sqlKept = SQL_TOOLS.has(tool.name) && args.include_sql === true;
+	const sqlKept = sqlTools().has(tool.name) && args.include_sql === true;
 	// Another name for one of its own, as another tool or PostHog names it, is taken as its own.
 	const named = canonicalArgs(tool, args);
 	if ("refused" in named) return failed(named.refused);
 	const asked: Json = { ...named.args };
-	if (SQL_TOOLS.has(tool.name)) delete asked.include_sql;
+	if (sqlTools().has(tool.name)) delete asked.include_sql;
 	const call = tool.request(asked);
 	if ("refused" in call) return failed(call.refused);
 	if ("schema" in call) return schemaOf(offered(root), call);

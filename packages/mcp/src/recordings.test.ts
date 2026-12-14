@@ -19,7 +19,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { compressBlock, type RecordingStore } from "../../replay/src/index.ts";
 import { recordingBlockKey } from "../../schema/src/index.ts";
-import { handleMcp, MODERN, TOOLS } from "./index.ts";
+import { handleMcp, MODERN, tools } from "./index.ts";
 
 const ADMIN = "admin-secret-for-tests";
 const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
@@ -128,7 +128,7 @@ const textOf = (result: Json) =>
 	((result.content as Array<{ text?: string }> | undefined) ?? []).map((one) => one.text).join("");
 
 describe("a recording's timeline", () => {
-	const tool = TOOLS.find((one) => one.name === "recording");
+	const tool = tools().find((one) => one.name === "recording");
 
 	it("takes a recording by its session id, and how many entries, nothing else", () => {
 		expect(tool?.scopes).toEqual(["session_recording:read"]);

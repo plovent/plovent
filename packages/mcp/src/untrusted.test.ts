@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 import { compressBlock, type RecordingStore } from "../../replay/src/index.ts";
 import { HIDDEN_ORDER, PAYLOADS } from "../../schema/src/injection.fixture.ts";
 import { recordingBlockKey } from "../../schema/src/index.ts";
-import { handleMcp, TOOLS } from "./index.ts";
+import { handleMcp, tools } from "./index.ts";
 import { guardAnswer, MAX_STRING, SANITIZED_META, UNTRUSTED_META } from "./untrusted.ts";
 
 type Json = Record<string, unknown>;
@@ -276,7 +276,7 @@ describe("no writing tool", () => {
 	};
 
 	it("takes a destination, a recipient, a URL to call, a payload or code", () => {
-		const writing = TOOLS.filter((tool) => tool.writes);
+		const writing = tools().filter((tool) => tool.writes);
 		expect(writing.length).toBeGreaterThan(5);
 		const fields = writing.flatMap((tool) => named(tool.inputSchema, tool.name, []));
 		// `links` are what the writer says it changed, kept with the change as its claim:
@@ -303,7 +303,7 @@ describe("no writing tool", () => {
 	});
 
 	it("is offered a rollout above what its arguments say: none reads a percentage from an answer", () => {
-		for (const tool of TOOLS.filter((one) => one.writes)) {
+		for (const tool of tools().filter((one) => one.writes)) {
 			const call = tool.request({
 				key: "beta",
 				id: 1,

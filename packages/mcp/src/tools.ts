@@ -404,11 +404,24 @@ function propertiesAsObjects(node: unknown): unknown {
 /** Rows a list tool answers at most: a page a model can read. */
 export const MAX_ROWS = 1000;
 
-const doc = openApi() as {
-	paths: Record<string, Record<string, Json>>;
-	components: { schemas: Record<string, Json>; parameters?: Record<string, Json> };
-};
-const COMPONENTS = doc.components.schemas;
+/**
+ * A value built on its first use and kept: the tools and their schemas are
+ * made from the API's whole OpenAPI document, which a Worker should not pay
+ * for when it starts, only when a call first needs them.
+ */
+export function once<T>(build: () => T): () => T {
+	let built: { value: T } | undefined;
+	return () => (built ??= { value: build() }).value;
+}
+
+const apiDoc = once(
+	() =>
+		openApi() as {
+			paths: Record<string, Record<string, Json>>;
+			components: { schemas: Record<string, Json>; parameters?: Record<string, Json> };
+		},
+);
+const components = () => apiDoc().components.schemas;
 const COMPONENT_REF = "#/components/schemas/";
 
 /**
@@ -429,7 +442,7 @@ function standalone(root: unknown): Json {
 				const name = value.slice(COMPONENT_REF.length);
 				if (!(name in defs)) {
 					defs[name] = null;
-					defs[name] = copy(COMPONENTS[name]);
+					defs[name] = copy(components()[name]);
 				}
 				out[key] = `#/$defs/${name}`;
 				continue;
@@ -444,7 +457,7 @@ function standalone(root: unknown): Json {
 
 /** A question kind's schema as its tool takes it: the kind is the tool's. */
 function question(component: string, maxLimit?: number): Json {
-	const { required: all, ...schema } = standalone(COMPONENTS[component]);
+	const { required: all, ...schema } = standalone(components()[component]);
 	const { kind: _kind, ...properties } = schema.properties as Json;
 	if (maxLimit !== undefined && properties.limit) {
 		properties.limit = { ...(properties.limit as Json), maximum: maxLimit };
@@ -589,7 +602,7 @@ interface Parameter {
 function resolved(p: Parameter | { $ref: string }): Parameter | undefined {
 	if (!("$ref" in p)) return p;
 	const name = p.$ref.replace("#/components/parameters/", "");
-	return doc.components.parameters?.[name] as Parameter | undefined;
+	return apiDoc().components.parameters?.[name] as Parameter | undefined;
 }
 
 /**
@@ -599,7 +612,7 @@ function resolved(p: Parameter | { $ref: string }): Parameter | undefined {
 function parameters(path: string, overrides: Json = {}): Json {
 	const properties: Json = {};
 	const required: string[] = [];
-	for (const raw of (doc.paths[path]?.get?.parameters ?? []) as Array<
+	for (const raw of (apiDoc().paths[path]?.get?.parameters ?? []) as Array<
 		Parameter | { $ref: string }
 	>) {
 		const p = resolved(raw);
@@ -619,7 +632,7 @@ function parameters(path: string, overrides: Json = {}): Json {
  * An answer's schema, its root the component itself rather than a `$ref` to
  * it: the 2025 era requires an output schema's root to be `type: "object"`.
  */
-const answer = (component: string) => standalone(COMPONENTS[component]);
+const answer = (component: string) => standalone(components()[component]);
 
 /**
  * What a writing tool answers where it was refused: the API's problem, its
@@ -960,37 +973,49 @@ const WRITTEN_FILTERS = {
 	),
 };
 
-/** The experiment question and its exposures', each also asked by a saved experiment's id alone. */
-const EXPERIMENT_RESULTS = bySavedExperiment("Experiment", "experiment");
-const EXPERIMENT_EXPOSURES = bySavedExperiment("ExperimentExposures", "experiment_exposures");
-// A bandit's versions are the saved experiment's own, read by its id: no tool argument (§5.59);
-// nor a router's routes and pooled arm, which `saved_experiment_results`' `routes` asks (§5.62);
-// nor a contextual policy's training cells, its update's alone (§5.59's contextual).
-const {
-	properties: {
-		bandit_epochs: _resultsEpochs,
-		rule_ids: _resultsRules,
-		merged: _resultsMerged,
-		contextual: _resultsContextual,
-		...resultsArgs
-	},
-	$defs: resultsDefs,
-	required: resultsNeed,
-} = EXPERIMENT_RESULTS.inputSchema as Json & { properties: Json; required?: string[] };
-const {
-	properties: {
-		bandit_epochs: _exposuresEpochs,
-		rule_ids: _exposuresRules,
-		merged: _exposuresMerged,
-		contextual: _exposuresContextual,
-		...exposuresArgs
-	},
-	$defs: exposuresDefs,
-} = EXPERIMENT_EXPOSURES.inputSchema as Json & {
-	properties: Json;
-};
+/**
+ * The experiment question and its exposures', each also asked by a saved
+ * experiment's id alone. A bandit's versions are the saved experiment's own,
+ * read by its id: no tool argument (§5.59); nor a router's routes and pooled
+ * arm, which `saved_experiment_results`' `routes` asks (§5.62); nor a
+ * contextual policy's training cells, its update's alone (§5.59's contextual).
+ */
+const savedExperiment = once(() => {
+	const results = bySavedExperiment("Experiment", "experiment");
+	const exposures = bySavedExperiment("ExperimentExposures", "experiment_exposures");
+	const {
+		properties: {
+			bandit_epochs: _resultsEpochs,
+			rule_ids: _resultsRules,
+			merged: _resultsMerged,
+			contextual: _resultsContextual,
+			...resultsArgs
+		},
+		$defs: resultsDefs,
+		required: resultsNeed,
+	} = results.inputSchema as Json & { properties: Json; required?: string[] };
+	const {
+		properties: {
+			bandit_epochs: _exposuresEpochs,
+			rule_ids: _exposuresRules,
+			merged: _exposuresMerged,
+			contextual: _exposuresContextual,
+			...exposuresArgs
+		},
+		$defs: exposuresDefs,
+	} = exposures.inputSchema as Json & { properties: Json };
+	return {
+		results,
+		exposures,
+		resultsArgs,
+		resultsDefs,
+		resultsNeed,
+		exposuresArgs,
+		exposuresDefs,
+	};
+});
 
-const TOOLS_ALL: readonly Tool[] = [
+const toolsAll = (): readonly Tool[] => [
 	{
 		name: "project",
 		title: "The project",
@@ -1096,15 +1121,15 @@ const TOOLS_ALL: readonly Tool[] = [
 		operations: {
 			create: {
 				was: "create_skill",
-				properties: standalone(COMPONENTS.SkillRequest).properties as Json,
-				defs: standalone(COMPONENTS.SkillRequest).$defs as Json | undefined,
+				properties: standalone(components().SkillRequest).properties as Json,
+				defs: standalone(components().SkillRequest).$defs as Json | undefined,
 				required: ["description", "body"],
 				outputSchema: answer("Skill"),
 				request: (args) => ({ method: "POST", path: "/v0/skills", body: args }),
 			},
 			publish: {
-				properties: standalone(COMPONENTS.SkillChange).properties as Json,
-				defs: standalone(COMPONENTS.SkillChange).$defs as Json | undefined,
+				properties: standalone(components().SkillChange).properties as Json,
+				defs: standalone(components().SkillChange).$defs as Json | undefined,
 				outputSchema: answer("Skill"),
 				request: (args) => {
 					const { name, ...rest } = args;
@@ -1198,7 +1223,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		destructive: true,
 		idempotent: true,
 		inputSchema: (() => {
-			const schema = standalone(COMPONENTS.EventDefinitionChange);
+			const schema = standalone(components().EventDefinitionChange);
 			return {
 				...schema,
 				properties: {
@@ -1226,7 +1251,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		destructive: true,
 		idempotent: true,
 		inputSchema: (() => {
-			const schema = standalone(COMPONENTS.PropertyDefinitionChange);
+			const schema = standalone(components().PropertyDefinitionChange);
 			return {
 				...schema,
 				properties: {
@@ -1521,7 +1546,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		feature: ["flags", "query"],
 		aliases: EXPERIMENT_ALIAS,
 		inputSchema: (() => {
-			const schema = standalone(COMPONENTS.ExperimentEstimateRequest) as Json & {
+			const schema = standalone(components().ExperimentEstimateRequest) as Json & {
 				properties: Json;
 			};
 			schema.properties = {
@@ -2068,7 +2093,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		feature: ["flags", "query"],
 		aliases: EXPERIMENT_ALIAS,
 		inputSchema: (() => {
-			const schema = standalone(COMPONENTS.SeoCheckRequest) as Json & { properties: Json };
+			const schema = standalone(components().SeoCheckRequest) as Json & { properties: Json };
 			schema.properties = {
 				id: {
 					type: "integer",
@@ -2097,7 +2122,7 @@ const TOOLS_ALL: readonly Tool[] = [
 			"Cloudflare's Agent Readiness checks a site's own page answers, fetched by the deployment on the project's own hosts: robots.txt, its sitemap, Link headers, Markdown by `Accept: text/markdown` (and Plovent's `.md` page), Content Signals, AI bots' robots rules; `llms_txt: true` adds llms.txt (no answer-engine optimization: Ahrefs found 97% never requested). `url`, a page of the site's, else its main host's home. Each failure has a `fix`: the repository file, what to do, text to add. Make the change in the repo; Plovent writes nothing to the site.",
 		scopes: ["query:read"],
 		feature: "query",
-		inputSchema: standalone(COMPONENTS.AgentReadinessRequest),
+		inputSchema: standalone(components().AgentReadinessRequest),
 		outputSchema: answer("AgentReadiness"),
 		request: (args) => ({ method: "POST", path: "/v0/agent_readiness", body: args }),
 	},
@@ -2170,7 +2195,7 @@ const TOOLS_ALL: readonly Tool[] = [
 						"On every one of these dashboards, by id",
 					),
 					kind: oneOrMany(
-						((doc.paths["/v0/insights"]?.get?.parameters ?? []) as Parameter[]).find(
+						((apiDoc().paths["/v0/insights"]?.get?.parameters ?? []) as Parameter[]).find(
 							(one) => one.name === "kind",
 						)?.schema ?? { type: "string" },
 						"Of these question kinds",
@@ -2318,7 +2343,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		scopes: ["alert:read"],
 		alsoScopes: ["insight:read", "query:read"],
 		feature: ["alerts", "query"],
-		inputSchema: standalone(COMPONENTS.AlertSimulateRequest),
+		inputSchema: standalone(components().AlertSimulateRequest),
 		outputSchema: answer("AlertSimulation"),
 		request: (args) => ({ method: "POST", path: "/v0/alerts/simulate", body: args }),
 	},
@@ -2333,7 +2358,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		destructive: false,
 		idempotent: false,
 		inputSchema: (() => {
-			const schema = standalone(COMPONENTS.AlertRequest);
+			const schema = standalone(components().AlertRequest);
 			return {
 				...schema,
 				properties: {
@@ -2457,8 +2482,8 @@ const TOOLS_ALL: readonly Tool[] = [
 		required: ["id"],
 		operations: {
 			update: {
-				properties: standalone(COMPONENTS.AlertChange).properties as Json,
-				defs: standalone(COMPONENTS.AlertChange).$defs as Json | undefined,
+				properties: standalone(components().AlertChange).properties as Json,
+				defs: standalone(components().AlertChange).$defs as Json | undefined,
 				outputSchema: answer("Alert"),
 				request: (args) => {
 					const { id, ...rest } = args;
@@ -2545,7 +2570,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		scopes: ["annotation:write"],
 		feature: "library",
 		writes: true,
-		inputSchema: standalone(COMPONENTS.AnnotationRequest),
+		inputSchema: standalone(components().AnnotationRequest),
 		outputSchema: answer("Annotation"),
 		request: (args) => ({ method: "POST", path: "/v0/annotations", body: args }),
 	},
@@ -2740,7 +2765,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		feature: ["endpoints", "query"],
 		product: "endpoints",
 		inputSchema: (() => {
-			const schema = standalone(COMPONENTS.EndpointRunRequest) as Json & { properties: Json };
+			const schema = standalone(components().EndpointRunRequest) as Json & { properties: Json };
 			return {
 				...schema,
 				properties: {
@@ -3338,20 +3363,20 @@ const TOOLS_ALL: readonly Tool[] = [
 		pick: () => "results",
 		operations: {
 			results: {
-				properties: resultsArgs,
-				defs: resultsDefs as Json | undefined,
-				required: resultsNeed ?? [],
+				properties: savedExperiment().resultsArgs,
+				defs: savedExperiment().resultsDefs as Json | undefined,
+				required: savedExperiment().resultsNeed ?? [],
 				outputSchema: answer("ExperimentAnswer"),
-				request: EXPERIMENT_RESULTS.request,
-				run: EXPERIMENT_RESULTS.run,
+				request: savedExperiment().results.request,
+				run: savedExperiment().results.run,
 			},
 			exposures: {
 				was: "experiment_exposures",
-				properties: exposuresArgs,
-				defs: exposuresDefs as Json | undefined,
+				properties: savedExperiment().exposuresArgs,
+				defs: savedExperiment().exposuresDefs as Json | undefined,
 				outputSchema: answer("ExperimentExposuresAnswer"),
-				request: EXPERIMENT_EXPOSURES.request,
-				run: EXPERIMENT_EXPOSURES.run,
+				request: savedExperiment().exposures.request,
+				run: savedExperiment().exposures.run,
 			},
 		},
 	}),
@@ -4247,7 +4272,7 @@ const CONCLUSION_COMMENT: Json = {
 	description: "Why, for the team",
 };
 
-const FLAG_TOOLS: readonly Tool[] = [
+const flagTools = (): readonly Tool[] => [
 	folded({
 		name: "flags",
 		title: "Feature flags",
@@ -4321,7 +4346,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		// A count of people by any condition: a question's scope too, as the API asks both.
 		alsoScopes: ["query:read"],
 		feature: "flags",
-		inputSchema: standalone(COMPONENTS.BlastRadiusRequest),
+		inputSchema: standalone(components().BlastRadiusRequest),
 		outputSchema: answer("BlastRadius"),
 		request: (args) => ({ method: "POST", path: "/v0/blast_radius", body: args }),
 	},
@@ -4650,7 +4675,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		destructive: false,
 		idempotent: false,
 		inputSchema: (() => {
-			const schema = standalone(COMPONENTS.ExperimentRequest);
+			const schema = standalone(components().ExperimentRequest);
 			return { ...schema, properties: { ...(schema.properties as Json), ...NOTE } };
 		})(),
 		outputSchema: answer("SavedExperiment"),
@@ -4751,7 +4776,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		operations: {
 			create: {
 				properties: (() => {
-					const { launch: _launch, ...rest } = standalone(COMPONENTS.RouterRequest)
+					const { launch: _launch, ...rest } = standalone(components().RouterRequest)
 						.properties as Json;
 					return rest;
 				})(),
@@ -4775,8 +4800,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 			},
 			simulate: {
 				properties: {
-					request: standalone(COMPONENTS.SimulateRouterRequest).properties
-						? (standalone(COMPONENTS.SimulateRouterRequest).properties as Json).request
+					request: standalone(components().SimulateRouterRequest).properties
+						? (standalone(components().SimulateRouterRequest).properties as Json).request
 						: { type: "object" },
 					distinct_id: { type: "string", description: "A visitor whose own answer to show too" },
 				},
@@ -4907,8 +4932,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 	},
 ];
 
-/** Every tool, in the order `tools/list` answers them. */
-export const TOOLS: readonly Tool[] = [...TOOLS_ALL, ...FLAG_TOOLS, ...AGENT_TOOLS];
+/** Every tool, in the order `tools/list` answers them, built on first use. */
+export const tools = once((): readonly Tool[] => [...toolsAll(), ...flagTools(), ...AGENT_TOOLS]);
 
 /**
  * Each tool folded into another, by its old name: the tool that answers it
@@ -4916,17 +4941,20 @@ export const TOOLS: readonly Tool[] = [...TOOLS_ALL, ...FLAG_TOOLS, ...AGENT_TOO
  * answered, so a skill, a prompt or a client's cached list that names one
  * keeps working.
  */
-export const RETIRED: ReadonlyMap<string, { tool: string; args: Json }> = new Map(
-	TOOLS.flatMap((tool) =>
-		Object.entries(tool.retired ?? {}).map(
-			([old, args]) => [old, { tool: tool.name, args }] as const,
+export const retiredTools = once(
+	(): ReadonlyMap<string, { tool: string; args: Json }> =>
+		new Map(
+			tools().flatMap((tool) =>
+				Object.entries(tool.retired ?? {}).map(
+					([old, args]) => [old, { tool: tool.name, args }] as const,
+				),
+			),
 		),
-	),
 );
 
 /** A call by an old name, as the tool that answers it now: its name, and its arguments with those that ask for what the old one did. */
 export function retiredCall(name: string, args: Json): { name: string; args: Json } | null {
-	const retired = RETIRED.get(name);
+	const retired = retiredTools().get(name);
 	return retired ? { name: retired.tool, args: { ...args, ...retired.args } } : null;
 }
 
@@ -4940,5 +4968,9 @@ export function retiredCall(name: string, args: Json): { name: string; args: Jso
  */
 export function operationName(name: string, args: unknown): string {
 	const given = isJson(args) ? args : {};
-	return TOOLS.find((tool) => tool.name === name)?.operation?.(given) ?? name;
+	return (
+		tools()
+			.find((tool) => tool.name === name)
+			?.operation?.(given) ?? name
+	);
 }

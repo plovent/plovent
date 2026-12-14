@@ -12,7 +12,7 @@ import { type ApiEnv, type ApiOptions, handleApi, MemoryTokenStore } from "@plov
 import { describe, expect, it } from "vitest";
 import { libraryProject } from "../../api/src/library.fixture.ts";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
-import { handleMcp, MODERN, TOOLS } from "./index.ts";
+import { handleMcp, MODERN, tools } from "./index.ts";
 
 const ADMIN = "admin-secret-for-tests";
 const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
@@ -123,7 +123,7 @@ describe("the prompts' tools", () => {
 		const unkept = await deployment(false).connect(["llm_prompt:read"]);
 		expect((await unkept.listTools()).tools.map((tool) => tool.name)).not.toContain("prompts");
 		await unkept.close();
-		const prompts = TOOLS.find((one) => one.name === "prompts");
+		const prompts = tools().find((one) => one.name === "prompts");
 		expect(prompts?.scopes).toEqual(["llm_prompt:read"]);
 		expect(prompts?.writes).toBeUndefined();
 		expect(prompts?.request({ name: "support prompt", version: 2 })).toEqual({

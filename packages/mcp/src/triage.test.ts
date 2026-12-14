@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { checksHashOf } from "../../api/src/slotlaunch.ts";
 import { MemoryFlagStore, schemaHash } from "../../flags/src/index.ts";
 import { handleMcp, MODERN } from "./index.ts";
-import { TOOLS } from "./tools.ts";
+import { tools } from "./tools.ts";
 
 const ADMIN = "admin-secret-for-tests";
 const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
@@ -18,7 +18,7 @@ const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
 type Json = Record<string, unknown>;
 
 const tool = (name: string) => {
-	const found = TOOLS.find((one) => one.name === name);
+	const found = tools().find((one) => one.name === name);
 	if (!found) throw new Error(`no tool ${name}`);
 	return found;
 };

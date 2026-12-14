@@ -138,17 +138,17 @@ export function agentFacingSource(): string[] {
 // MCP tools
 // ---------------------------------------------------------------------------
 
-/** The files whose tool arrays make `TOOLS`. */
+/** The files whose tool arrays make `tools()`. */
 export const TOOL_FILES = ["packages/mcp/src/tools.ts", "packages/mcp/src/agenttools.ts"];
 
 /**
  * The tools a file of `TOOL_FILES` registers: each element of its tool
  * arrays, written as an object (`{ name: "x", … }`, its `name` at the
  * element's indent) or made by a function (`experimentAction("x", …)`). The
- * test holds this to the imported `TOOLS`.
+ * test holds this to the imported `tools()`.
  */
 export function registeredTools(source: string): string[] {
-	const from = source.indexOf("const TOOLS_ALL");
+	const from = source.indexOf("const toolsAll");
 	const text = from < 0 ? source : source.slice(from);
 	const names = [
 		...text.matchAll(/^\t\tname: "([a-z][a-z0-9_]*)",$/gmu),
