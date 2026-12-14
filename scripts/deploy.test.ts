@@ -583,7 +583,7 @@ describe("the quick checks", () => {
 
 	it("ask each Worker where, and by the header, it says which version answered", () => {
 		const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-		const edge = source("../apps/edge-self/src/health.ts");
+		const edge = source("../apps/edge-self/src/version.ts");
 		expect(edge).toContain(`export const VERSION_PATH = "${VERSION_PATHS.api}";`);
 		expect(edge).toContain(`export const VERSION_HEADER = "${VERSION_HEADER}";`);
 		const auth = source("../apps/auth/src/index.ts");

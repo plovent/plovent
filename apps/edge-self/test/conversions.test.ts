@@ -1,6 +1,6 @@
 /**
  * Conversions end to end (API.md §5.61), as the deployment wires them
- * (`index.ts`'s `conversionsOf` and `matchesOf`): `POST /v0/conversions`
+ * (`app.ts`'s `conversionsOf` and `capture.ts`'s `matchesOf`): `POST /v0/conversions`
  * through the real API and token object, its conversions claimed in real
  * `ConversionsDO`s and stored by the real ingest; an identify's email kept by
  * the real indexer under the real key, and a conversion naming that email's

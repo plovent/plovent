@@ -32,6 +32,7 @@ import {
 import type { InternalEvent } from "@plovent/destinations";
 import { type LibraryDO, objectLibrary } from "@plovent/library";
 import { batchedCalls, type RecordedCall } from "@plovent/mcp";
+import { isThroughBinding } from "./bound.ts";
 
 type Recorder = (call: RecordedCall, waitUntil: (promise: Promise<unknown>) => void) => void;
 type Tell = (project: string, event: InternalEvent) => Promise<unknown>;
@@ -95,14 +96,7 @@ export function agentCallsOf(
 	return recorder;
 }
 
-/** Requests that came through a service binding's entrypoint: the account's own Workers. */
-const BOUND = new WeakSet<Request>();
-
-/** A request marked as come through an entrypoint, never the internet: its REST calls go unrecorded. */
-export function throughBinding(request: Request): Request {
-	BOUND.add(request);
-	return request;
-}
+export { throughBinding } from "./bound.ts";
 
 /**
  * What records a REST request (API.md §5.48): a request from the internet to
@@ -119,7 +113,7 @@ export function restCallsOf(
 	tell?: Tell,
 	failuresToTell?: FailuresToTell,
 ): Pick<ApiOptions, "agentCalls"> {
-	if (BOUND.has(request) || !isApiPath(new URL(request.url).pathname)) return {};
+	if (isThroughBinding(request) || !isApiPath(new URL(request.url).pathname)) return {};
 	const recorder = agentCallsOf(env, tell, failuresToTell);
 	if (!recorder) return {};
 	return {

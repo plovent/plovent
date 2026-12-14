@@ -6,7 +6,7 @@
  * holds it. It opens a recording, its blocks and its timeline, and the
  * recordings question at `/v0/query`: all that scope reads, and nothing else,
  * whatever else a token claims. No access token opens these as the person's,
- * as with the approval page's (`index.ts`, `approverOf`).
+ * as with the approval page's (`app.ts`, `approverOf`).
  */
 
 import type { Caller } from "@plovent/api";

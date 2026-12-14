@@ -55,8 +55,7 @@ import type { Spills } from "./ingest-queue.ts";
 /** Where a dead batch of the destinations queue's is kept in the bucket. */
 export const DESTINATIONS_DEAD_PREFIX = "destinations/dead/";
 
-/** How the destinations queue's dead-letter queue is named: the deployment's name and this. */
-export const DESTINATIONS_DEAD_LETTER_SUFFIX = "-destinations-dlq";
+export { DESTINATIONS_DEAD_LETTER_SUFFIX } from "./dead-letters.ts";
 
 /** The destinations consumer's `max_retries`, as wrangler.jsonc and the installer set it. */
 export const DESTINATIONS_RETRIES = 5;

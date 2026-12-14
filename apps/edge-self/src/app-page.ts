@@ -49,6 +49,7 @@ import {
 } from "@plovent/api/app-calls";
 import { FULL_ACCESS, READ_SCOPES } from "@plovent/api/scopes";
 import { looksLikeJwt, type OAuthResource, verifyAccessToken } from "@plovent/mcp";
+import { opensPage } from "./navigation.ts";
 
 /**
  * What the app reads besides: flags and experiments, each, and a flag's
@@ -116,11 +117,6 @@ const AUTH_PREFIXES = [
 
 /** A route of the app's: a path of plain names, as `apps/auth/src/app.ts` takes one. */
 const APP_PATH = /^\/([A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\/?)?$/;
-
-/** A browser opening a page, as against a script, an SDK or `curl` asking. */
-const opensPage = (headers: Headers) =>
-	headers.get("sec-fetch-dest") === "document" ||
-	(!headers.has("sec-fetch-dest") && (headers.get("accept") ?? "").includes("text/html"));
 
 /**
  * Whether a request is the auth Worker's to answer: its pages and routes; the

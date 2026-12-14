@@ -80,6 +80,7 @@ catalog:
   "luxon": 3.7.2
   "morphicons": 2.0.2
   "nanostores": 1.5.5
+  "oxc-parser": 0.148.0
   "oxc-transform-react": 0.156.0
   "oxfmt": 0.80.0
   "oxlint": 1.95.0

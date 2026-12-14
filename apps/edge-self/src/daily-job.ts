@@ -92,7 +92,7 @@ export interface DailyJobEnv {
 	 * they are deleted. Read with the projects, whose own days are over it.
 	 */
 	EVENTS_RETENTION_DAYS?: string | number | boolean;
-	/** The deployment's projects, each perhaps with its events' days: see `index.ts`'s `Env`. */
+	/** The deployment's projects, each perhaps with its events' days: see `env.ts`'s `Env`. */
 	PROJECTS?: string | readonly object[];
 	PROJECT_TOKEN?: string;
 	PROJECT_ID?: string;

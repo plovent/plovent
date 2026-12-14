@@ -2098,6 +2098,23 @@ it.
   before it answers there, so the deploy's checks ask first which version
   answered, of either Worker, with a token or without. An id opens nothing
   **[built]**.
+- **What a version starts with.** Cloudflare refuses an upload whose
+  startup takes too long (error 10021), and every feature the Worker gains
+  would otherwise add to it, in every install too. So the Worker is built
+  in modules (`apps/edge-self/scripts/build.mjs`, which wrangler runs before
+  every `dev`, `deploy`, `versions upload` and dry run, and uploads as it
+  is): the main module answers capture, flags, the beacon, recordings,
+  remote config and the capture queue, with the objects ingest calls
+  (people, groups, dedupe, cookieless salts, conversions, usage, erasures);
+  every other route, queue and the cron, the Workflows and the other
+  objects are loaded by `import()` the first time an isolate needs them, as
+  are Hog where events are matched to destinations and evaluations, and the
+  source map indexer. An object loaded so is exported as a class that hands
+  each call on to its own, loaded in its constructor before anything
+  reaches it; a method added to one is named where it is exported
+  (`src/index.ts`), which the type check holds to the class. Cloudflare's
+  startup figure for the main module was 73 ms on 2026-12-14, against 417
+  as one module; `wrangler versions upload` prints it **[built]**.
 - **The hourly check.** At a quarter past each hour the cron asks the same,
   over the last whole hour's drops, and logs each problem as an error,
   `health: <code> <subject>`, its detail after: Workers Issues, on in both

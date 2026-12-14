@@ -132,7 +132,9 @@ method, deployed for the restore and removed after:
 
 ```ts
 // In the object's class (FlagsDO, LibraryDO and the rest are subclassed in
-// apps/edge-self/src/index.ts, where it can go):
+// apps/edge-self/src/objects.ts, where it can go; an object loaded when first
+// used is exported from src/index.ts with the methods it hands on, and
+// `restoreTo` must be named there too):
 async restoreTo(at: number): Promise<void> {
 	const bookmark = await this.ctx.storage.getBookmarkForTime(at);
 	const undo = await this.ctx.storage.onNextSessionRestoreBookmark(bookmark);

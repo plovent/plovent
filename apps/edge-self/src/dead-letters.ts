@@ -67,6 +67,13 @@ export const INGEST_RETRIES = 20;
 /** How the ingest queue's dead-letter queue is named: the deployment's name and this. */
 export const DEAD_LETTER_SUFFIX = "-ingest-dlq";
 
+/**
+ * How the destinations queue's dead-letter queue is named: the deployment's
+ * name and this (destination-dead-letters.ts). Here, beside ingest's, so the
+ * main module tells a dead batch from capture's without loading destinations.
+ */
+export const DESTINATIONS_DEAD_LETTER_SUFFIX = "-destinations-dlq";
+
 /** How long a dead batch is kept unless `DEAD_LETTER_DAYS` says: PostHog's 4 weeks. */
 export const DEFAULT_DEAD_LETTER_DAYS = 28;
 

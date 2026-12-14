@@ -127,7 +127,7 @@ function rowsOf(batch: CapturedBatch): string[] {
 }
 
 /**
- * The buffer's object. `ingest` is the deployment's: index.ts gives it the
+ * The buffer's object. `ingest` is the deployment's: objects.ts gives it the
  * real pipeline, without a deduplicator, as the object is one already.
  */
 export abstract class LabBufferObject<

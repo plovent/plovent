@@ -172,6 +172,14 @@ says how to get back what was lost, and `infra/teardown.sh` takes a
 deployment down, refusing any bucket, Worker or stream a config here binds,
 and the backup of a bucket one binds.
 
+Every `wrangler dev`, deploy, version upload and dry run of the deployment
+builds it first (`apps/edge-self/scripts/build.mjs`, the config's
+`build`), into modules: capture and flags in the main module, the rest
+loaded when first used, so that Cloudflare takes its startup (API.md
+§4.8). `pnpm --filter @plovent/edge-self exec wrangler check startup`
+profiles it locally; `wrangler versions upload` prints Cloudflare's own
+figure, without the version taking traffic.
+
 **More, as wanted:**
 - **Several sites:** list them in `PROJECTS` in `wrangler.jsonc`, each with
   its own project token; they share the deployment's streams and tables,

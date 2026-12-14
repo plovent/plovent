@@ -1112,7 +1112,7 @@ So the _entire_ difference between the free self-deployed build and the hosted
 one is these lines:
 
 ```ts
-// apps/edge-self/src/index.ts
+// apps/edge-self/src/capture.ts
 tenants: StaticProjectRegistry.fromVars(env),
 meter:   new NoopMeter(),
 

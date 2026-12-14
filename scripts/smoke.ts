@@ -54,7 +54,7 @@ export const VERSION_HEADER = "x-plovent-version";
 
 /**
  * Where each Worker says so: the deployment's at a path of its own
- * (`versionAnswer` in apps/edge-self/src/health.ts), the auth Worker on its
+ * (`versionAnswer` in apps/edge-self/src/version.ts), the auth Worker on its
  * OAuth metadata (apps/auth/src/index.ts), which reaches it at the
  * deployment's address too.
  */

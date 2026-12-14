@@ -35,5 +35,9 @@
     "@plovent/wire-posthog": "workspace:*",
     "axe-core": "catalog:",
     "jose": "catalog:"
+  },
+  "devDependencies": {
+    "esbuild": "catalog:",
+    "oxc-parser": "catalog:"
   }
 }

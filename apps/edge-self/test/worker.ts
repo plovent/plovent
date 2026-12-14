@@ -4,12 +4,23 @@ import { DailyJob, type DailyJobEnv } from "../src/daily-job.ts";
 import type { CapturedBatch } from "@plovent/edge";
 import type { EventOutcome, IngestResult } from "@plovent/ingest";
 import { LabBufferObject } from "../src/lab-buffer.ts";
+import { lazyObject } from "../src/lazy.ts";
 
 export { DailyJob } from "../src/daily-job.ts";
 export { TokenDO } from "@plovent/api";
 export { CookielessDO } from "@plovent/cookieless";
 export { ConversionsDO } from "@plovent/dedupe";
 export { HealthDO } from "../src/health.ts";
+
+/**
+ * The health object as the Worker exports its objects whose code loads when
+ * one is first used (src/index.ts): its class loaded by `import()` in the
+ * constructor, every call handed on (lazy.test.ts).
+ */
+export const LazyHealthDO = lazyObject(
+	async () => (await import("../src/health.ts")).HealthDO,
+	["alarm", "arm", "beat", "beats", "due", "expect", "forget", "heartbeats"],
+);
 
 /** The daily job of a deployment that binds no backup bucket. */
 export class UnbackedDailyJob extends DailyJob {

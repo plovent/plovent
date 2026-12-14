@@ -4,7 +4,51 @@
   // copy it there and fill them in by hand. README.md, "Deploy your own".
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "{{name}}",
-  "main": "src/index.ts",
+  // The modules scripts/build.mjs makes of src/index.ts: split, so that a
+  // Worker starting compiles and runs what ingest and flags need and nothing
+  // else, each other part loaded where it is first used (Cloudflare refuses an
+  // upload whose startup takes too long). Wrangler runs the build before every
+  // dev, deploy, upload and dry run, and uploads dist/ as it is.
+  "main": "dist/index.js",
+  "no_bundle": true,
+  "build": {
+    "command": "node scripts/build.mjs",
+    // What the build reads, so `wrangler dev` builds again on a change: this
+    // Worker's source and each workspace package's it imports.
+    "watch_dir": [
+      "src",
+      "../../packages/adapters/src",
+      "../../packages/ai-costs/src",
+      "../../packages/alerts/src",
+      "../../packages/api/src",
+      "../../packages/batch-exports/src",
+      "../../packages/cookieless/src",
+      "../../packages/dedupe/src",
+      "../../packages/destinations/src",
+      "../../packages/edge/src",
+      "../../packages/error-tracking/src",
+      "../../packages/evaluations/src",
+      "../../packages/flags/src",
+      "../../packages/group/src",
+      "../../packages/hog/src",
+      "../../packages/iceberg/src",
+      "../../packages/ingest/src",
+      "../../packages/library/src",
+      "../../packages/mcp/src",
+      "../../packages/modeling/src",
+      "../../packages/person/src",
+      "../../packages/query/src",
+      "../../packages/replay/src",
+      "../../packages/rollup/src",
+      "../../packages/schema/src",
+      "../../packages/secrets/src",
+      "../../packages/skills/src",
+      "../../packages/sql/src",
+      "../../packages/warehouse/src",
+      "../../packages/wire-posthog/src",
+      "../../packages/worker/src",
+    ],
+  },
   // Node compat is default-on for dates >= 2026-08-04, so no compatibility_flags.
   // Pinned to the newest date the bundled workerd supports; a later date fails
   // to boot locally even though the deployed edge would accept it.
@@ -312,10 +356,10 @@
   // takes about 25 browser-seconds (bench/src/bill.ts). Without it, a
   // proposal's render gates are a warning. Its screenshots go to SCREENSHOTS.
   "browser": { "binding": "BROWSER" },
-  // axe-core's own file, bundled as text and injected into each rendered page.
-  // Wrangler matches a rule against the import as written (`axe-core/axe.min.js`),
-  // which `**/axe-core/…` never matched: the file went in as JavaScript.
-  "rules": [{ "type": "Text", "globs": ["**/axe.min.js"], "fallthrough": true }],
+  // The build's chunks are ES modules; axe-core's own file, injected into each
+  // rendered page, is text (`.txt`), and the SQL parser compiled WebAssembly
+  // (`.wasm`), both by wrangler's own rules.
+  "rules": [{ "type": "ESModule", "globs": ["**/*.js"] }],
 
   // `pnpm dev` runs `wrangler dev --var SQL_LIMITS_STRICT:true`, which holds
   // every object's SQL to Cloudflare's documented limits where a local workerd

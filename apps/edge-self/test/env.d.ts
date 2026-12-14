@@ -10,6 +10,7 @@ declare global {
 		interface Env {
 			DAILY_JOB: DurableObjectNamespace<DailyJob>;
 			HEALTH: DurableObjectNamespace<HealthDO>;
+			LAZY_HEALTH: DurableObjectNamespace<HealthDO>;
 			UNBACKED_DAILY_JOB: DurableObjectNamespace<DailyJob>;
 			OVERKEPT_DAILY_JOB: DurableObjectNamespace<DailyJob>;
 			TABLES: R2Bucket;
