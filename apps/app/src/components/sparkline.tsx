@@ -1,7 +1,11 @@
 /**
  * Counts over a window as small bars, as an issue list shows each issue's
  * volume: each bar its bin's share of the busiest, an empty bin a hairline.
+ * Its colour is the charts' own (--chart-1), brought in here: a page with a
+ * sparkline and no chart would otherwise draw its bars black.
  */
+
+import "virtual:kumo-chart.css";
 export function Sparkline({ counts, label }: { counts: readonly number[]; label: string }) {
 	const most = Math.max(1, ...counts);
 	const width = 96;
