@@ -20,7 +20,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { MODERN, TOOLS } from "@plovent/mcp";
+import { MODERN, tools } from "@plovent/mcp";
 import { runAgent } from "./agent.ts";
 import { type FlagState, gradeTask } from "./grade.ts";
 import { liveMcpUrl } from "./live.ts";
@@ -59,7 +59,7 @@ const { values } = parseArgs({
 
 /** Plovent's writing tools, and the names of those folded into them, as graded calls are named. */
 const WRITE_TOOLS = new Set(
-	TOOLS.flatMap((tool) => (tool.writes ? [tool.name, ...Object.keys(tool.retired ?? {})] : [])),
+	tools().flatMap((tool) => (tool.writes ? [tool.name, ...Object.keys(tool.retired ?? {})] : [])),
 );
 
 function whole(name: string, low: number, high: number): number {
