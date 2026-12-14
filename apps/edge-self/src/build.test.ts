@@ -124,6 +124,36 @@ describe("edge-self's modules (scripts/build.mjs)", () => {
 		}
 	});
 
+	it("give the SQL parser its WebAssembly in every module loaded by `import()` that can parse", () => {
+		// `useWorkerParser()` is the only work a module does on load (app.ts); the
+		// workspace is built as without side effects, so a module that reaches the
+		// parser without app.ts would find it with nothing to run, in an isolate
+		// that has answered no API request yet.
+		const reached = (output: string) => {
+			const seen = new Set<string>();
+			const visit = (file: string) => {
+				if (seen.has(file)) return;
+				seen.add(file);
+				for (const one of meta.outputs[file]?.imports ?? []) {
+					if (one.kind === "import-statement" && !one.external) visit(one.path);
+				}
+			};
+			visit(output);
+			return new Set([...seen].flatMap((file) => Object.keys(meta.outputs[file]?.inputs ?? {})));
+		};
+		const parsing = Object.keys(meta.outputs).filter((file) => {
+			const sources = reached(file);
+			return (
+				meta.outputs[file]?.entryPoint !== undefined &&
+				[...sources].some((source) => source.endsWith("packages/sql/src/parser.ts"))
+			);
+		});
+		expect(parsing.length).toBeGreaterThan(0);
+		for (const file of parsing) {
+			expect({ file, setup: reached(file).has("src/app.ts") }).toEqual({ file, setup: true });
+		}
+	});
+
 	it("make a module of every `import()`, there to be loaded", () => {
 		for (const [file, output] of Object.entries(meta.outputs)) {
 			for (const one of output.imports) {
