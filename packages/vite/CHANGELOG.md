@@ -1,6 +1,6 @@
 # @plovent/vite
 
-## Unreleased
+## 0.3.0
 
 - **The head check:** once a build has written its pages (TanStack Start's prerendered pages as
   its prerender ends), each `.html` in the client's output is read, and one block says each
@@ -12,6 +12,7 @@
 - **Pages served and search crawls can be turned off:** `server: { servedPages: false }` and
   `server: { crawls: false }` are passed to `@plovent/worker`, which counts no page served, or no
   crawl and page not found. Both on unless set, as before.
+- **Dependencies:** `@plovent/browser` 0.2.1 and `@plovent/worker` 0.3.0.
 
 ## 0.2.1
 

@@ -1,6 +1,6 @@
 # @plovent/worker
 
-## Unreleased
+## 0.3.0
 
 - **What search crawlers got:** each `GET` or `HEAD` by a search engine's crawler (Cloudflare's
   verified `Search Engine Crawler` or `Search Engine Optimization` bot, else a user agent naming

@@ -1,6 +1,6 @@
 # @plovent/astro
 
-## Unreleased
+## 0.3.0
 
 - **The head check:** as the build ends (`astro:build:done`), each prerendered page in the
   client's output is read and `@plovent/vite`'s head check says what a search engine would
@@ -11,6 +11,7 @@
 - **Pages served and search crawls can be turned off:** `server: { servedPages: false }` and
   `server: { crawls: false }` reach the middleware and the Worker's entry through
   `@plovent/vite`. Both on unless set, as before.
+- **Dependencies:** `@plovent/vite` and `@plovent/worker` 0.3.0.
 
 ## 0.2.1
 
