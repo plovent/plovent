@@ -117,9 +117,14 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+/** Each row's cells as a wide screen shows them: what a phone shows under a link's name (`OnPhone`) left out. */
 const rows = (host: HTMLElement) =>
 	[...host.querySelectorAll("tbody tr")].map((tr) =>
-		[...tr.querySelectorAll("td")].map((td) => td.textContent),
+		[...tr.querySelectorAll("td")].map((td) => {
+			const shown = td.cloneNode(true) as HTMLElement;
+			for (const phone of shown.querySelectorAll(".sm\\:hidden")) phone.remove();
+			return shown.textContent;
+		}),
 	);
 const field = (label: string) => {
 	const found = [...document.body.querySelectorAll("label")].find((one) =>

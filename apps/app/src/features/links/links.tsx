@@ -22,7 +22,7 @@ import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tansta
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { Breaks, FieldWidth, OneLine } from "../../components/bits.tsx";
+import { Breaks, FieldWidth, OneLine, OnPhoneAcross } from "../../components/bits.tsx";
 import { Card, Mono } from "../../components/cards.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
 import { RangeChoice } from "../../components/range.tsx";
@@ -219,6 +219,22 @@ function LinkTable({
 	const clicks = clicked.data ? clicksByKey(clicked.data) : null;
 	const credit = goal !== null && credited.data ? creditByKey(credited.data) : null;
 	const model = credit ? MODELS[credit.model as keyof typeof MODELS]?.label : undefined;
+	/** A link's buttons: in their own column, or under its name on a phone. */
+	const actions = (link: LinkObject, edit: (link: LinkObject) => void) => (
+		<>
+			<Button size="sm" variant="ghost" onClick={() => edit(link)}>
+				Edit
+			</Button>
+			<Button
+				size="sm"
+				variant="ghost"
+				disabled={archive.isPending}
+				onClick={() => archive.mutate(link)}
+			>
+				{link.archived ? "Bring back" : "Archive"}
+			</Button>
+		</>
+	);
 	return (
 		<Stack gap="s">
 			{archive.error && (
@@ -231,7 +247,7 @@ function LinkTable({
 						<Table.Row>
 							<Table.Head>Link</Table.Head>
 							<Table.Head className="max-sm:hidden">Leads to</Table.Head>
-							<Table.Head>Address</Table.Head>
+							<Table.Head className="max-sm:hidden">Address</Table.Head>
 							<Table.Head className="whitespace-nowrap text-end" title={`In the last ${long}`}>
 								Clicks
 							</Table.Head>
@@ -243,14 +259,14 @@ function LinkTable({
 									Credited
 								</Table.Head>
 							)}
-							{onEdit && <Table.Head aria-label="Actions" />}
+							{onEdit && <Table.Head aria-label="Actions" className="max-sm:hidden" />}
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
 						{data.links.map((link) => (
 							<Table.Row key={link.id}>
 								{/* Wide enough for a key and a line of its note, whatever the address beside it takes. */}
-								<Table.Cell className="min-w-44">
+								<Table.Cell className="min-w-44 max-sm:min-w-0 max-sm:max-w-0 max-sm:w-full">
 									<Stack gap="2xs" minWidth="0">
 										<Row gap="xs" alignItems="center" flexWrap>
 											<Text weight="medium">
@@ -264,12 +280,20 @@ function LinkTable({
 												{link.note}
 											</Text>
 										)}
+										{/* On a phone, its address and actions here, their columns hidden, so its clicks stay in sight. */}
+										<OnPhoneAcross>
+											<Stack gap="2xs" minWidth="0">
+												<ClipboardText text={link.short_urls[0] ?? ""} />
+												{onEdit && <Row gap="2xs">{actions(link, onEdit)}</Row>}
+											</Stack>
+										</OnPhoneAcross>
 									</Stack>
 								</Table.Cell>
 								<Table.Cell className="max-w-0 w-1/3 max-sm:hidden">
 									<OneLine title={link.url}>{shortened(link.url)}</OneLine>
 								</Table.Cell>
-								<Table.Cell>
+								{/* As wide as a third of the row at most, a long address cut short rather than widening the table. */}
+								<Table.Cell className="max-w-0 w-1/3 min-w-48 max-sm:hidden">
 									<ClipboardText text={link.short_urls[0] ?? ""} />
 								</Table.Cell>
 								<Table.Cell className="text-end tabular-nums">
@@ -285,19 +309,9 @@ function LinkTable({
 									</Table.Cell>
 								)}
 								{onEdit && (
-									<Table.Cell>
+									<Table.Cell className="max-sm:hidden">
 										<Row gap="2xs" justifyContent="end">
-											<Button size="sm" variant="ghost" onClick={() => onEdit(link)}>
-												Edit
-											</Button>
-											<Button
-												size="sm"
-												variant="ghost"
-												disabled={archive.isPending}
-												onClick={() => archive.mutate(link)}
-											>
-												{link.archived ? "Bring back" : "Archive"}
-											</Button>
+											{actions(link, onEdit)}
 										</Row>
 									</Table.Cell>
 								)}

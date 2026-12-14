@@ -61,6 +61,15 @@ export function OnPhone({ children }: { children: ReactNode }) {
 	return <span className="inline-flex self-start sm:hidden">{children}</span>;
 }
 
+/**
+ * What a row shows under its name on a phone across the cell's width, where
+ * its own columns are hidden: an address to copy, its actions. `OnPhone`
+ * sizes to what it holds; this keeps a long address within the cell.
+ */
+export function OnPhoneAcross({ children }: { children: ReactNode }) {
+	return <div className="min-w-0 sm:hidden">{children}</div>;
+}
+
 /** A name with no spaces to break at, an email or an id: broken where the line ends, never run past its cell. */
 export function Breaks({ children }: { children: ReactNode }) {
 	return <span className="wrap-anywhere">{children}</span>;
