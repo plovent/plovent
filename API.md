@@ -1185,7 +1185,7 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     for the rest.
   - **Recordings**: each block `/s/` writes, its request and CPU, R2 write,
     calls to the usage object, summary row, console lines and log lines,
-    $5.94 a million; and its gzipped bytes at R2's storage, $0.015 a
+    $5.94 a million; and its gzipped bytes at R2's storage, $0.0185 a
     GB-month, for as long as the project keeps them (`SESSION_RECORDING`'s
     30 days to 5 years). Measured on plovent-test on 2026-11-03: two runs of
     some 30,000 blocks each, the second's sessions as long as PostHog

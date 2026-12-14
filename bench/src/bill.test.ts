@@ -16,16 +16,16 @@ const total = (use: Use) => [...bill(use).values()].reduce((a, b) => a + b, 0);
 describe("bill", () => {
 	// Cloudflare's own R2 calculator (r2-calculator.cloudflare.com), 2026-10-03.
 	it("bills R2 as Cloudflare's calculator does", () => {
-		expect(total({ storedGbMonths: 500, classA: 25_000_000 })).toBeCloseTo(115.35, 6);
+		expect(total({ storedGbMonths: 500, classA: 25_000_000 })).toBeCloseTo(117.065, 6);
 		// 61.5 million writes past the free million, billed as 62.
-		expect(total({ storedGbMonths: 1_250, classA: 62_500_000 })).toBeCloseTo(297.6, 6);
+		expect(total({ storedGbMonths: 1_250, classA: 62_500_000 })).toBeCloseTo(301.94, 6);
 		expect(total({ storedGbMonths: 10, classA: 1_500_000 })).toBeCloseTo(4.5, 6);
 		expect(total({ storedGbMonths: 10, classB: 20_000_000 })).toBeCloseTo(3.6, 6);
 	});
 
 	// R2's pricing page: "If you have used 1.1 GB-month, you will be billed for 2 GB-month."
 	it("rounds R2 storage up to a whole GB-month past the allowance", () => {
-		expect(total({ storedGbMonths: 11.1 })).toBeCloseTo(0.03, 6);
+		expect(total({ storedGbMonths: 11.1 })).toBeCloseTo(0.037, 6);
 	});
 
 	// Durable Objects' pricing page, its four examples' requests.
@@ -125,7 +125,7 @@ describe("Browser Run", () => {
 
 describe("atListPrice", () => {
 	it("prices use with no allowance and no rounding", () => {
-		expect(atListPrice({ classA: 500_000, storedGbMonths: 1.1 })).toBeCloseTo(2.25 + 0.0165, 6);
+		expect(atListPrice({ classA: 500_000, storedGbMonths: 1.1 })).toBeCloseTo(2.25 + 0.02035, 6);
 	});
 });
 

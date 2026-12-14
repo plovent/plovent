@@ -5,7 +5,7 @@
  * Workers Paid plan, at Cloudflare's list price: what a project's monthly
  * budget counts each stored event at (API.md §3.10).
  */
-export const USD_PER_MILLION_EVENTS = 2.1374;
+export const USD_PER_MILLION_EVENTS = 2.1402;
 
 /**
  * A million of a recording's blocks taken and written past every allowance,

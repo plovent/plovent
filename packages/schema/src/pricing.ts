@@ -26,6 +26,8 @@ const WORKERS = "https://developers.cloudflare.com/workers/platform/pricing/";
 /** Cloudflare's notice of Observability's volume pricing, emailed November 2026, from December 1. */
 const OBSERVABILITY = "https://developers.cloudflare.com/workers/observability/";
 const R2 = "https://developers.cloudflare.com/r2/pricing/";
+/** R2 Standard storage at $0.0185, announced 2026-12-08: new pay-as-you-go subscriptions from 2027-01-01, existing ones from 2027-03-15. */
+const R2_STORAGE_2027 = "https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/";
 const R2_SQL = "https://developers.cloudflare.com/r2-sql/platform/pricing/";
 const PIPELINES = "https://developers.cloudflare.com/pipelines/platform/pricing/";
 const DO = "https://developers.cloudflare.com/durable-objects/platform/pricing/";
@@ -109,7 +111,12 @@ export const PRICING = {
 	},
 
 	r2: {
-		storageGbMonth: p(0.015, "USD/GB-month", R2),
+		storageGbMonth: {
+			value: 0.0185,
+			unit: "USD/GB-month (was 0.015 until the 2027 change)",
+			source: R2_STORAGE_2027,
+			checked: "2026-12-14",
+		},
 		classAPerMillion: p(4.5, "USD/million Class A operations", R2),
 		classBPerMillion: p(0.36, "USD/million Class B operations", R2),
 		egressGb: p(0, "USD/GB — no egress fees", R2),

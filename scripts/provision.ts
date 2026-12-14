@@ -1009,7 +1009,7 @@ else
   echo "        npx wrangler r2 bucket lifecycle add $BUCKET expire-all --expire-days 1"
   echo
   echo "    Nothing writes to it now — the pipelines above are gone — so it is"
-  echo "    inert either way, at \\$0.015/GB-month until it goes."
+  echo "    inert either way, at \\$0.0185/GB-month until it goes."
 fi
 
 echo
