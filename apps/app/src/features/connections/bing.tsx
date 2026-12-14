@@ -19,7 +19,7 @@ import { Box, Row, Stack, Text } from "@plovent/ui";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { Breaks } from "../../components/bits.tsx";
+import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { ScrollX } from "../../components/table-parts.tsx";
 import { Nothing } from "../../components/states.tsx";
 import {
@@ -81,8 +81,8 @@ export function BingWebmaster() {
 						<Table.Header>
 							<Table.Row>
 								<Table.Head>Sites</Table.Head>
-								<Table.Head className="whitespace-nowrap">Last read</Table.Head>
-								<Table.Head>Status</Table.Head>
+								<Table.Head className="whitespace-nowrap max-sm:hidden">Last read</Table.Head>
+								<Table.Head className="max-sm:hidden">Status</Table.Head>
 								{writes && (
 									<Table.Head>
 										<Text visuallyHidden>Actions</Text>
@@ -154,9 +154,19 @@ function BingRow({ connection, writes }: { connection: BingConnection; writes: b
 	});
 	const sites = connection.read_sites.length > 0 ? connection.read_sites : connection.sites;
 	const status = STATUS[connection.status];
+	const statusSaid = (
+		<Stack gap="2xs">
+			<Badge variant={status.variant}>{status.label}</Badge>
+			{connection.setup && (
+				<Text variant="small" tone="muted" wrap="pretty">
+					{`${connection.setup.message}. ${connection.setup.fix}`}
+				</Text>
+			)}
+		</Stack>
+	);
 	return (
 		<Table.Row>
-			<Table.Cell className="min-w-48 max-w-0 w-1/2">
+			<Table.Cell className="min-w-48 max-w-0 w-1/2 max-sm:min-w-36">
 				<Stack gap="2xs" minWidth="0">
 					{sites.length === 0 ? (
 						<Text tone="muted">Every verified site</Text>
@@ -176,9 +186,20 @@ function BingRow({ connection, writes }: { connection: BingConnection; writes: b
 						Key {connection.credential.hint}
 						{connection.sites.length === 0 && sites.length > 0 ? ", every verified site" : ""}
 					</Text>
+					{/* On a phone, its status and last read here, their columns hidden, so its actions stay in sight. */}
+					<OnPhone>
+						<Stack gap="2xs">
+							{statusSaid}
+							<Text variant="small" tone="muted">
+								{connection.last_success_at
+									? `Read ${formatAgo(new Date(connection.last_success_at).toISOString())}`
+									: "Not read yet"}
+							</Text>
+						</Stack>
+					</OnPhone>
 				</Stack>
 			</Table.Cell>
-			<Table.Cell className="whitespace-nowrap">
+			<Table.Cell className="whitespace-nowrap max-sm:hidden">
 				{connection.last_success_at ? (
 					<time
 						dateTime={new Date(connection.last_success_at).toISOString()}
@@ -190,16 +211,7 @@ function BingRow({ connection, writes }: { connection: BingConnection; writes: b
 					<Text tone="muted">Not yet</Text>
 				)}
 			</Table.Cell>
-			<Table.Cell className="min-w-40">
-				<Stack gap="2xs">
-					<Badge variant={status.variant}>{status.label}</Badge>
-					{connection.setup && (
-						<Text variant="small" tone="muted" wrap="pretty">
-							{`${connection.setup.message}. ${connection.setup.fix}`}
-						</Text>
-					)}
-				</Stack>
-			</Table.Cell>
+			<Table.Cell className="min-w-40 max-sm:hidden">{statusSaid}</Table.Cell>
 			{writes && (
 				<Table.Cell className="text-end">
 					<Stack gap="xs" alignItems="end">

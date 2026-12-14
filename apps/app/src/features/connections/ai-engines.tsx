@@ -20,6 +20,7 @@ import { Box, Row, Stack, Text } from "@plovent/ui";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { ScrollX } from "../../components/table-parts.tsx";
 import { Nothing } from "../../components/states.tsx";
 import {
@@ -32,7 +33,7 @@ import {
 	removeAiEngine,
 	runAiVisibility,
 } from "../../lib/api.ts";
-import { formatAgo, formatMoment } from "../../lib/format.ts";
+import { formatAgo, formatCount, formatMoment } from "../../lib/format.ts";
 import { aiVisibility, settings } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 
@@ -110,7 +111,7 @@ export function AiEngines() {
 							<Table.Row>
 								<Table.Head>Provider</Table.Head>
 								<Table.Head>Engines</Table.Head>
-								<Table.Head>Status</Table.Head>
+								<Table.Head className="max-sm:hidden">Status</Table.Head>
 								{writes && (
 									<Table.Head>
 										<Text visuallyHidden>Actions</Text>
@@ -132,7 +133,7 @@ export function AiEngines() {
 				</ScrollX>
 			)}
 			<Text variant="small" tone="muted" wrap="pretty" aria-live="polite">
-				{`Today: ${usd(data.today.spent_usd)} of ${usd(data.settings.daily_usd)} spent, ${data.today.calls} ${data.today.calls === 1 ? "call" : "calls"}. `}
+				{`Today: ${usd(data.today.spent_usd)} of ${usd(data.settings.daily_usd)} spent, ${formatCount(data.today.calls)} ${data.today.calls === 1 ? "call" : "calls"}. `}
 				{last
 					? `Last run ${formatAgo(new Date(last.started_at).toISOString())}: ${last.checks} checks${last.failed > 0 ? `, ${last.failed} failed` : ""}${last.stopped === "budget" ? ", stopped at the day's cap" : ""}.`
 					: "No run yet: the daily run starts from 06:00 UTC."}
@@ -186,19 +187,45 @@ function ProviderRow({
 			changeAiEngine(project.id, provider.provider, { engines: next }),
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: aiVisibility(project.id).queryKey }),
 	});
+	const statusSaid = (
+		<Stack gap="2xs">
+			<Badge variant={provider.status === "paused" ? "secondary" : "success"}>
+				{provider.status === "paused" ? "Paused" : "On"}
+			</Badge>
+			{provider.problem && (
+				<Text variant="small" tone="muted" wrap="pretty">
+					{`${provider.problem.message}. ${provider.problem.fix}`}
+				</Text>
+			)}
+			{provider.last_check_at && (
+				<Text variant="small" tone="muted">
+					Last asked{" "}
+					<time
+						dateTime={new Date(provider.last_check_at).toISOString()}
+						title={formatMoment(new Date(provider.last_check_at).toISOString())}
+					>
+						{formatAgo(new Date(provider.last_check_at).toISOString())}
+					</time>
+				</Text>
+			)}
+		</Stack>
+	);
 	return (
 		<Table.Row>
-			<Table.Cell className="min-w-40">
+			<Table.Cell className="min-w-40 max-sm:min-w-0">
 				<Stack gap="2xs">
 					<Text weight="medium">{provider.label}</Text>
 					<Text variant="small" tone="muted">
 						{provider.credential.kind === "login" ? "Login " : "Key "}
-						{provider.credential.hint}
+						{/* A login is an email, which has nowhere to break. */}
+						<Breaks>{provider.credential.hint}</Breaks>
 						{provider.model ? `, ${provider.model}` : ""}
 					</Text>
+					{/* On a phone, its status here, its column hidden, so its engines and actions stay in sight. */}
+					<OnPhone>{statusSaid}</OnPhone>
 				</Stack>
 			</Table.Cell>
-			<Table.Cell className="min-w-56">
+			<Table.Cell className="min-w-56 max-sm:min-w-0">
 				<Stack gap="2xs">
 					{engines.map((engine) => (
 						<Checkbox
@@ -216,29 +243,7 @@ function ProviderRow({
 					))}
 				</Stack>
 			</Table.Cell>
-			<Table.Cell className="min-w-40">
-				<Stack gap="2xs">
-					<Badge variant={provider.status === "paused" ? "secondary" : "success"}>
-						{provider.status === "paused" ? "Paused" : "On"}
-					</Badge>
-					{provider.problem && (
-						<Text variant="small" tone="muted" wrap="pretty">
-							{`${provider.problem.message}. ${provider.problem.fix}`}
-						</Text>
-					)}
-					{provider.last_check_at && (
-						<Text variant="small" tone="muted">
-							Last asked{" "}
-							<time
-								dateTime={new Date(provider.last_check_at).toISOString()}
-								title={formatMoment(new Date(provider.last_check_at).toISOString())}
-							>
-								{formatAgo(new Date(provider.last_check_at).toISOString())}
-							</time>
-						</Text>
-					)}
-				</Stack>
-			</Table.Cell>
+			<Table.Cell className="min-w-40 max-sm:hidden">{statusSaid}</Table.Cell>
 			{writes && (
 				<Table.Cell className="text-end">
 					{confirming ? (
@@ -421,7 +426,7 @@ function SettingsForm({ state }: { state: AiVisibilityState }) {
 	return (
 		<Stack gap="s">
 			<Text weight="medium">Settings</Text>
-			<Row gap="s" flexWrap alignItems="end">
+			<Row gap="s" flexWrap alignItems="start">
 				<Input
 					label="Day's cap, US dollars"
 					size="sm"

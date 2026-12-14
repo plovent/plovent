@@ -24,7 +24,7 @@ import { Box, Row, Stack, Text } from "@plovent/ui";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { Breaks } from "../../components/bits.tsx";
+import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { Card, Mono } from "../../components/cards.tsx";
 import { TextFile } from "../../components/form-parts.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
@@ -156,8 +156,8 @@ function SearchConsole() {
 							<Table.Row>
 								<Table.Head>Property</Table.Head>
 								<Table.Head className="max-md:hidden">Search types</Table.Head>
-								<Table.Head className="whitespace-nowrap">Last read</Table.Head>
-								<Table.Head>Status</Table.Head>
+								<Table.Head className="whitespace-nowrap max-sm:hidden">Last read</Table.Head>
+								<Table.Head className="max-sm:hidden">Status</Table.Head>
 								{writes && (
 									<Table.Head>
 										<Text visuallyHidden>Actions</Text>
@@ -236,9 +236,20 @@ function ConnectionRow({ connection, writes }: { connection: SearchConnection; w
 		)
 		.join(", ");
 	const status = STATUS[connection.status];
+	const statusSaid = (
+		<Stack gap="2xs">
+			<Badge variant={status.variant}>{status.label}</Badge>
+			{connection.setup && (
+				<Text variant="small" tone="muted" wrap="pretty">
+					{/* It names the service account's email, which has nowhere to break. */}
+					<Breaks>{`${connection.setup.message}. ${connection.setup.fix}`}</Breaks>
+				</Text>
+			)}
+		</Stack>
+	);
 	return (
 		<Table.Row>
-			<Table.Cell className="min-w-48 max-w-0 w-1/3">
+			<Table.Cell className="min-w-48 max-w-0 w-1/3 max-sm:min-w-36">
 				<Stack gap="2xs" minWidth="0">
 					<Text weight="medium">
 						<Breaks>{connection.property}</Breaks>
@@ -246,20 +257,33 @@ function ConnectionRow({ connection, writes }: { connection: SearchConnection; w
 					<Text variant="small" tone="muted">
 						<Breaks>{connection.credential.hint}</Breaks>
 					</Text>
+					{/* On a phone, its status and last read here, their columns hidden, so its actions stay in sight. */}
+					<OnPhone>
+						<Stack gap="2xs">
+							{statusSaid}
+							<Text variant="small" tone="muted">
+								{connection.last_success_at
+									? `Read ${formatAgo(new Date(connection.last_success_at).toISOString())}`
+									: "Not read yet"}
+							</Text>
+						</Stack>
+					</OnPhone>
 				</Stack>
 			</Table.Cell>
 			<Table.Cell className="max-md:hidden">{connection.search_types.join(", ")}</Table.Cell>
-			<Table.Cell className="whitespace-nowrap">
+			<Table.Cell className="min-w-32 max-sm:hidden">
 				{connection.last_success_at ? (
 					<Stack gap="2xs">
 						<time
+							className="whitespace-nowrap"
 							dateTime={new Date(connection.last_success_at).toISOString()}
 							title={formatMoment(new Date(connection.last_success_at).toISOString())}
 						>
 							{formatAgo(new Date(connection.last_success_at).toISOString())}
 						</time>
+						{/* A day for each search type read: wrapped, never pushing the row's actions off the page. */}
 						{read && (
-							<Text variant="small" tone="muted">
+							<Text variant="small" tone="muted" wrap="pretty">
 								{read}
 							</Text>
 						)}
@@ -268,16 +292,7 @@ function ConnectionRow({ connection, writes }: { connection: SearchConnection; w
 					<Text tone="muted">Not yet</Text>
 				)}
 			</Table.Cell>
-			<Table.Cell className="min-w-40">
-				<Stack gap="2xs">
-					<Badge variant={status.variant}>{status.label}</Badge>
-					{connection.setup && (
-						<Text variant="small" tone="muted" wrap="pretty">
-							{`${connection.setup.message}. ${connection.setup.fix}`}
-						</Text>
-					)}
-				</Stack>
-			</Table.Cell>
+			<Table.Cell className="min-w-40 max-sm:hidden">{statusSaid}</Table.Cell>
 			{writes && (
 				<Table.Cell className="text-end">
 					<Stack gap="xs" alignItems="end">

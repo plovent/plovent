@@ -139,7 +139,8 @@ function LastPost({ post }: { post: IndexNowPost }) {
 					description={
 						<>
 							Open{" "}
-							<Link href={post.key_location} target="_blank" rel="noreferrer">
+							{/* Inline, not Kumo's inline-flex: a long address would stand on lines of its own. */}
+							<Link href={post.key_location} target="_blank" rel="noreferrer" className="inline!">
 								<Breaks>{post.key_location}</Breaks>
 							</Link>
 							: it must answer the key as plain text. It does once your site runs a{" "}
