@@ -995,8 +995,7 @@ function mismatchOf(row: MismatchRow): Mismatch {
 	};
 }
 
-/** The one object. There is a single rollup for the whole deployment. */
-export const ROLLUP_CURSOR_NAME = "cursor";
+export { ROLLUP_CURSOR_NAME } from "./cursor.ts";
 
 /** `RollupCursor` over a claimed `RollupDO`, for `runRollup`. */
 export class DOCursor implements RollupCursor {

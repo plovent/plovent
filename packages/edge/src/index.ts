@@ -50,6 +50,7 @@ export {
 	cookielessPolicyOf,
 	DEFAULT_BOT_FILTER,
 	handleRequest,
+	isEdgePath,
 	ingestCaptured,
 	invalidProxySecret,
 	POSTHOG_PREFIX,

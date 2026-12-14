@@ -347,6 +347,42 @@ export function invalidProxySecret(request: Request, detail: string): Response {
 	return flagsAuthError(request, "invalid_proxy_secret", detail);
 }
 
+/**
+ * Whether `handleRequest` has a route for a path: PostHog's capture, flags,
+ * beacon, recordings, scripts, remote config and the endpoints it answers
+ * empty, under `/posthog` or at the root PostHog's SDKs reach. Its root and
+ * health check are left out, as is every path it answers 404. What a
+ * deployment answers at once, before any other route of its own, none of
+ * which takes one of these paths (edge-self's `src/index.ts`).
+ */
+export function isEdgePath(pathname: string): boolean {
+	const path = posthogPath(pathname);
+	if (path === null) return false;
+	return (
+		V1_PATHS.has(path) ||
+		V1_AI_PATHS.has(path) ||
+		CAPTURE_PATHS.has(path) ||
+		path === BEACON_PATH ||
+		path === BEACON_SCRIPT_PATH ||
+		path === BEACON_SCRIPT_FORMER_PATH ||
+		path === SERVED_PATH ||
+		OTLP_PATHS.has(path) ||
+		FLAGS_PATHS.has(path) ||
+		SNAPSHOT_PATHS.has(path) ||
+		isScriptPath(path) ||
+		CONFIG_PATH.test(path) ||
+		SURVEYS_PATHS.has(path) ||
+		path === "/api/early_access_features" ||
+		path === "/api/early_access_features/" ||
+		path === "/api/web_experiments" ||
+		path === "/api/web_experiments/" ||
+		path.startsWith("/api/product_tours")
+	);
+}
+
+/** A project's remote config, as posthog-js asks for it: `/array/<token>/config`, and as a script. */
+const CONFIG_PATH = /^\/array\/([^/]*)\/config(\.js)?$/;
+
 export async function handleRequest(request: Request, options: EdgeOptions): Promise<Response> {
 	if (options.proxiedFor !== undefined) return heldToProxy(request, options, options.proxiedFor);
 	const url = new URL(request.url);
@@ -396,7 +432,7 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 
 	if (isScriptPath(path)) return handleScript(request, path, options.fetchScript);
 
-	const configMatch = /^\/array\/([^/]*)\/config(\.js)?$/.exec(path);
+	const configMatch = CONFIG_PATH.exec(path);
 	if (configMatch)
 		return handleRemoteConfig(request, options, configMatch[1] as string, !!configMatch[2]);
 

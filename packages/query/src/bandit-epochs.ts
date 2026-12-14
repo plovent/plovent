@@ -22,6 +22,13 @@
 
 import { type Dialect, literal } from "./dialect.ts";
 
+/**
+ * Plovent's (API.md §5.59): no bandit's variant is called the winner before
+ * this many days (experiment-verdict.ts), however its chances read: a week holds every weekday, so
+ * an arm the bandit starved over a weekend dip is read over one too.
+ */
+export const BANDIT_WINNER_DAYS = 7;
+
 /** The property an exposure reports its bandit's weights version in: 1 for the opening. */
 export const WEIGHTS_VERSION_PROPERTY = "$feature_flag_weights_version";
 

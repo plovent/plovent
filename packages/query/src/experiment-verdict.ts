@@ -90,6 +90,7 @@ import {
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
 	varianceOf as statisticVariance,
 } from "./experiment-stats.ts";
+import { BANDIT_WINNER_DAYS } from "./bandit-epochs.ts";
 import { matchedKey, UNIT_SECONDS } from "./experiments.ts";
 
 /** What to do. */
@@ -110,12 +111,7 @@ export type VerdictReason =
 	| "maturing"
 	| "bandit_early";
 
-/**
- * Plovent's (API.md §5.59): no bandit's variant is called the winner before
- * this many days, however its chances read: a week holds every weekday, so
- * an arm the bandit starved over a weekend dip is read over one too.
- */
-export const BANDIT_WINNER_DAYS = 7;
+export { BANDIT_WINNER_DAYS } from "./bandit-epochs.ts";
 
 /** An experiment's limit, where it sets none: four whole weeks. */
 export const DEFAULT_MAX_DURATION_DAYS = 28;

@@ -200,10 +200,7 @@ export async function lateTick(
 	return report;
 }
 
-/** The findings, as the query route asks for them. */
-export function reconcileStore(env: Pick<ScheduledEnv, "ROLLUP_CURSOR">) {
-	return env.ROLLUP_CURSOR.get(env.ROLLUP_CURSOR.idFromName(ROLLUP_CURSOR_NAME));
-}
+export { reconcileStore } from "./cursor.ts";
 
 function r2sql(env: ReconcileEnv): R2SqlEngine {
 	const options: R2SqlOptions = {

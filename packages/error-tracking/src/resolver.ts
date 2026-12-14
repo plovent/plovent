@@ -30,7 +30,10 @@ import type {
 } from "./frames.ts";
 import { sha512Hex } from "./hash.ts";
 import type { ReleaseFound } from "./release.ts";
-import { buildSourceMapCache, type SourceMapCache } from "./smcache.ts";
+import type { SourceMapCache } from "./smcache.ts";
+
+/** What reads a source map, loaded the first time a set is read (indexing.ts). */
+const indexer = () => import("./indexing.ts");
 import { SourceMapError } from "./sourcemap.ts";
 import type { ReleaseLookup, SymbolStore } from "./store.ts";
 import {
@@ -39,7 +42,6 @@ import {
 	SymbolDataError,
 	writeSourceAndMap,
 } from "./symboldata.ts";
-import { locate } from "./symbols.ts";
 import {
 	FAILURE_RETRY_MS,
 	type StoredFrame,
@@ -335,7 +337,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 	}
 
 	/** A set's bytes read and indexed: `Parser::parse`, any index error cymbal's one message. */
-	function parseBytes(bytes: Uint8Array): SourceMapCache | JsResolveError {
+	async function parseBytes(bytes: Uint8Array): Promise<SourceMapCache | JsResolveError> {
 		let parts: ReturnType<typeof readSourceAndMap>;
 		try {
 			parts = readSourceAndMap(bytes);
@@ -345,6 +347,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 			}
 			throw error;
 		}
+		const { buildSourceMapCache } = await indexer();
 		try {
 			return buildSourceMapCache(parts.minifiedSource, parts.sourcemap);
 		} catch {
@@ -397,7 +400,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 		let cache: SourceMapCache | JsResolveError;
 		if (fetched.kind === "rescued") {
 			bytes = fetched.data;
-			cache = parseBytes(bytes);
+			cache = await parseBytes(bytes);
 		} else {
 			const size = fetched.source.length + fetched.map.length;
 			if (size > MAX_SYMBOL_SET_BYTES) {
@@ -406,6 +409,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 					message: `JSDataError: Data too long, expected ${MAX_SYMBOL_SET_BYTES}, got ${size}`,
 				});
 			}
+			const { buildSourceMapCache } = await indexer();
 			try {
 				cache = buildSourceMapCache(fetched.source, fetched.map);
 			} catch (error) {
@@ -506,6 +510,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 				if (!("kind" in cache)) caches.keepSet(key, cache, now());
 			}
 			if ("kind" in cache) return cache;
+			const { locate } = await indexer();
 			return locate(cache, line0, column);
 		},
 	};

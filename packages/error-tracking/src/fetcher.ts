@@ -21,7 +21,7 @@
  */
 
 import { HELD_FAILURE, type JsResolveError } from "./frames.ts";
-import { rustLines } from "./smcache.ts";
+import { rustLines } from "./lines.ts";
 
 /** cymbal's `sourcemap_max_response_bytes`. */
 export const MAX_RESPONSE_BYTES = 25_000_000;
