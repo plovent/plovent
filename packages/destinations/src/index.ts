@@ -19,5 +19,6 @@ export * from "@plovent/secrets";
 export type * from "./types.ts";
 export * from "./templates/index.ts";
 export { EMAIL_TEMPLATE_ID } from "./templates/email.ts";
+export { SLACK_WEBHOOK_TEMPLATE_ID } from "./templates/slack-webhook.ts";
 export * from "./validation.ts";
 export * from "./watcher.ts";

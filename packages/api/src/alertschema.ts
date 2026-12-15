@@ -555,12 +555,12 @@ export const AlertTestDelivery = v.object({
 export const AlertDestinationRequest = v.strictObject({
 	type: describe(
 		v.picklist(["webhook", "teams", "discord", "email", "slack"]),
-		"`webhook`, `teams` and `discord` (with `webhook_url`), `email` (with `email_addresses`, sent through the deployment's Email Service); `slack` is 501, needing a Slack app",
+		"`webhook`, `slack`, `teams` and `discord` (with `webhook_url`: Slack's an incoming webhook's, `https://hooks.slack.com/services/…`), `email` (with `email_addresses`, sent through the deployment's Email Service); `slack` with `slack_workspace_id` and `slack_channel_id`, PostHog's, is 501, needing a Slack app",
 	),
 	webhook_url: v.optional(
 		describe(
 			v.string(),
-			"Where a webhook, a Teams channel's or a Discord channel's webhook, posts",
+			"Where a webhook, or a Slack, Teams or Discord channel's incoming webhook, posts: kept a secret for Slack",
 		),
 	),
 	email_addresses: v.optional(

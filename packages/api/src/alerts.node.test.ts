@@ -60,9 +60,10 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { type Made, madeEngine } from "@plovent/query/made";
-import { chatTemplate, type StoredHogFunction } from "@plovent/destinations";
+import { chatTemplate, secretBox, type StoredHogFunction } from "@plovent/destinations";
 import { alertCheckOffset } from "@plovent/library";
 import { afterAll, describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
@@ -1918,6 +1919,76 @@ describe("an alert's own destinations (Plovent's own)", () => {
 				"**Alert '{event.properties.alert_name}' firing** for insight '{event.properties.insight_name}'\n{event.properties.breaches}",
 			),
 		);
+	});
+
+	it("makes a Slack destination from an incoming webhook, its URL sealed, each webhook once", async () => {
+		const box = await secretBox(randomBytes(32).toString("base64"));
+		const { p } = setup({ destinations: { sql: nodeSql(), box } });
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		const hook = "https://hooks.slack.com/services/T0/B0/XyZ9token";
+		const made = await p.call("POST", url, { type: "slack", webhook_url: hook });
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const [fn] = await fns(p);
+		expect([fn?.name, fn?.template_id]).toEqual([
+			"Alert — alert name (firing) → Slack",
+			"template-slack-webhook",
+		]);
+		expect(fn?.filters).toMatchObject({
+			events: [{ id: "$insight_alert_firing", type: "events" }],
+		});
+		// The URL is a secret: kept sealed, never in its plain inputs.
+		const inputs = fn?.inputs as Record<string, { value?: unknown } | null>;
+		expect(inputs.webhookUrl ?? null).toBeNull();
+		expect(JSON.stringify(fn)).not.toContain("XyZ9token");
+		expect(inputs.blocks?.value).toEqual([
+			{
+				type: "header",
+				text: {
+					type: "plain_text",
+					text: "Alert '{event.properties.alert_name}' firing for insight '{event.properties.insight_name}'",
+				},
+			},
+			expect.objectContaining({ type: "section" }),
+		]);
+		// The same webhook again is one already there; another is another.
+		const again = await p.call("POST", url, { type: "slack", webhook_url: hook });
+		expect(again.status).toBe(400);
+		expect(again.body.detail).toBe("This destination is already configured for this alert.");
+		const other = await p.call("POST", url, {
+			type: "slack",
+			webhook_url: "https://hooks.slack.com/services/T0/B1/other",
+		});
+		expect(other.status).toBe(201);
+		// Deleted by its group, as read from what it seals: the other webhook's is a group of its own.
+		const deleted = await p.call("POST", `${url}/delete`, {
+			hog_function_ids: [fn?.id],
+		});
+		expect(deleted.status, JSON.stringify(deleted.body)).toBe(204);
+		expect((await fns(p)).map((one) => one.id)).not.toContain(fn?.id);
+	});
+
+	it("refuses a Slack URL not an incoming webhook's, and a webhook beside a workspace", async () => {
+		const box = await secretBox(randomBytes(32).toString("base64"));
+		const { p } = setup({ destinations: { sql: nodeSql(), box } });
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		const elsewhere = await p.call("POST", url, {
+			type: "slack",
+			webhook_url: "https://hooks.slack.com.evil.example/services/T0/B0/x",
+		});
+		expect(elsewhere.status).toBe(400);
+		expect(elsewhere.body).toMatchObject({ attr: "webhook_url" });
+		const both = await p.call("POST", url, {
+			type: "slack",
+			webhook_url: "https://hooks.slack.com/services/T0/B0/x",
+			slack_channel_id: "C1",
+		});
+		expect(both.status).toBe(400);
+		expect(both.body).toMatchObject({ attr: "slack_channel_id" });
+		expect(await fns(p)).toEqual([]);
 	});
 
 	it("makes an email destination hearing the alert fire, fail and turn off", async () => {

@@ -46,6 +46,7 @@ describe("templates", () => {
 			"template-kudosity-sms",
 			"template-knock",
 			"template-clearbit",
+			"template-slack-webhook",
 			"template-discord",
 			"template-microsoft-teams",
 			"template-email",

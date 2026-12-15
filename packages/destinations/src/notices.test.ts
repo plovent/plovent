@@ -1,7 +1,7 @@
 /**
  * The notices, saved as a destination saves them and rendered against
- * their events: Discord's content, Teams' card text and an email's subject
- * and body; and a destination made from a chat or email template hearing one
+ * their events: Slack's blocks, Discord's content, Teams' card text and an
+ * email's subject and body; and a destination made from a chat or email template hearing one
  * notice's event starting with its message.
  */
 
@@ -14,11 +14,14 @@ import {
 	AGENT_TOOL_RECOVERED_NOTICE,
 	CHANGE_REQUEST_NOTICE,
 	chatTemplate,
+	ERROR_TRACKING_NOTICES,
 	INSIGHT_ALERT_NOTICES,
+	LIVE_ALERT_NOTICES,
 	noticeDefaults,
 	noticeFunction,
 	type NoticeSpec,
 	type NoticeTarget,
+	slackTemplate,
 	SUBSCRIPTION_NOTICE,
 	teamsText,
 } from "./notices.ts";
@@ -35,7 +38,19 @@ const TARGETS: NoticeTarget[] = [
 		webhook_url: "https://tenant.webhook.office.com/webhookb2/a/IncomingWebhook/b/c",
 	},
 	{ type: "email", email_addresses: ["oncall@example.com", "lead@example.com"] },
+	{ type: "slack", webhook_url: "https://hooks.slack.com/services/T0/B0/abc" },
 ];
+
+const SLACK = TARGETS[3] as NoticeTarget;
+
+/** What a Slack run posted: its body as JSON. */
+function posted(result: InvocationResult): {
+	text: string;
+	blocks: { type: string; text?: { type: string; text: string; verbatim?: boolean } }[];
+} {
+	expect(result.error).toBeUndefined();
+	return JSON.parse(result.invocation.fetch?.body ?? "{}");
+}
 
 /** A notice made into a destination, saved, and run on its event up to its send. */
 function rendered(
@@ -84,6 +99,15 @@ function said(result: InvocationResult): string {
 		return `${result.invocation.email.subject}\n---\n${result.invocation.email.text}`;
 	}
 	const body = JSON.parse(result.invocation.fetch?.body ?? "{}");
+	if (body.blocks) {
+		// As Slack shows it: its entities read back.
+		return [body.text, ...body.blocks.map((block: { text?: { text: string } }) => block.text?.text)]
+			.filter(Boolean)
+			.join("\n")
+			.replaceAll("&lt;", "<")
+			.replaceAll("&gt;", ">")
+			.replaceAll("&amp;", "&");
+	}
 	return body.content ?? body.attachments[0].content.body[0].text;
 }
 
@@ -183,6 +207,95 @@ describe("notices", () => {
 				"'{replaceAll(replaceAll(replaceAll(replaceAll(concat(notEmpty(x) ? x : '}{'), '\\\\', '\\\\\\\\'), '[', '\\\\['), ']', '\\\\]'), '<', '\\\\<')}'",
 		);
 	});
+
+	it("is PostHog's slack_blocks for Slack: a plain header, the rest in a verbatim section", () => {
+		const body = posted(
+			rendered(LIVE_ALERT_NOTICES[0] as NoticeSpec, SLACK, {
+				alert_id: "a1",
+				alert_name: "Sign-ups",
+				watched_event: "signup",
+				condition: "10 or more events in 5 minutes",
+				message: "12 sign-ups in the last 5 minutes",
+			}),
+		);
+		expect(body).toEqual({
+			text: "Live alert 'Sign-ups' firing",
+			blocks: [
+				{ type: "header", text: { type: "plain_text", text: "Live alert 'Sign-ups' firing" } },
+				{
+					type: "section",
+					text: {
+						type: "mrkdwn",
+						text: "12 sign-ups in the last 5 minutes\n\n*Event:* signup\n*Condition:* 10 or more events in 5 minutes\n*Counted:* as events are stored, provisional\n*Project:* Shop",
+						verbatim: true,
+					},
+				},
+			],
+		});
+	});
+
+	it("shows a visitor's value in Slack as text, never as a link or a mention", () => {
+		const body = posted(
+			rendered(INSIGHT_ALERT_NOTICES[0] as NoticeSpec, SLACK, {
+				alert_id: "a1",
+				alert_name: "Signups",
+				insight_name: "<https://evil.example|Daily> & co",
+				breaches: "The value for <!channel> <@U123> is high",
+			}),
+		);
+		const section = body.blocks[1]?.text?.text ?? "";
+		expect(section).toContain("The value for &lt;!channel&gt; &lt;@U123&gt; is high");
+		expect(section).not.toMatch(/<[!@h]/);
+		expect(body.text).toContain("&lt;https://evil.example|Daily&gt; &amp; co");
+		// The header is plain text, which Slack reads as no markup: shown as it was sent.
+		expect(body.blocks[0]?.text).toEqual({
+			type: "plain_text",
+			text: "Alert 'Signups' firing for insight '<https://evil.example|Daily> & co'",
+		});
+		expect(slackTemplate("*{a}*")).toBe(
+			"*{replaceAll(replaceAll(replaceAll(concat(a), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')}*",
+		);
+	});
+
+	it.each(TARGETS)("renders an error tracking issue spiking to $type", (target) => {
+		const text = said(
+			rendered(
+				ERROR_TRACKING_NOTICES.find(
+					(spec) => spec.event_id === "$error_tracking_issue_spiking",
+				) as NoticeSpec,
+				target,
+				{
+					name: "TypeError",
+					description: "x is undefined",
+					current_bucket_value: 600,
+					computed_baseline: 50,
+				},
+			),
+		);
+		expect(text).toContain("TypeError");
+		expect(text).toContain("x is undefined");
+		expect(text).toContain("600 (12x over baseline)");
+	});
+
+	it.each(ERROR_TRACKING_NOTICES.map((spec) => [spec.event_id, spec] as const))(
+		"renders %s to Slack with the issue's name and words",
+		(_event, spec) => {
+			const body = posted(
+				rendered(spec, SLACK, {
+					name: "RangeError",
+					description: "Invalid array length",
+					status: "active",
+					occurrences: 5,
+					visitors: 3,
+					window_minutes: 60,
+					current_bucket_value: 600,
+					computed_baseline: 0,
+				}),
+			);
+			expect(body.blocks[0]?.text?.text).toContain("RangeError");
+			expect(body.blocks[1]?.text?.text).toContain("Invalid array length");
+		},
+	);
 
 	it("renders an insight alert's failure with when it is tried next, or not", () => {
 		const errored = INSIGHT_ALERT_NOTICES[1] as NoticeSpec;
@@ -334,6 +447,20 @@ describe("a destination hearing one notice's event", () => {
 				webhookUrl: { value: "https://discord.com/api/webhooks/1/a" },
 			}),
 		).toMatchObject({ content: { value: expect.stringContaining("subscription_title") } });
+
+		const slack = noticeDefaults(
+			"template-slack-webhook",
+			filters("$error_tracking_issue_created"),
+			{
+				webhookUrl: { value: "https://hooks.slack.com/services/T0/B0/abc" },
+				blocks: { value: [] },
+			},
+		) as Record<string, { value: unknown }>;
+		expect(slack.blocks?.value).toEqual([
+			{ type: "header", text: { type: "plain_text", text: "🔴 {event.properties.name} created" } },
+			expect.objectContaining({ type: "section" }),
+		]);
+		expect(slack.text?.value).toEqual(expect.stringContaining("created"));
 
 		const email = noticeDefaults("template-email", filters("$change_request_created"), {
 			email: { value: { to: { email: "a@example.com" } } },

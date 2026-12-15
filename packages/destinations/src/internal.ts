@@ -402,11 +402,14 @@ export function internalEvents(deps: InternalEventsDeps): InternalEvents {
 
 /**
  * PostHog's alert destination templates, by template id, and the kind each
- * makes (`SPEC_BY_TEMPLATE_ID`); and email, which PostHog sends an alert's
- * subscribed users and Plovent sends through an email destination.
+ * makes (`SPEC_BY_TEMPLATE_ID`); Plovent's Slack, to an incoming webhook,
+ * where PostHog's posts through its OAuth app; and email, which PostHog
+ * sends an alert's subscribed users and Plovent sends through an email
+ * destination.
  */
 export const ALERT_DESTINATION_TYPES: Readonly<Record<string, string>> = {
 	"template-slack": "slack",
+	"template-slack-webhook": "slack",
 	"template-webhook": "webhook",
 	"template-discord": "discord",
 	"template-microsoft-teams": "teams",

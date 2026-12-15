@@ -75,7 +75,7 @@ Read it back once written: `event_names` and `property_names` answer what
 was written, and `skill` (without a name) lists the project's skill. When a later change
 adds a conversion event, add it here too.
 
-Then offer to watch a conversion: "Want me to tell you on Discord, or by
+Then offer to watch a conversion: "Want me to tell you on Slack or Discord, or by
 email, when sign-ups drop?" Agreed, set it up yourself with the
 `create_alert` tool: a `question` (the conversion's `trend`), a threshold
 (`lower` for a drop), and `destinations`, the webhook or addresses they give

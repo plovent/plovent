@@ -80,7 +80,7 @@ import {
 import { UTC, Zone, type WeekStart } from "@plovent/query";
 import { uuidT } from "@plovent/schema";
 import {
-	configOf,
+	openedConfigs,
 	DESTINATION_FIELDS,
 	deleteGroups,
 	deletedIdsOf,
@@ -1167,7 +1167,7 @@ export async function simulateAlert(
 /** PostHog's `MAX_DESTINATIONS_PER_ALERT`: active destinations an alert may have. */
 export const MAX_DESTINATIONS_PER_ALERT = 5;
 
-/** The kinds an insight alert's destination may be: PostHog's Slack, and Plovent's four. */
+/** The kinds an insight alert's destination may be: Slack (an incoming webhook's here), and Plovent's four. */
 const ALERT_DESTINATION_KINDS = ["slack", "webhook", "teams", "discord", "email"] as const;
 
 /**
@@ -1234,13 +1234,14 @@ function destinationBodyOf(raw: unknown, what: string, fields: ReadonlySet<strin
 
 /**
  * `POST /v0/alerts/{id}/destinations`: PostHog's `create_destination`, Slack
- * there, and here a webhook, Microsoft Teams, Discord or email. A webhook
- * hears the alert firing, with the template's body, the whole event; Teams
- * and Discord the alert firing, in PostHog's sub-template's words; email the
- * alert firing, failing and turned off, which PostHog emails an alert's
- * subscribed users. Five active destinations at most, PostHog's limit; one
- * already sending there refused. Slack is 501, after PostHog's checks of its
- * fields. The ids made.
+ * there, and here a webhook, Slack's, Microsoft Teams' or Discord's incoming
+ * webhook, or email. A webhook hears the alert firing, with the template's
+ * body, the whole event; Slack, Teams and Discord the alert firing, in
+ * PostHog's sub-template's words; email the alert firing, failing and
+ * turned off, which PostHog emails an alert's subscribed users. Five active
+ * destinations at most, PostHog's limit; one already sending there refused.
+ * Slack by workspace and channel, PostHog's, is 501, after PostHog's checks
+ * of its fields. The ids made.
  *
  * PostHog keeps this to Slack because `alert:write` may be granted to an
  * agent while a URL or an address is the caller's to choose; here making
@@ -1260,7 +1261,7 @@ export async function createAlertDestination(
 		throw invalid("invalid_choice", `"${text}" is not a valid choice.`, "type");
 	}
 	const request = destinationRequestOf(body, text);
-	if (request.type === "slack") throw slackNotBuilt("An alert");
+	if (request.type === "slack_app") throw slackNotBuilt("An alert");
 	const view = await noticedAlert(c.library, id, c.holds);
 	const { flags, deps } = destinationsOf(c);
 	const functions = await flags.listHogFunctions();
@@ -1274,7 +1275,8 @@ export async function createAlertDestination(
 	const owned = ownedAlertDestinations(functions, id);
 	const template = TEMPLATE_OF[request.type] as string;
 	const wanted = keyOf(template, requestConfig(request));
-	if (owned.some((fn) => keyOf(fn.template_id as string, configOf(fn)) === wanted)) {
+	const configs = await openedConfigs(owned, deps.box);
+	if (owned.some((fn) => keyOf(fn.template_id as string, configs.get(fn.id) ?? null) === wanted)) {
 		throw invalid("invalid_value", "This destination is already configured for this alert.");
 	}
 	const alert = { id: view.id, name: view.name };
@@ -1327,7 +1329,7 @@ export async function deleteAlertDestinations(
 	const body = destinationBodyOf(raw, "a destination's deletion", new Set(["hog_function_ids"]));
 	const ids = deletedIdsOf(body.hog_function_ids);
 	await noticedAlert(c.library, id, c.holds);
-	const { flags } = destinationsOf(c);
+	const { flags, deps } = destinationsOf(c);
 	const owned = ownedAlertDestinations(await flags.listHogFunctions(), id);
-	return deleteGroups(flags, owned, ids, c.now);
+	return deleteGroups(flags, owned, ids, c.now, await openedConfigs(owned, deps.box));
 }

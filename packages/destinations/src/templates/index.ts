@@ -1,8 +1,9 @@
 /**
  * The destination templates Plovent ships: PostHog's that need nothing but
  * `fetch` (and Clearbit, `postHogCapture`), as PostHog ships them, Discord's
- * and Microsoft Teams' incoming webhooks among them; Slack's, which posts
- * through PostHog's own OAuth app, waits for one of Plovent's. PostHog's
+ * and Microsoft Teams' incoming webhooks among them. Slack's own, to an
+ * incoming webhook, in PostHog's Slack template's shape (`slack-webhook.ts`),
+ * where PostHog's posts through its own OAuth app. PostHog's
  * email, sent through Cloudflare's Email Service to the destination's own
  * recipients (`email.ts`). And Plovent's own internal destinations for coding agents
  * (`agent-alerts.ts`): a webhook, and Claude Code routines, Devin and
@@ -34,6 +35,7 @@ import { template as loopsEvent } from "./loops-event.ts";
 import { template as make } from "./make.ts";
 import { template as microsoftTeams } from "./microsoft-teams.ts";
 import { template as pagerduty } from "./pagerduty.ts";
+import { template as slackWebhook } from "./slack-webhook.ts";
 import { template as posthogReplicator } from "./posthog-replicator.ts";
 import { template as webhook } from "./webhook.ts";
 import { template as zapier } from "./zapier.ts";
@@ -58,6 +60,7 @@ export const TEMPLATES: readonly HogFunctionTemplate[] = [
 	kudositySms,
 	knock,
 	clearbit,
+	slackWebhook,
 	discord,
 	microsoftTeams,
 	email,

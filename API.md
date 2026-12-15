@@ -190,7 +190,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/alerts/{id}/live` | `alert:read` and `query:read` | A live alert's last 120 minutes, a minute at a time, provisional (§5.29) **[built]** |
 | | `POST /v0/alerts/{id}/test-delivery` | `alert:write`, and what its question needs | The alert's firing event to its destinations, as a test **[built]** |
 | | `POST /v0/alerts/simulate` | `alert:read`, `insight:read`, and what the question needs | A detector over an insight's history, every point scored **[built]** |
-| | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write`, and `hog_function:write` to make one | The alert's own destinations: a webhook, Microsoft Teams, Discord or email; Slack 501 (§5.29) **[built]** |
+| | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write`, and `hog_function:write` to make one | The alert's own destinations: a webhook, Slack, Microsoft Teams, Discord or email; Slack by workspace and channel 501 (§5.29) **[built]** |
 | Subscriptions | `GET`, `POST /v0/subscriptions`; `GET`, `PATCH /v0/subscriptions/{id}` | `subscription:read`; `subscription:write` to change, and what each of its questions needs | PostHog's insight and dashboard subscriptions: a saved insight, or 1 to 10 of a dashboard's, asked on a schedule in the project's zone, its answers handed to the project's internal destinations as `$subscription_delivered` (§5.40) **[built]** |
 | | `POST /v0/subscriptions/{id}/test-delivery` | `subscription:write`, and what each of its questions needs | One delivery now, as a test, charged to the token's hour **[built]** |
 | | `GET /v0/subscriptions/{id}/deliveries`, `…/deliveries/{delivery}` | `subscription:read` | Its deliveries, kept 90 days, without their answers **[built]** |
@@ -4339,9 +4339,9 @@ expression in DuckDB and in DataFusion, Basin SQL's engine, run locally
 (`scripts/datafusion_sql.py`); and trends, funnels, retention, cohorts and
 an events list naming an action, against SQL and the made-up events.
 
-**Not built yet:** posting to Slack when an action happens, which waits
-for a Slack app (§5.25); a Teams or Discord destination whose filters name
-the action posts there already. An action's references, the insights,
+**Posting when an action happens**: a Slack, Teams or Discord destination
+whose filters name the action posts there (§5.25); Slack through an
+incoming webhook, since 2026-12-15. An action's references, the insights,
 cohorts and destinations that name it, are
 `GET /v0/actions/{id}/references` (§5.28).
 
@@ -6428,9 +6428,12 @@ Where this deliberately differs from PostHog's:
   limiting** of exceptions, off by default in PostHog.
 - **Of an issue's lifecycle, three events are sent**: made, reopened and
   spiking. PostHog's for an issue a person resolved, suppressed, assigned,
-  unassigned, merged or split are not, nor its alert sub-templates (Slack,
-  Discord, Microsoft Teams, Linear, GitHub and others), which need
-  integrations Plovent does not have: `template-webhook` takes their place.
+  unassigned, merged or split are not. Of its alert sub-templates, Slack's,
+  Discord's and Microsoft Teams' words are the notices a destination hearing
+  one of these events starts with (§5.25, "Notices", since 2026-12-15),
+  less their links into PostHog's app; Linear's, GitHub's and the others'
+  need integrations Plovent does not have: `template-webhook` takes their
+  place.
 - **The Worker is the upload and download URL**, with a secret of its
   own, where PostHog presigns S3's: so the CLI `PUT`s to it, as it does to
   R2, and its form `POST`, AWS's alone, is not taken.
@@ -6678,7 +6681,28 @@ configuration's own recipients. Answered `status`
 start from, the most used first: PostHog's webhook, Zapier, Make, PostHog
 replicator, Brevo, Customer.io, June, Klaviyo (user and event), Loops (and
 its events), PagerDuty, Kudosity, Knock, Clearbit, Discord, Microsoft Teams
-and email, their code as PostHog ships it. `/{id}` reads one.
+and email, their code as PostHog ships it; and Slack, Plovent's. `/{id}`
+reads one.
+- **Slack** (`template-slack-webhook`, Plovent's, since 2026-12-15): `blocks`
+  (Block Kit) and `text` (what a notification shows, and the message where
+  blocks are not), posted to a channel's incoming webhook, PostHog's Slack
+  template's message shape. PostHog's Slack template posts through its own
+  Slack app with OAuth, which Plovent does not have; an incoming webhook
+  needs only an app the person makes in their own workspace, and posts to
+  the one channel it was added to, so PostHog's workspace, channel, bot
+  name, emoji, threads and message updates are not here. The URL
+  (`https://hooks.slack.com/services/…`, any other refused when it runs) is
+  a secret input, sealed with `ENCRYPTION_KEY` and never read back. A header
+  block past Slack's 150 characters, or a section's text past its 3,000, is
+  cut there, ending `…`, where Slack would refuse the whole message. To make
+  the webhook (Slack's own steps, read 2026-12-15): at api.slack.com/apps,
+  **Create New App**, named, in your own workspace; in its settings,
+  **Incoming Webhooks**, turn on **Activate Incoming Webhooks**; **Add New
+  Webhook to Workspace**, choose the channel (a private one you are in) and
+  **Authorize**; copy the URL under **Webhook URLs for Your Workspace**. The
+  app's name and icon are what the channel shows; a webhook cannot post
+  elsewhere. Anyone holding the URL can post to that channel: keep it as a
+  password, and remove the webhook in the app's settings to revoke it.
 - **Discord** (`template-discord`, PostHog's at `0899a94`): `content`, a
   message posted to a channel's incoming webhook
   (`https://discord.com/api/webhooks/…`, any other refused when it runs),
@@ -6688,8 +6712,6 @@ and email, their code as PostHog ships it. `/{id}` reads one.
   a Logic Apps or Power Platform one, or a legacy connector's.
 - A webhook's URL is its credential, kept a plain input as PostHog keeps
   it; a receipt or an alert's destinations show only its host.
-- Slack's template posts through PostHog's own Slack app with OAuth, which
-  Plovent does not have: not shipped.
 
 **Email** (`template-email`, PostHog's code, `sendEmail(inputs.email)`, and
 its one `native_email` input, at `0899a94`), sent through **Cloudflare's
@@ -6729,21 +6751,32 @@ Email Service**, its Workers binding:
 **Notices**: what Plovent's own internal events say to a person, PostHog's
 `EventKindSpec` and its message builders (`destination_configs.py`, at
 `0899a94`): a header, lines, labelled details, rendered as PostHog's
-`teams_text` for Teams and for Discord, and as an email whose subject is the
-header and whose text the rest. An insight alert firing in its sub-template's,
-and its failure and turning off in its emails'; a subscription's delivery
-(§5.40), a change request waiting (§5.45), and a gap an agent reported and
-a failing tool (§5.48), Plovent's. A destination made
-from Discord's, Teams' or email's template whose filters name exactly one of
-these events starts with its message where the request gives none, as
-PostHog's sub-templates fill a destination made in its app. PostHog's
-messages link into its app; these link only where Plovent serves a page, a
-change request's approval page. Discord and Teams read a message as
-Markdown, and a notice's values are what events carried, a visitor's
-breakdown value among them: each value their texts render is escaped (since
-2026-11-12; a backslash before `[`, `]`, `<` and a backslash), so
-`[approve here](https://evil.example)` is shown as it was sent, never as a
-link, nor `<@id>` as a mention. An email's is text, read as no markup.
+`teams_text` for Teams and for Discord; as its `slack_blocks` (at
+`91bf421`) for Slack, the header a plain-text header block, the lines and
+details (`*label:* value`) in a section, its context block left out where
+empty, as Slack refuses one, and the header the message's `text`; and as an
+email whose subject is the header and whose text the rest. An insight alert
+firing in its sub-template's, and its failure and turning off in its
+emails'; a live alert firing, resolving and stopping (§5.29), Plovent's; an
+error tracking issue made, reopened and spiking (§5.22) in PostHog's error
+tracking sub-templates' words, and past its threshold, Plovent's (since
+2026-12-15); a subscription's delivery (§5.40), a change request waiting
+(§5.45), and a gap an agent reported and a failing tool (§5.48), Plovent's.
+A destination made from Slack's, Discord's, Teams' or email's template
+whose filters name exactly one of these events starts with its message
+where the request gives none, as PostHog's sub-templates fill a destination
+made in its app. PostHog's messages link into its app; these link only
+where Plovent serves a page, a change request's approval page. Discord and
+Teams read a message as Markdown, and a notice's values are what events
+carried, a visitor's breakdown value or an exception's message among them:
+each value their texts render is escaped (since 2026-11-12; a backslash
+before `[`, `]`, `<` and a backslash), so `[approve here](https://evil.example)`
+is shown as it was sent, never as a link, nor `<@id>` as a mention. Slack
+reads `<…>` as a link or a mention: each value its section and text render
+has `&`, `<` and `>` as entities, and the section is `verbatim`, so neither
+`<https://evil.example|approve here>`, `<!channel>` nor a bare URL becomes
+a link or a mention; its header is plain text, which Slack reads as no
+markup. An email's is text, read as no markup.
 
 **Coding agents' templates**, Plovent's own, internal destinations:
 `?type=internal_destination` lists them. A function made from one with its
@@ -6869,8 +6902,8 @@ Where this deliberately differs from PostHog's:
   list of Plovent's own (the Email Service keeps its own).
 - **Not built:** drafts, revisions and publishing (PostHog's review step for
   an agent's change), re-running past invocations, the icon search,
-  Slack's template (which needs a Slack app with OAuth), and destinations on
-  data warehouse rows.
+  PostHog's Slack template (which needs a Slack app with OAuth; Plovent's
+  posts to an incoming webhook), and destinations on data warehouse rows.
 - **Not measured live yet:** the queue, the destinations object and the
   `ENCRYPTION_KEY` secret need a redeploy.
 
@@ -7793,12 +7826,15 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   `interval` null; too few rows are 400 in the extractor's words ("The
   anomaly alert needs at least 31 rows, but the query returned 1. …").
 - `POST /v0/alerts/{id}/destinations` makes the alert's own destination,
-  PostHog's endpoint, Slack-only there: `{"type": "webhook" | "teams" |
-  "discord", "webhook_url"}` or `{"type": "email", "email_addresses": […]}`
-  (1 to 50 of the project's own addresses). Internal destinations naming the
-  alert by `alert_id`, made together or not at all: a webhook hearing the
-  alert fire, with the template's body, the whole event; Teams and Discord
-  hearing it fire, in PostHog's sub-template's words less its link; email
+  PostHog's endpoint, Slack-only there: `{"type": "webhook" | "slack" |
+  "teams" | "discord", "webhook_url"}` or `{"type": "email",
+  "email_addresses": […]}` (1 to 50 of the project's own addresses). Slack's
+  `webhook_url` is an incoming webhook's,
+  `https://hooks.slack.com/services/…` (since 2026-12-15; §5.25's "Slack"
+  says how to make one), kept a secret input. Internal destinations naming
+  the alert by `alert_id`, made together or not at all: a webhook hearing the
+  alert fire, with the template's body, the whole event; Slack, Teams and
+  Discord hearing it fire, in PostHog's sub-template's words less its link; email
   hearing it fire, fail (`$insight_alert_errored`) and turn off
   (`$insight_alert_auto_disabled`), which PostHog emails an alert's
   subscribed users, and which here stands in for them (§5.25, "Notices").
@@ -7807,8 +7843,9 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   sending there refused ("This destination is already configured for this
   alert."); email only where it is set up (404 `not_configured`). 201
   `{"hog_function_ids"}`. `type` is `slack` unless sent, PostHog's default:
-  Slack's fields are checked as PostHog checks them, then 501, as Slack
-  needs a Slack app. PostHog keeps the endpoint to Slack because
+  Slack without `webhook_url`, PostHog's `slack_workspace_id` and
+  `slack_channel_id`, is checked as PostHog checks them, then 501, as it
+  needs a Slack app; with both a webhook and a workspace or channel, 400. PostHog keeps the endpoint to Slack because
   `alert:write` may be an agent's while a URL or an address is the caller's
   to choose: here it needs `hog_function:write` too, the scope that already
   sends anywhere, and a limited credential's is asked of a person as a

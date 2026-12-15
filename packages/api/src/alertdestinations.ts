@@ -9,10 +9,12 @@
  * function sends to, read back (`DestinationSpec.read`); the groups a read
  * shows and a delete takes whole; and a group made all at once or not at all.
  *
- * Kinds: a webhook, Microsoft Teams' and Discord's incoming webhooks, and
- * email to addresses the request names, sent through Cloudflare's Email
- * Service. Slack, PostHog's other kind, posts through an OAuth app Plovent
- * does not have: 501.
+ * Kinds: a webhook, Slack's, Microsoft Teams' and Discord's incoming
+ * webhooks, and email to addresses the request names, sent through
+ * Cloudflare's Email Service. Slack's as PostHog makes it, a workspace and a
+ * channel posted to through an OAuth app, Plovent does not have: 501. A
+ * Slack webhook's URL is a secret input, so what it sends to is read back
+ * from its function's sealed inputs (`openedConfigs`).
  */
 
 import {
@@ -21,6 +23,8 @@ import {
 	isEmailAddress,
 	MAX_EMAIL_RECIPIENTS,
 	type NoticeTarget,
+	type SecretBox,
+	SLACK_WEBHOOK_TEMPLATE_ID,
 	type StoredHogFunction,
 } from "@plovent/destinations";
 import type { FlagStore } from "@plovent/flags";
@@ -46,8 +50,20 @@ export function inputValue(fn: StoredHogFunction, key: string): unknown {
 	return isObject(entry) ? entry.value : undefined;
 }
 
-/** What a destination is, read back from its function (`DestinationSpec.read`): null where it cannot be. */
-export function configOf(fn: StoredHogFunction): Record<string, unknown> | null {
+/**
+ * What a destination is, read back from its function (`DestinationSpec.read`):
+ * null where it cannot be. A Slack webhook's from its opened secret inputs,
+ * `secrets`; null without them.
+ */
+export function configOf(
+	fn: StoredHogFunction,
+	secrets?: Record<string, unknown>,
+): Record<string, unknown> | null {
+	if (fn.template_id === SLACK_WEBHOOK_TEMPLATE_ID) {
+		const entry = secrets?.webhookUrl;
+		const url = isObject(entry) ? entry.value : undefined;
+		return typeof url === "string" ? { webhook_url: url } : null;
+	}
 	if (fn.template_id === "template-webhook") {
 		const url = inputValue(fn, "url");
 		return typeof url === "string" ? { webhook_url: url } : null;
@@ -76,6 +92,25 @@ export function configOf(fn: StoredHogFunction): Record<string, unknown> | null 
 	return null;
 }
 
+/**
+ * What each of `owned` sends to, by its id: `configOf`, a Slack webhook's
+ * read from its sealed inputs where `box` can open them, null where not.
+ */
+export async function openedConfigs(
+	owned: readonly StoredHogFunction[],
+	box: SecretBox | null,
+): Promise<Map<string, Record<string, unknown> | null>> {
+	const configs = new Map<string, Record<string, unknown> | null>();
+	for (const fn of owned) {
+		let secrets: Record<string, unknown> | undefined;
+		if (fn.template_id === SLACK_WEBHOOK_TEMPLATE_ID && fn.encrypted_inputs && box) {
+			secrets = await box.open(fn.encrypted_inputs, fn.id).catch(() => undefined);
+		}
+		configs.set(fn.id, configOf(fn, secrets));
+	}
+	return configs;
+}
+
 /** A destination's group key, PostHog's `alert_destination_group_key`: its template, and what it sends to. */
 export const keyOf = (template: string, config: Record<string, unknown> | null) =>
 	JSON.stringify([
@@ -98,14 +133,18 @@ export interface DestinationGroup {
  * place, a template whose any function cannot be read all one group; in
  * the order they were made, each group's ids sorted.
  */
-export function destinationGroups(owned: readonly StoredHogFunction[]): DestinationGroup[] {
+export function destinationGroups(
+	owned: readonly StoredHogFunction[],
+	configs?: ReadonlyMap<string, Record<string, unknown> | null>,
+): DestinationGroup[] {
+	const read = (fn: StoredHogFunction) => (configs ? (configs.get(fn.id) ?? null) : configOf(fn));
 	const unreadable = new Set(
-		owned.filter((fn) => configOf(fn) === null).map((fn) => fn.template_id as string),
+		owned.filter((fn) => read(fn) === null).map((fn) => fn.template_id as string),
 	);
 	const groups = new Map<string, DestinationGroup>();
 	for (const fn of owned) {
 		const template = fn.template_id as string;
-		const config = unreadable.has(template) ? null : configOf(fn);
+		const config = unreadable.has(template) ? null : read(fn);
 		const key = keyOf(template, config);
 		const group = groups.get(key) ?? {
 			type: ALERT_DESTINATION_TYPES[template] as string,
@@ -174,6 +213,7 @@ function isUrl(value: string): boolean {
  * code would refuse at every send is refused when it is made.
  */
 const CHAT_URLS: Readonly<Record<string, readonly RegExp[]>> = {
+	slack: [/^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9_/-]+$/],
 	discord: [/^https:\/\/discord\.com\/api\/webhooks\/.*/],
 	teams: [
 		/^https:\/\/[^/]+.logic.azure.com:443\/workflows\/[^/]+\/triggers\/manual\/paths\/invoke?.*/,
@@ -185,6 +225,7 @@ const CHAT_URLS: Readonly<Record<string, readonly RegExp[]>> = {
 };
 
 const CHAT_URL_HELP: Readonly<Record<string, string>> = {
+	slack: "a Slack incoming webhook: https://hooks.slack.com/services/…",
 	discord: "a Discord channel's webhook: https://discord.com/api/webhooks/…",
 	teams:
 		"a Teams channel's Workflows (Power Automate) webhook, or an Office 365 connector's: https://….logic.azure.com:443/workflows/…, https://….webhook.office.com/webhookb2/…, https://….powerautomate.com/…, https://….flow.microsoft.com/… or https://….environment.api.powerplatform.com/powerautomate/…",
@@ -216,16 +257,18 @@ function emailAddressesOfBody(value: unknown): string[] {
 	return addresses;
 }
 
-/** What a destination request asks for, read: its kind, and where it sends. */
+/** What a destination request asks for, read: its kind, and where it sends; `slack_app`, PostHog's Slack. */
 export type DestinationRequest =
-	| { type: "slack" }
+	| { type: "slack_app" }
 	| { type: "webhook"; webhook_url: string }
 	| NoticeTarget;
 
 /**
  * A destination request's body, PostHog's `…CreateDestinationSerializer`
  * and `validate_destination_data`: a kind it takes, and what that kind
- * needs. `choiceOf` reads the kind in the caller's words.
+ * needs. `choiceOf` reads the kind in the caller's words. Slack with
+ * `webhook_url` is an incoming webhook's; without, PostHog's, a workspace
+ * and a channel, checked as PostHog checks them.
  */
 export function destinationRequestOf(
 	body: Record<string, unknown>,
@@ -270,12 +313,24 @@ export function destinationRequestOf(
 	}
 	const addresses =
 		body.email_addresses === undefined ? undefined : emailAddressesOfBody(body.email_addresses);
-	const needs =
-		type === "slack"
-			? (["slack_workspace_id", "slack_channel_id"] as const)
-			: type === "email"
-				? (["email_addresses"] as const)
-				: (["webhook_url"] as const);
+	const slackApp = type === "slack" && webhookUrl === undefined;
+	if (type === "slack" && webhookUrl !== undefined) {
+		const named = (["slack_workspace_id", "slack_channel_id", "slack_channel_name"] as const).find(
+			(key) => body[key] !== undefined,
+		);
+		if (named) {
+			throw invalid(
+				"invalid_value",
+				"A Slack destination is an incoming webhook's `webhook_url`, or a workspace and a channel: send one, not both.",
+				named,
+			);
+		}
+	}
+	const needs = slackApp
+		? (["slack_workspace_id", "slack_channel_id"] as const)
+		: type === "email"
+			? (["email_addresses"] as const)
+			: (["webhook_url"] as const);
 	const missing = needs.filter((field) =>
 		field === "email_addresses" ? !addresses?.length : !body[field],
 	);
@@ -287,7 +342,7 @@ export function destinationRequestOf(
 	if (missing.length > 1) {
 		throw invalid("invalid_value", `${label} destinations require ${missing.join(" and ")}.`);
 	}
-	if (type === "slack") return { type: "slack" };
+	if (slackApp) return { type: "slack_app" };
 	if (type === "email") return { type: "email", email_addresses: addresses as string[] };
 	const url = webhookUrl as string;
 	const patterns = CHAT_URLS[type];
@@ -300,20 +355,20 @@ export function destinationRequestOf(
 	}
 	return type === "webhook"
 		? { type: "webhook", webhook_url: url }
-		: { type: type as "discord" | "teams", webhook_url: url };
+		: { type: type as "slack" | "discord" | "teams", webhook_url: url };
 }
 
-/** Slack's refusal: its destinations post through an OAuth app Plovent does not have. */
+/** PostHog's Slack's refusal: a workspace and a channel post through an OAuth app Plovent does not have. */
 export function slackNotBuilt(what: string): ApiError {
 	return new ApiError(501, {
 		type: "invalid_request",
 		code: "not_implemented",
-		detail: `${what}'s Slack destinations post through a Slack app with OAuth, which Plovent does not have yet. Make a Discord, Microsoft Teams, email or webhook destination instead: \`{"type": "teams", "webhook_url": …}\`, \`{"type": "email", "email_addresses": […]}\`.`,
+		detail: `${what}'s Slack destinations by workspace and channel post through a Slack app with OAuth, which Plovent does not have. Send a Slack incoming webhook's URL instead: \`{"type": "slack", "webhook_url": "https://hooks.slack.com/services/…"}\`.`,
 	});
 }
 
 /** The config a group of this request would read back as, for its duplicate check. */
-export function requestConfig(request: Exclude<DestinationRequest, { type: "slack" }>) {
+export function requestConfig(request: Exclude<DestinationRequest, { type: "slack_app" }>) {
 	return request.type === "email"
 		? {
 				email_addresses: [
@@ -323,10 +378,13 @@ export function requestConfig(request: Exclude<DestinationRequest, { type: "slac
 		: { webhook_url: request.webhook_url };
 }
 
-/** The template a request's functions are made from. */
-export const TEMPLATE_OF: Readonly<Record<string, string>> = Object.fromEntries(
-	Object.entries(ALERT_DESTINATION_TYPES).map(([template, type]) => [type, template]),
-);
+/** The template a request's functions are made from: Slack's, its incoming webhook's. */
+export const TEMPLATE_OF: Readonly<Record<string, string>> = {
+	...Object.fromEntries(
+		Object.entries(ALERT_DESTINATION_TYPES).map(([template, type]) => [type, template]),
+	),
+	slack: SLACK_WEBHOOK_TEMPLATE_ID,
+};
 
 // ---------------------------------------------------------------------------
 // Making and deleting.
@@ -410,8 +468,9 @@ export async function deleteGroups(
 	owned: readonly StoredHogFunction[],
 	ids: readonly string[],
 	now: number,
+	configs?: ReadonlyMap<string, Record<string, unknown> | null>,
 ): Promise<number> {
-	const groups = destinationGroups(owned);
+	const groups = destinationGroups(owned, configs);
 	const largest = Math.max(0, ...groups.map((group) => group.ids.length));
 	if (ids.length > Math.max(MAX_DESTINATION_IDS_PER_DELETE, largest)) {
 		throw invalid("invalid_value", "Too many destination IDs.", "hog_function_ids");

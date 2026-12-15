@@ -2375,8 +2375,12 @@ const toolsAll = (): readonly Tool[] => [
 						items: {
 							type: "object",
 							properties: {
-								type: { type: "string", enum: ["discord", "teams", "webhook", "email"] },
-								webhook_url: { type: "string", description: "A Discord, Teams or other webhook" },
+								type: { type: "string", enum: ["slack", "discord", "teams", "webhook", "email"] },
+								webhook_url: {
+									type: "string",
+									description:
+										"A Slack (https://hooks.slack.com/services/…), Discord, Teams or other webhook",
+								},
 								email_addresses: { type: "array", items: { type: "string" }, maxItems: 50 },
 							},
 							required: ["type"],

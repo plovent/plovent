@@ -14,6 +14,7 @@ import {
 	type EmailSender,
 	type InternalEvent,
 	type InternalEventTarget,
+	type SecretBox,
 	SqlDestinations,
 } from "@plovent/destinations";
 import {
@@ -72,7 +73,12 @@ export interface AlertsProjectOptions {
 	/** Without a Workflow to start checks with. */
 	noChecks?: boolean;
 	/** The destinations object's SQL, and the Email Service, where an alert's own destinations are made. */
-	destinations?: { sql: ConstructorParameters<typeof SqlDestinations>[0]; email?: EmailSender };
+	destinations?: {
+		sql: ConstructorParameters<typeof SqlDestinations>[0];
+		email?: EmailSender;
+		/** What seals secret inputs, a Slack webhook's URL among them; none unless given. */
+		box?: SecretBox;
+	};
 	/** Where a person approves a change request: the auth Worker's page (§5.45). */
 	approvalPage?: ApiOptions["approvalPage"];
 }
@@ -153,7 +159,7 @@ export function alertsProject(sql: Sql, options: AlertsProjectOptions = {}) {
 			? {
 					destinations: {
 						object: new SqlDestinations(options.destinations.sql, () => now),
-						box: null,
+						box: options.destinations.box ?? null,
 						fetch: async () => new Response("{}", { status: 200 }),
 						...(options.destinations.email ? { email: options.destinations.email } : {}),
 					},

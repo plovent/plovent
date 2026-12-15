@@ -5,10 +5,12 @@
  * and `products/alerts/backend/logic/destination_configs.py` at `0899a94`,
  * MIT): a header, lines, labelled details and links, written once and
  * rendered for each kind of destination — `teams_text` for Microsoft Teams
- * and, as PostHog's `DiscordDestination` does, for Discord; and for email,
- * PostHog's alert platform email (`delivery/email.py`), its headline the
- * subject and its details the body. Every string is a Hog template, rendered
- * against the event when it is sent.
+ * and, as PostHog's `DiscordDestination` does, for Discord; PostHog's
+ * `slack_blocks` (at `91bf421`) for Slack, a header block, the lines and
+ * details in a section, and the links as buttons; and for email, PostHog's
+ * alert platform email (`delivery/email.py`), its headline the subject and
+ * its details the body. Every string is a Hog template, rendered against the
+ * event when it is sent.
  *
  * The notices: an insight alert firing,
  * PostHog's `insight-alert-firing` sub-template
@@ -18,16 +20,22 @@
  * `alert_disabled.html`); and Plovent's own, a subscription's delivery,
  * a change request waiting for a person, after PostHog's approval email
  * (`posthog/templates/email/approval_requested.html`), a gap an agent
- * reported, and a live alert firing, resolving and stopping.
+ * reported, and a live alert firing, resolving and stopping; and an error
+ * tracking issue made, reopened and spiking, in PostHog's error tracking
+ * sub-templates' words (`sub-templates.ts` at `91bf421`), and past its
+ * threshold, Plovent's.
  *
  * Where it differs: PostHog's links point into its app, which Plovent does
  * not have, so a notice links only where Plovent serves a page — a change
  * request's approval page. Email is text, never HTML: what an event carries
  * is never markup in an inbox. Nor in a channel: Discord and Teams read a
  * message as Markdown, so each value their texts render is escaped
- * (`chatTemplate`), and a visitor's `[label](url)` is shown, not linked.
+ * (`chatTemplate`), and a visitor's `[label](url)` is shown, not linked;
+ * Slack reads `<…>` as a link or a mention, so each value its blocks render
+ * has `&`, `<` and `>` as entities (`slackTemplate`), and its section is
+ * `verbatim`, so a bare URL is not made a link either.
  *
- * A destination made from Discord's, Teams' or email's template that hears
+ * A destination made from Slack's, Discord's, Teams' or email's template that hears
  * exactly one of these events, its message not given, starts with the
  * notice's, as PostHog's sub-templates fill a destination made in its app
  * (`noticeDefaults`).
@@ -39,6 +47,10 @@ import {
 	AGENT_TOOL_FAILED,
 	AGENT_TOOL_RECOVERED,
 	CHANGE_REQUEST_CREATED,
+	ERROR_TRACKING_ISSUE_CREATED,
+	ERROR_TRACKING_ISSUE_REOPENED,
+	ERROR_TRACKING_ISSUE_SPIKING,
+	ERROR_TRACKING_ISSUE_THRESHOLD,
 	CHANGE_REQUEST_DECIDED,
 	INSIGHT_ALERT_AUTO_DISABLED,
 	INSIGHT_ALERT_ERRORED,
@@ -52,6 +64,7 @@ import {
 	SUBSCRIPTION_DELIVERED,
 } from "./internal.ts";
 import { EMAIL_TEMPLATE_ID } from "./templates/email.ts";
+import { SLACK_WEBHOOK_TEMPLATE_ID } from "./templates/slack-webhook.ts";
 
 /** A link a notice ends with: `AlertDestinationAction`. */
 export interface NoticeAction {
@@ -77,6 +90,7 @@ export interface NoticeSpec {
 
 /** The message destinations, by the kind a request names: their templates. */
 export const NOTICE_TEMPLATES = {
+	slack: SLACK_WEBHOOK_TEMPLATE_ID,
 	discord: "template-discord",
 	teams: "template-microsoft-teams",
 	email: EMAIL_TEMPLATE_ID,
@@ -86,7 +100,7 @@ export type NoticeKind = keyof typeof NOTICE_TEMPLATES;
 
 /** Where a notice goes: a chat channel's incoming webhook, or the project's own addresses. */
 export type NoticeTarget =
-	| { type: "discord" | "teams"; webhook_url: string }
+	| { type: "slack" | "discord" | "teams"; webhook_url: string }
 	| { type: "email"; email_addresses: readonly string[] };
 
 /** PostHog's `teams_text`: the header in bold, the lines, the details, the links. */
@@ -99,6 +113,46 @@ export function teamsText(spec: NoticeSpec): string {
 		parts.push(spec.actions.map((action) => `[${action.label}](${action.url})`).join(" · "));
 	}
 	return parts.join("\n\n");
+}
+
+/** PostHog's `slack_body`: the lines, then each detail as `*label:* value`, a line each. */
+export function slackBody(spec: NoticeSpec): string {
+	const parts: string[] = [];
+	if (spec.intro_lines?.length) parts.push(spec.intro_lines.join("\n"));
+	if (spec.details.length > 0) {
+		parts.push(spec.details.map(([label, value]) => `*${label}:* ${value}`).join("\n"));
+	}
+	return parts.join("\n\n");
+}
+
+/**
+ * PostHog's `slack_blocks`: the header as plain text, which Slack reads as
+ * no markup; the body in a section, its values escaped (`slackTemplate`) and
+ * `verbatim`; and the links as buttons after a divider, where it has any.
+ * PostHog's context block, empty for an alert, is left out: Slack refuses an
+ * empty one.
+ */
+export function slackBlocks(spec: NoticeSpec): Record<string, unknown>[] {
+	const body = slackBody(spec);
+	return [
+		{ type: "header", text: { type: "plain_text", text: spec.header } },
+		...(body === ""
+			? []
+			: [{ type: "section", text: { type: "mrkdwn", text: slackTemplate(body), verbatim: true } }]),
+		...(spec.actions?.length
+			? [
+					{ type: "divider" },
+					{
+						type: "actions",
+						elements: spec.actions.map((action) => ({
+							url: action.url,
+							text: { text: action.label, type: "plain_text" },
+							type: "button",
+						})),
+					},
+				]
+			: []),
+	];
 }
 
 /** An email's body, as text: the headline, the lines, each detail on its own, the links. */
@@ -148,10 +202,33 @@ function chatText(expression: string): string {
 }
 
 /**
+ * A Hog expression's text as Slack shows it, not as it reads it: Slack's
+ * mrkdwn makes a link or a mention of `<…>` (`<https://evil.example|approve
+ * here>`, `<!channel>`), so `&`, `<` and `>` become entities, `&` first, as
+ * Slack's formatting guide asks and PostHog's sub-templates escape.
+ */
+function slackText(expression: string): string {
+	return `replaceAll(replaceAll(replaceAll(concat(${expression}), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')`;
+}
+
+/**
  * A notice's text for a chat channel: each `{…}` it renders escaped
  * (`chatText`), the Markdown the notice itself writes left as it is.
  */
 export function chatTemplate(template: string): string {
+	return escapedTemplate(template, chatText);
+}
+
+/**
+ * A notice's text for Slack's mrkdwn: each `{…}` it renders escaped
+ * (`slackText`), the formatting the notice itself writes left as it is.
+ */
+export function slackTemplate(template: string): string {
+	return escapedTemplate(template, slackText);
+}
+
+/** `template` with each `{…}` it renders passed through `escape`, the rest left as it is. */
+function escapedTemplate(template: string, escape: (expression: string) => string): string {
 	let out = "";
 	for (let at = 0; at < template.length;) {
 		if (template[at] !== "{") {
@@ -171,7 +248,7 @@ export function chatTemplate(template: string): string {
 			else if (char === "{") depth++;
 			else if (char === "}" && --depth === 0) break;
 		}
-		out += `{${chatText(template.slice(at + 1, end))}}`;
+		out += `{${escape(template.slice(at + 1, end))}}`;
 		at = end + 1;
 	}
 	return out;
@@ -184,6 +261,13 @@ export function noticeInputs(
 ): Record<string, { value: unknown }> {
 	if (target.type === "email")
 		return { email: { value: emailMessage(spec, target.email_addresses) } };
+	if (target.type === "slack") {
+		return {
+			webhookUrl: { value: target.webhook_url },
+			blocks: { value: slackBlocks(spec) },
+			text: { value: slackTemplate(spec.header) },
+		};
+	}
 	if (target.type === "discord") {
 		return {
 			webhookUrl: { value: target.webhook_url },
@@ -198,7 +282,13 @@ export function noticeInputs(
 
 /** How a destination's name calls where it goes: never a URL, which is its credential, nor an address. */
 export function noticeTargetName(target: NoticeTarget): string {
-	if (target.type !== "email") return target.type === "discord" ? "Discord" : "Microsoft Teams";
+	if (target.type !== "email") {
+		return target.type === "slack"
+			? "Slack"
+			: target.type === "discord"
+				? "Discord"
+				: "Microsoft Teams";
+	}
 	const count = target.email_addresses.length;
 	return count === 1 ? "Email" : `Email (${count} recipients)`;
 }
@@ -338,6 +428,77 @@ export const LIVE_ALERT_NOTICES: readonly NoticeSpec[] = [
 			["Project", "{project.name}"],
 		],
 		product_label: LIVE_ALERT,
+	},
+];
+
+const ISSUE = "issue";
+
+/** An issue's description, cut to 1,000 characters as PostHog's spiking sub-template cuts it. */
+const ISSUE_DESCRIPTION = "{substring(concat(event.properties.description), 1, 1000)}";
+
+/** A spike's count against its baseline, PostHog's sub-template's words. */
+const SPIKE_COUNT =
+	"{event.properties.current_bucket_value} ({event.properties.computed_baseline > 0 ? concat(round(event.properties.current_bucket_value / event.properties.computed_baseline), 'x over baseline') : 'no baseline yet'})";
+
+/**
+ * An error tracking issue made, reopened and spiking (API.md §5.22), in
+ * PostHog's sub-templates' words less their links into its app; and past
+ * its threshold, Plovent's own. The issue's name and description are what
+ * the exception said, a visitor's text: escaped in every channel.
+ */
+export const ERROR_TRACKING_NOTICES: readonly NoticeSpec[] = [
+	{
+		event_id: ERROR_TRACKING_ISSUE_CREATED,
+		display_kind: "created",
+		header: "🔴 {event.properties.name} created",
+		intro_lines: [ISSUE_DESCRIPTION],
+		details: [
+			["Status", "{event.properties.status}"],
+			["Project", "{project.name}"],
+		],
+		product_label: ISSUE,
+		discord: "**🔴 {event.properties.name} created:** {event.properties.description}",
+		teams: "**🔴 {event.properties.name} created:** {event.properties.description}",
+	},
+	{
+		event_id: ERROR_TRACKING_ISSUE_REOPENED,
+		display_kind: "reopened",
+		header: "🔄 {event.properties.name} reopened",
+		intro_lines: [ISSUE_DESCRIPTION],
+		details: [
+			["Status", "{event.properties.status}"],
+			["Project", "{project.name}"],
+		],
+		product_label: ISSUE,
+		discord: "**🔄 {event.properties.name} reopened:** {event.properties.description}",
+		teams: "**🔄 {event.properties.name} reopened:** {event.properties.description}",
+	},
+	{
+		event_id: ERROR_TRACKING_ISSUE_SPIKING,
+		display_kind: "spiking",
+		header: "📈 Issue spiking: {event.properties.name}",
+		intro_lines: [ISSUE_DESCRIPTION],
+		details: [
+			["Exceptions in last 5 minutes", SPIKE_COUNT],
+			["Project", "{project.name}"],
+		],
+		product_label: ISSUE,
+		discord: `**📈 Issue spiking**\n\n\`\`\`\n{event.properties.name}: ${ISSUE_DESCRIPTION}\n\`\`\`\n**Exceptions in last 5 minutes:** ${SPIKE_COUNT}\n**Project:** {project.name}`,
+		teams: `**📈 Issue spiking: {event.properties.name}:** {event.properties.description}\n**Exceptions in last 5 minutes:** ${SPIKE_COUNT}`,
+	},
+	{
+		event_id: ERROR_TRACKING_ISSUE_THRESHOLD,
+		display_kind: "past its threshold",
+		header: "⚠️ {event.properties.name} past its threshold",
+		intro_lines: [ISSUE_DESCRIPTION],
+		details: [
+			[
+				"Occurrences",
+				"{event.properties.occurrences}, from {event.properties.visitors} visitors, within {event.properties.window_minutes} minutes",
+			],
+			["Project", "{project.name}"],
+		],
+		product_label: ISSUE,
 	},
 ];
 
@@ -535,6 +696,7 @@ const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 	[
 		...INSIGHT_ALERT_NOTICES,
 		...LIVE_ALERT_NOTICES,
+		...ERROR_TRACKING_NOTICES,
 		SUBSCRIPTION_NOTICE,
 		FINDINGS_NOTICE,
 		CHANGE_REQUEST_NOTICE,
@@ -552,11 +714,15 @@ export const noticeFor = (event: string): NoticeSpec | undefined => NOTICES.get(
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
-const blank = (value: unknown) => value === undefined || value === null || value === "";
+const blank = (value: unknown) =>
+	value === undefined ||
+	value === null ||
+	value === "" ||
+	(Array.isArray(value) && value.length === 0);
 
 /**
  * A new destination's inputs with a notice's message where it gives none:
- * one made from Discord's, Teams' or email's template whose filters name
+ * one made from Slack's, Discord's, Teams' or email's template whose filters name
  * exactly one internal event with a notice. Its recipients and webhook are
  * the request's alone.
  */
@@ -585,11 +751,10 @@ export function noticeDefaults(templateId: string, filters: unknown, inputs: unk
 		};
 		return filled;
 	}
-	const key = kind === "discord" ? "content" : "text";
-	if (blank(given(key))) {
-		filled[key] = {
-			value: noticeInputs(spec, { type: kind, webhook_url: "" })[key]?.value,
-		};
+	const keys = kind === "slack" ? ["blocks", "text"] : [kind === "discord" ? "content" : "text"];
+	const notice = noticeInputs(spec, { type: kind, webhook_url: "" });
+	for (const key of keys) {
+		if (blank(given(key))) filled[key] = { value: notice[key]?.value };
 	}
 	return filled;
 }
