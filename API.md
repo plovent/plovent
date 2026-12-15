@@ -8128,7 +8128,11 @@ the fastest is minutes behind; a live alert is judged where events are
 matched to destinations, after the sink has taken them, and is told
 through the same internal destinations. Plovent's own: PostHog has no
 alert of this kind (its error tracking's spike rule, cymbal's, is the
-nearest).
+nearest). Measured on a test deployment 2026-12-15, nothing waiting on the
+queues: a batch sent with `/posthog/batch/` to a notice written and handed
+to the project's destinations, 6.6 s for a count over a minute and for a
+first-seen value in the same batch, 9.7 s for a spike of 60 events; a count
+alert over one minute told its resolution 44 s after it fired.
 - **Made through insight alerts' routes**, with `calculation_interval:
   "live"` and `live`, `{"event", "filters", "condition"}`: the event's
   name (never `$exception`, whose issues alert of their own, §5.22);
