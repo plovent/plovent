@@ -262,7 +262,10 @@ backlog of other events waits behind it. Their table, ingest and dead letters
 are the ingest queue's. An exception the urgent queue refuses goes on the
 ingest queue, and without the binding every event does. Split from its batch,
 an exception can be ingested before an `$identify` sent with it; the person's
-override puts it on the identified person either way.
+override puts it on the identified person either way. The events a project's
+live alerts watch go there too, 20 names a project at most, read from the
+definitions copy the isolate already holds, so an alert on sign-ups is judged
+in seconds whatever waits behind it ([API.md](API.md) §5.29).
 
 Steps 3 to 6 then run in the queue's consumer, the same Worker, a batch of up
 to 100 messages at once (in slices, one after another, where they hold more

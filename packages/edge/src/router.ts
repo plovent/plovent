@@ -190,10 +190,11 @@ export interface EdgeOptions {
 	 * deployment ingests behind a queue (ARCHITECTURE.md §2): the request is
 	 * answered once `handoff` has taken it, its project checked first as
 	 * ingest would, and the queue's consumer ingests it (`ingestCaptured`).
-	 * Unset, each batch is ingested inline, before the answer, as the
-	 * conformance harness and hosted ingest do.
+	 * It is handed the project that check admitted, as read then. Unset, each
+	 * batch is ingested inline, before the answer, as the conformance harness
+	 * and hosted ingest do.
 	 */
-	handoff?: (batch: CapturedBatch) => Promise<void>;
+	handoff?: (batch: CapturedBatch, tenant: Tenant) => Promise<void>;
 	/**
 	 * The ingest lab only: a capture request's
 	 * `X-Plovent-Lab-Arm` names how its batch is ingested, in place of
@@ -713,7 +714,7 @@ async function handleCapture(
 			// which the SDK sends again, and what of it did go is then a copy,
 			// which the deduplicator drops.
 			const started = performance.now();
-			await handoff(capturedOf(request, options, { ...payload, events }));
+			await handoff(capturedOf(request, options, { ...payload, events }), admitted);
 			return handedOff(captureOk(request), performance.now() - started, options);
 		}
 		const events = screenedAtCapture(
@@ -1122,6 +1123,7 @@ async function handleV1Capture(
 						bytes: batch.bytes,
 						force_personless: batch.personless,
 					}),
+					admitted,
 				);
 				handoffMs = performance.now() - started;
 			}

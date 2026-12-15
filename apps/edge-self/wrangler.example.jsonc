@@ -580,8 +580,10 @@
   //   wrangler queues create {{name}}-ingest
   //   wrangler queues create {{name}}-ingest-dlq --message-retention-period-secs 1209600
   // A batch's exceptions go ahead of the rest on INGEST_URGENT (the urgent
-  // errors path's G4), consumed as the ingest queue is but 25 at a time,
-  // delivered without waiting to fill, into the same dead-letter queue.
+  // errors path's G4), and so do the events its project's live alerts watch,
+  // 20 names a project at most (API.md §5.29), consumed as the ingest queue
+  // is but 25 at a time, delivered without waiting to fill, into the same
+  // dead-letter queue.
   // Unbound, they go with the rest. Made once, as the ingest queue was:
   //   wrangler queues create {{name}}-ingest-urgent
   // Destinations (API.md §5.25): ingest queues each event a function's

@@ -8064,7 +8064,7 @@ Where this deliberately differs from PostHog's:
 - **No execution modes**: an SQL check always runs, as SQL is never cached
   here.
 
-**Live alerts** **[built: the definitions, their API, publishing, matching, counting, judging, reading the table, telling and upkeep]**,
+**Live alerts** **[built: the definitions, their API, publishing, the fast lane, matching, counting, judging, reading the table, telling and upkeep]**,
 2026-12-15: an alert on one event as it is stored, rather than on an
 insight's answer on a schedule. Insight alerts poll a committed table, so
 the fastest is minutes behind; a live alert is judged where events are
@@ -8128,6 +8128,23 @@ nearest).
   edge reads with destinations' (30 seconds in an isolate). Where that
   fails, the write stands and the library object's alarm publishes them a
   minute on, until it succeeds.
+- **The fast lane**: where the deployment binds `INGEST_URGENT`, the queue
+  a batch's exceptions go ahead on (ARCHITECTURE.md §2), the events a
+  project's enabled live alerts watch go there too, by name whatever their
+  filters, as a batch of their own beside the request's exceptions, so an
+  alert is judged while a backlog of other events waits. 20 names a project
+  at most, the oldest alerts' first: an alert past them is still counted,
+  as its events arrive through the ingest queue. Which names they are,
+  capture reads from the definitions copy the isolate already holds, never
+  waiting on a read before it answers: where the isolate holds none, or
+  one past its 30 seconds, that batch sends only its exceptions ahead and
+  the copy is read after the answer, for the next. Split from its batch, a
+  watched event can be ingested before an `$identify` sent with it, under
+  the id it had before, as an exception can: the person's override mends
+  the stored event, but a count of visitors has counted it under the person
+  it had then, so one visitor can be counted twice in a window. A
+  high-volume event watched, `$pageview` say, puts all of it on that queue,
+  beside exceptions.
 - **Limits**: a project keeps at most 25 live alerts (`LIVE_ALERTS_MAX`, a
   deployment setting), refused "Your project has reached the limit of 25
   live alerts." at `calculation_interval`. A limited credential's count

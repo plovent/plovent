@@ -54,7 +54,7 @@ import {
 	type ServedPage,
 } from "@plovent/edge";
 import { GroupLayer, groupCell, groupProperties } from "@plovent/group";
-import { type IngestDeps, systemClock } from "@plovent/ingest";
+import { type IngestDeps, systemClock, type Tenant } from "@plovent/ingest";
 import type { InternalEvents, InternalEventsDeps } from "@plovent/destinations";
 import {
 	Allowance,
@@ -72,10 +72,12 @@ import {
 } from "@plovent/person";
 import { reconcileStore } from "@plovent/rollup";
 import {
+	DEFINITIONS_TTL_MS,
 	definitionsOf,
 	type FlagsPort,
 	geoipProperties,
 	groupTypeRegistry,
+	keptDefinitionsOf,
 	objectFlagStore,
 	siteHostRegistry,
 	tallyCounter,
@@ -102,6 +104,7 @@ import {
 	handoffOf,
 	ingestQueuesOf,
 	spillsOf,
+	urgentEventsOf,
 } from "./ingest-queue.ts";
 import { countedExceptions } from "./error-counts.ts";
 import { type Burial, deadStoreOf, deadLetterDaysAtLeast, keeperOf } from "./dead-letters.ts";
@@ -203,6 +206,43 @@ function liveOf(
 				siteUrl: (env.PUBLIC_URL ?? "").replace(/\/+$/, ""),
 			}),
 		}),
+	};
+}
+
+/** When this isolate last asked for each project's definitions for its fast lane: one read at a time. */
+const fastLaneReads = new Map<string, number>();
+
+/**
+ * The events a project's batches send ahead of the rest (ingest-queue.ts,
+ * API.md §5.29): exceptions, and what its live alerts watch, from the
+ * definitions copy the isolate holds, never waiting on a read. Where it
+ * holds none, or one past its 30 seconds, the copy is read after the
+ * answer, as flags read it, once in 10 seconds at most, for the next batch.
+ */
+function urgentFrom(
+	definitions: Definitions,
+	ctx: ExecutionContext,
+): (tenant: Tenant) => ReadonlySet<string> {
+	return ({ project_id: project }) => {
+		const now = Date.now();
+		const held = keptDefinitionsOf(project, now);
+		if (
+			(!held || now - held.read_at >= DEFINITIONS_TTL_MS) &&
+			now - (fastLaneReads.get(project) ?? 0) >= 10_000
+		) {
+			fastLaneReads.set(project, now);
+			ctx.waitUntil(
+				definitions(project, now).then(
+					() => undefined,
+					(error: unknown) =>
+						console.warn(
+							"fast lane: the definitions copy was not read:",
+							error instanceof Error ? error.message : "error",
+						),
+				),
+			);
+		}
+		return urgentEventsOf(held?.liveAlerts);
 	};
 }
 
@@ -959,8 +999,9 @@ export function capture(
 				}
 			: {}),
 		deps: ingestDepsOf(env, ctx, definitions, errorTracking, cf),
-		// Each batch to the ingest queue, the request answered once it is there.
-		handoff: handoffOf(env),
+		// Each batch to the ingest queue, the request answered once it is there; its exceptions,
+		// and what the project's live alerts watch, ahead of the rest (§5.29).
+		handoff: handoffOf(env, definitions ? urgentFrom(definitions, ctx) : undefined),
 		// Both for measuring only, and off unless set (API.md §3.2).
 		serverTiming: env.SERVER_TIMING === "1",
 		dedupeBypass: env.DEDUPE_BYPASS === "1",

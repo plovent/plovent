@@ -100,6 +100,7 @@ export {
 	DEFINITIONS_TTL_MS,
 	definitionsOf,
 	forgetDefinitions,
+	keptDefinitionsOf,
 	REPLAY_SETTINGS,
 } from "./definitions.ts";
 export {

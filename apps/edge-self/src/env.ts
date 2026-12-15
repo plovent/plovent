@@ -176,8 +176,9 @@ export interface Env {
 	INGEST_QUEUE: Queue<CaptureMessage>;
 	/**
 	 * Where a capture batch's exceptions go ahead of the rest (ingest-queue.ts,
-	 * the urgent errors path's G4), consumed as the ingest queue is, in
-	 * smaller batches waiting less. Unbound, they go with the rest:
+	 * the urgent errors path's G4), and the events its project's live alerts
+	 * watch (API.md §5.29), consumed as the ingest queue is, in smaller
+	 * batches waiting less. Unbound, they go with the rest:
 	 *
 	 *   wrangler queues create <name>-ingest-urgent [--jurisdiction <JURISDICTION>]
 	 */

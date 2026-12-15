@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DEFINITIONS_STALE_MS, DEFINITIONS_TTL_MS, definitionsOf } from "./definitions.ts";
+import {
+	DEFINITIONS_STALE_MS,
+	DEFINITIONS_TTL_MS,
+	definitionsOf,
+	keptDefinitionsOf,
+} from "./definitions.ts";
 import { indexNowKeyOf, localFeed, readLocalFeed } from "./local.ts";
 import { MemoryFlagStore } from "./store.ts";
 
@@ -60,6 +65,17 @@ describe("a project's definitions kept in the isolate", () => {
 		state.hold = null;
 		const anew = await definitionsOf(store, project, DEFINITIONS_TTL_MS + 20_000);
 		expect(anew.read_at).toBe(DEFINITIONS_TTL_MS + 20_000);
+	});
+
+	it("are answered without a read where the isolate holds them, fresh or lapsed but answerable", async () => {
+		const { store, state } = watched();
+		const project = projectOf();
+		expect(keptDefinitionsOf(project, 0)).toBeUndefined();
+		const first = await definitionsOf(store, project, 0);
+		expect(keptDefinitionsOf(project, 1)).toBe(first);
+		expect(keptDefinitionsOf(project, DEFINITIONS_TTL_MS + 1)).toBe(first);
+		expect(keptDefinitionsOf(project, DEFINITIONS_TTL_MS + DEFINITIONS_STALE_MS)).toBeUndefined();
+		expect(state.reads).toBe(1);
 	});
 });
 

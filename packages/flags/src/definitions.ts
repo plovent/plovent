@@ -240,6 +240,22 @@ export interface Definitions {
 
 const kept = new Map<string, Definitions>();
 
+/**
+ * The isolate's copy of a project's definitions, read from nowhere: fresh,
+ * or within `DEFINITIONS_STALE_MS` past `DEFINITIONS_TTL_MS`; undefined
+ * where the isolate holds none so recent. For what must not wait on a read,
+ * as capture's choice of queue (API.md §5.29): its caller reads them anew
+ * with `definitionsOf`, off its own path, where this is undefined or not
+ * fresh.
+ */
+export function keptDefinitionsOf(project: string, now: number): Definitions | undefined {
+	const inIsolate = kept.get(project);
+	return inIsolate !== undefined &&
+		now - inIsolate.read_at < DEFINITIONS_TTL_MS + DEFINITIONS_STALE_MS
+		? inIsolate
+		: undefined;
+}
+
 const cacheKey = (project: string) =>
 	new Request(`https://flags.plovent.invalid/${encodeURIComponent(project)}`);
 

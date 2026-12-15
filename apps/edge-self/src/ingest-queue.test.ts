@@ -45,6 +45,9 @@ import {
 	type Stored,
 	slicesOf,
 	stored,
+	FAST_LANE_NAMES,
+	URGENT_EVENTS,
+	urgentEventsOf,
 	urgentOf,
 } from "./ingest-queue.ts";
 
@@ -433,6 +436,95 @@ describe("capture behind a queue: exceptions ahead of the rest (the urgent error
 			if (known) expect(personOf(uuid(4))).toBe(personOf(uuid(1)));
 		},
 	);
+});
+
+describe("capture behind a queue: what live alerts watch ahead of the rest (API.md §5.29)", () => {
+	const batchOf = (...names: string[]): CapturedBatch => {
+		const batch = captured(names.length);
+		const events = batch.payload.events.map((event, i) => ({ ...event, event: names[i] }));
+		return { ...batch, payload: { ...batch.payload, events } };
+	};
+	const names = (message: CaptureMessage | undefined) =>
+		(message as Stored).payload.events.map((event) => event.event);
+	const tenant = { project_id: "p", enabled: true, quota: null };
+
+	it("sends a batch's exceptions and the events its project's live alerts watch to the urgent queue", async () => {
+		const ingest = fakeQueue();
+		const urgent = fakeQueue();
+		const watched = urgentEventsOf([{ event: "signup" }, { event: "purchase" }]);
+		await handoffOf({ INGEST_QUEUE: ingest.queue, INGEST_URGENT: urgent.queue }, () => watched)(
+			batchOf("$pageview", "signup", "$exception", "purchase", "$identify"),
+			tenant,
+		);
+		expect(urgent.sent.map(names)).toEqual([["signup", "$exception", "purchase"]]);
+		expect(ingest.sent.map(names)).toEqual([["$pageview", "$identify"]]);
+		// By name, whatever an alert's filters: its matching is ingest's, after the sink.
+		expect([...watched]).toEqual(["$exception", "signup", "purchase"]);
+	});
+
+	it("sends only exceptions ahead for a project with no live alerts, or none it can say at once", async () => {
+		expect(urgentEventsOf(undefined)).toBe(URGENT_EVENTS);
+		expect(urgentEventsOf([])).toBe(URGENT_EVENTS);
+		const ingest = fakeQueue();
+		const urgent = fakeQueue();
+		const asked: string[] = [];
+		const handoff = handoffOf({ INGEST_QUEUE: ingest.queue, INGEST_URGENT: urgent.queue }, (t) => {
+			asked.push(t.project_id);
+			return urgentEventsOf(undefined);
+		});
+		await handoff(batchOf("signup", "$exception"), tenant);
+		// Handed no project, as a lab arm's handoff is: exceptions alone, nothing asked.
+		await handoff(batchOf("signup", "$exception"));
+		expect(asked).toEqual(["p"]);
+		expect(urgent.sent.map(names)).toEqual([["$exception"], ["$exception"]]);
+		expect(ingest.sent.map(names)).toEqual([["signup"], ["signup"]]);
+	});
+
+	it("puts 20 names at most ahead, the oldest alerts' first, each name once", () => {
+		const alerts = Array.from({ length: 25 }, (_, i) => ({ event: `event_${i % 23}` }));
+		const urgent = urgentEventsOf(alerts);
+		expect(urgent.size).toBe(1 + FAST_LANE_NAMES);
+		expect(FAST_LANE_NAMES).toBe(20);
+		expect(urgent.has("$exception")).toBe(true);
+		expect(urgent.has("event_19")).toBe(true);
+		expect(urgent.has("event_20")).toBe(false);
+		// A name watched twice is one name: two alerts on `event_0` leave room for the rest.
+		const twice = urgentEventsOf([{ event: "event_0" }, ...alerts]);
+		expect(twice.has("event_19")).toBe(true);
+		// The same copy's set is made once.
+		expect(urgentEventsOf(alerts)).toBe(urgent);
+	});
+
+	it("is handed the project capture admitted the batch for", async () => {
+		const ingest = fakeQueue();
+		const urgent = fakeQueue();
+		const { options: base } = options();
+		const asked: string[] = [];
+		const response = await handleRequest(
+			new Request("https://edge.test/posthog/batch/", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					api_key: TOKEN,
+					batch: [
+						{ event: "$pageview", distinct_id: "v", uuid: uuid(1), properties: {} },
+						{ event: "signup", distinct_id: "v", uuid: uuid(2), properties: {} },
+					],
+				}),
+			}),
+			{
+				...base,
+				handoff: handoffOf({ INGEST_QUEUE: ingest.queue, INGEST_URGENT: urgent.queue }, (t) => {
+					asked.push(t.project_id);
+					return urgentEventsOf([{ event: "signup" }]);
+				}),
+			},
+		);
+		expect(response.status).toBe(200);
+		expect(asked).toEqual(["p"]);
+		expect(urgent.sent.map(names)).toEqual([["signup"]]);
+		expect(ingest.sent.map(names)).toEqual([["$pageview"]]);
+	});
 });
 
 describe("capture behind a queue: the edge", () => {

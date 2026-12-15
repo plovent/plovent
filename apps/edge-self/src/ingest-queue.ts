@@ -31,6 +31,16 @@
  * may be ingested before an `$identify` sent with it, under the id it had
  * before: the person's override mends it, as it does any event so sent.
  *
+ * So do the events a project's live alerts watch (API.md §5.29), by name,
+ * 20 names a project at most (`FAST_LANE_NAMES`), so an alert is judged
+ * while a backlog waits. Which they are is read from the project's
+ * definitions copy as the isolate holds it, never waiting on a read: where
+ * it holds none, or one past its 30 seconds, the batch's exceptions alone
+ * go ahead and the copy is read after the answer, for the next batch. Split
+ * from its `$identify`, such an event is mended as an exception is; but a
+ * live alert counting visitors counts it as it was ingested, under the
+ * person it had before, so one visitor may count twice in its window.
+ *
  * ## Consuming
  *
  * A consumer batch, up to 100 messages, is ingested all at once, where what
@@ -111,6 +121,7 @@ import {
 	PersonGathering,
 	ProductMetrics,
 	SinkGathering,
+	type Tenant,
 } from "@plovent/ingest";
 import { STORED_LATE_MS } from "@plovent/rollup/portable";
 import { IDENTITY_EVENTS } from "@plovent/schema";
@@ -310,18 +321,57 @@ export async function enqueue(
 	);
 }
 
-/** The events sent ahead of the rest, where the urgent queue is bound: exceptions. */
+/** The events every project sends ahead of the rest, where the urgent queue is bound: exceptions. */
 export const URGENT_EVENTS: ReadonlySet<string> = new Set(["$exception"]);
 
-/** `batch` split into its urgent events and the rest, each keeping the rest of the batch; null for none. */
-export function urgentOf(batch: CapturedBatch): {
+/**
+ * The most event names a project's live alerts send ahead of the rest,
+ * beside exceptions (API.md §5.29).
+ */
+export const FAST_LANE_NAMES = 20;
+
+/** Each list of live alerts' urgent events, made once: a copy of the definitions is shared until read anew. */
+const urgentByAlerts = new WeakMap<readonly { event: string }[], ReadonlySet<string>>();
+
+/**
+ * The events a project sends ahead of the rest (API.md §5.29): exceptions,
+ * and the events its live alerts watch, by name whatever their filters, in
+ * the order their library object publishes them, the oldest alert's first,
+ * `FAST_LANE_NAMES` at most. `alerts` are the live alerts of the project's
+ * definitions copy; none, exceptions alone.
+ */
+export function urgentEventsOf(
+	alerts: readonly { event: string }[] | undefined,
+): ReadonlySet<string> {
+	if (!alerts || alerts.length === 0) return URGENT_EVENTS;
+	let urgent = urgentByAlerts.get(alerts);
+	if (urgent) return urgent;
+	const names = new Set(URGENT_EVENTS);
+	for (const { event } of alerts) {
+		if (names.size - URGENT_EVENTS.size >= FAST_LANE_NAMES) break;
+		if (typeof event === "string" && event !== "") names.add(event);
+	}
+	urgent = names;
+	urgentByAlerts.set(alerts, urgent);
+	return urgent;
+}
+
+/**
+ * `batch` split into its urgent events, those `urgent` names (exceptions
+ * unless given), and the rest, each keeping the rest of the batch; null for
+ * none.
+ */
+export function urgentOf(
+	batch: CapturedBatch,
+	urgentEvents: ReadonlySet<string> = URGENT_EVENTS,
+): {
 	urgent: CapturedBatch | null;
 	rest: CapturedBatch | null;
 } {
 	const urgent: WireEvent[] = [];
 	const rest: WireEvent[] = [];
 	for (const event of batch.payload.events)
-		(URGENT_EVENTS.has(event.event ?? "") ? urgent : rest).push(event);
+		(urgentEvents.has(event.event ?? "") ? urgent : rest).push(event);
 	const of = (events: WireEvent[]) =>
 		events.length === 0 ? null : { ...batch, payload: { ...batch.payload, events } };
 	return urgent.length === 0
@@ -331,22 +381,30 @@ export function urgentOf(batch: CapturedBatch): {
 
 /**
  * The edge's `handoff`: each capture request's batch to the ingest queue,
- * its exceptions to the urgent queue where it is bound, and to the ingest
- * queue where that refuses them.
+ * its urgent events to the urgent queue where it is bound, and to the ingest
+ * queue where that refuses them. Its urgent events are exceptions, and the
+ * events `urgentFor` names for the project capture admitted it for, which
+ * must answer at once, from what the isolate holds.
  */
-export function handoffOf(env: IngestQueueEnv): (batch: CapturedBatch) => Promise<void> {
+export function handoffOf(
+	env: IngestQueueEnv,
+	urgentFor?: (tenant: Tenant) => ReadonlySet<string>,
+): (batch: CapturedBatch, tenant?: Tenant) => Promise<void> {
 	const queues = ingestQueuesOf(env);
 	const spills = env.TABLES ? spillsOf(env.TABLES) : undefined;
 	const urgentQueue = env.INGEST_URGENT;
 	if (!urgentQueue) return (batch) => enqueue(queues, batch, spills);
-	return async (batch) => {
-		const { urgent, rest } = urgentOf(batch);
+	return async (batch, tenant) => {
+		const { urgent, rest } = urgentOf(
+			batch,
+			urgentFor && tenant ? urgentFor(tenant) : URGENT_EVENTS,
+		);
 		await Promise.all([
 			rest ? enqueue(queues, rest, spills) : undefined,
 			urgent
 				? enqueue([urgentQueue], urgent, spills).catch((error: unknown) => {
 						console.error(
-							"ingest queue: the urgent queue refused exceptions, sent on:",
+							"ingest queue: the urgent queue refused a batch's urgent events, sent on:",
 							said(error),
 							error,
 						);
