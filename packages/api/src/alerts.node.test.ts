@@ -2089,6 +2089,8 @@ describe("an alert's own destinations (Plovent's own)", () => {
 		expect(fn?.name).toBe("Alert — alert name (firing) → Webhook hooks.example.com");
 		const inputs = fn?.inputs as Record<string, { value?: unknown }> | undefined;
 		expect(inputs?.url?.value).toBe("https://user:pw@hooks.example.com/secret");
+		expect(inputs?.method?.value).toBe("POST");
+		expect(inputs?.body?.value).toEqual({ event: "{event}" });
 	});
 
 	it("says plainly that email is off without the Email Service", async () => {

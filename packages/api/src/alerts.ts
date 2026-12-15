@@ -1385,7 +1385,13 @@ export async function createAlertDestination(
 				),
 				description: `Sends ${kinds} notifications for ${product.toLowerCase()} "${alert.name}".`,
 				template_id: "template-webhook",
-				inputs: { url: { value: request.webhook_url } },
+				// Only a required input takes its template's default, and the template's body
+				// reads `{person}`, which an internal event has none of.
+				inputs: {
+					url: { value: request.webhook_url },
+					method: { value: "POST" },
+					body: { value: { event: "{event}" } },
+				},
 			},
 		];
 	} else {
