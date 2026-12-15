@@ -59,6 +59,10 @@ import {
 	listPages,
 	listPageSections,
 	listPageVersions,
+	listAlerts,
+	getAlert,
+	liveReading as readLive,
+	listAlertDestinations,
 } from "./api.ts";
 import { localTraffic } from "./local.ts";
 
@@ -423,6 +427,46 @@ export const dashboard = (project: string, id: number) =>
 		queryKey: ["dashboards", project, id],
 		queryFn: ({ signal }) => getDashboard(project, id, signal),
 		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** How often a live alert's minutes are read again while the page is in sight: 15 seconds. */
+export const LIVE_EVERY_MS = 15_000;
+
+/** The project's alerts (API.md §5.29), insight and live, or null where the deployment keeps none. */
+export const alerts = (project: string) =>
+	queryOptions({
+		queryKey: ["alerts", project],
+		queryFn: ({ signal }) => listAlerts(project, signal),
+		staleTime: 30_000,
+	});
+
+/** One alert, an insight alert with its newest checks. */
+export const alert = (project: string, id: string) =>
+	queryOptions({
+		queryKey: ["alerts", project, id],
+		queryFn: ({ signal }) => getAlert(project, id, signal),
+		staleTime: 30_000,
+	});
+
+/**
+ * A live alert's last two hours and what it told: read again every 15
+ * seconds while the page is in sight, never while it's in the background.
+ */
+export const liveReading = (project: string, id: string) =>
+	queryOptions({
+		queryKey: ["alerts", project, id, "live"],
+		queryFn: ({ signal }) => readLive(project, id, signal),
+		refetchInterval: LIVE_EVERY_MS,
+		refetchIntervalInBackground: false,
+		staleTime: LIVE_EVERY_MS,
+	});
+
+/** An alert's own destinations. */
+export const alertDestinations = (project: string, id: string) =>
+	queryOptions({
+		queryKey: ["alerts", project, id, "destinations"],
+		queryFn: ({ signal }) => listAlertDestinations(project, id, signal),
+		staleTime: 60_000,
 	});
 
 /** The project's campaign links (API.md §5.71), archived ones among them where asked. */

@@ -51,6 +51,11 @@ export function FieldWidth({ children }: { children: ReactNode }) {
 	return <div className="w-56 max-w-full">{children}</div>;
 }
 
+/** A field that takes what's left of its row, up to a long address's width, on a row of its own where too little is left. */
+export function Wider({ children }: { children: ReactNode }) {
+	return <div className="min-w-0 max-w-xl flex-1 basis-72">{children}</div>;
+}
+
 /** A line whose leading spaces say how deep it sits: a condition in a group. */
 export function Indented({ children }: { children: ReactNode }) {
 	return <span className="whitespace-pre-wrap">{children}</span>;

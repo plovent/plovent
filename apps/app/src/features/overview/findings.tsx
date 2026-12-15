@@ -6,17 +6,24 @@
  * Search Console is connected, what in its figures is worth acting on
  * (`search_opportunities`, §5.72): low CTR on the first pages, striking
  * distance and falling pages, five at most, each naming its query and page.
- * Neither kept yet, or a deployment that keeps neither, is no card.
+ * And first, any of the project's alerts firing now, each linked to its
+ * page (§5.29). None of these, or a deployment that keeps none, is no card.
  */
 
 import { Link } from "@cloudflare/kumo/components/link";
-import { ArrowDownRightIcon, ArrowUpRightIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
+import {
+	ArrowDownRightIcon,
+	ArrowUpRightIcon,
+	BellRingingIcon,
+	MagnifyingGlassIcon,
+} from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 
 import { Card } from "../../components/cards.tsx";
 import { Asked } from "../../components/states.tsx";
-import { answer, discovery, findings } from "../../lib/queries.ts";
+import type { AlertObject } from "../../lib/api.ts";
+import { alerts, answer, discovery, findings } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { formatSearchDay, type SearchFinding } from "../search/search.ts";
 
@@ -31,6 +38,8 @@ const STATES = {
 
 /** Search findings the card shows: the busiest. */
 const SEARCH_SHOWN = 5;
+/** Firing alerts the card names. */
+const FIRING_SHOWN = 5;
 
 export function FindingsCard() {
 	return (
@@ -56,11 +65,24 @@ function useSearchFindings() {
 	return results && results.status === "ok" && results.findings.length > 0 ? results : null;
 }
 
+/** The project's alerts firing now, where the deployment keeps alerts: beside the digest, never in its way. */
+function useFiring(): AlertObject[] {
+	const project = useProject();
+	const { data: found } = useQuery(discovery());
+	const { data } = useQuery({
+		...alerts(project.id),
+		enabled: found?.features.library === true,
+		throwOnError: false,
+	});
+	return (data ?? []).filter((alert) => alert.enabled && alert.state === "Firing");
+}
+
 function Findings() {
 	const project = useProject();
 	const { data: digest } = useSuspenseQuery(findings(project.id));
 	const search = useSearchFindings();
-	if (!digest && !search) return null;
+	const firing = useFiring();
+	if (!digest && !search && firing.length === 0) return null;
 	const to = digest ? new Date(Date.parse(digest.window.to) - 1) : null;
 	return (
 		<Card
@@ -75,6 +97,7 @@ function Findings() {
 			}
 		>
 			<Stack gap="l">
+				{firing.length > 0 && <Firing alerts={firing} />}
 				{digest &&
 					(digest.status === "notable" ? (
 						<Stack gap="m">
@@ -105,6 +128,32 @@ function Findings() {
 				)}
 			</Stack>
 		</Card>
+	);
+}
+
+/** The alerts firing now, each a link to its page. */
+function Firing({ alerts: firing }: { alerts: readonly AlertObject[] }) {
+	const past = firing.length - FIRING_SHOWN;
+	return (
+		<Stack gap="s">
+			<Text weight="medium">
+				{firing.length === 1 ? "An alert is firing" : `${firing.length} alerts are firing`}
+			</Text>
+			<Stack as="ul" gap="xs">
+				{firing.slice(0, FIRING_SHOWN).map((alert) => (
+					<Row as="li" key={alert.id} gap="xs" alignItems="start">
+						<BellRingingIcon aria-label="firing" className="mt-1 shrink-0 text-bad" />
+						<Text wrap="pretty">
+							<Link href={`/alerts/${alert.id}`}>{alert.name || "Untitled alert"}</Link>
+						</Text>
+					</Row>
+				))}
+			</Stack>
+			<Text variant="small" tone="muted">
+				{past > 0 ? `${past} more. ` : ""}
+				<Link href="/alerts">All alerts</Link>
+			</Text>
+		</Stack>
 	);
 }
 

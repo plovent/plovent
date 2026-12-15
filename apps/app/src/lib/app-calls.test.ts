@@ -23,6 +23,8 @@ const SAMPLES: Record<string, string> = {
 	cohort: "12",
 	// A campaign link (§5.71).
 	"encodeURIComponent(link)": "0192f3a0-0000-7000-8000-000000000001",
+	// An alert (§5.29).
+	"encodeURIComponent(alert)": "0193a0a0-0000-7000-8000-000000000001",
 	// A Search Console connection (§5.72).
 	"encodeURIComponent(connection)": "scc_0192f3a0000070008000000000000001",
 	// A Bing Webmaster Tools connection (§5.72).

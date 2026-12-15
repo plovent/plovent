@@ -84,7 +84,9 @@ Whether a cohort is static can't change once it's made. A cohort that a flag or 
 
 An alert watches a saved trend, funnel or SQL insight, asks its question again on a schedule, and compares the answer with a threshold: the value itself, or its rise or fall from the interval before. It checks daily unless you choose every 2 minutes, every 15 minutes, hourly, weekly or monthly. A firing alert is sent to its destinations: a webhook, Slack, Discord, Microsoft Teams, or email where the deployment has email set up.
 
-The app has no screen for alerts yet. Ask your agent, which makes one with the `create_alert` tool, or use `POST /v0/alerts`. An alert an agent makes starts checking at once, but where it sends waits for you to approve it.
+A live alert watches one event as it's stored instead, and tells you within seconds: when a count over a window of up to an hour reaches a number, when the event stops arriving at an hour it usually arrives, when it spikes against the hour before, or when a property shows a value not seen in the last 90 days, a new country or campaign. Its counts are provisional, made before the table commits each event.
+
+The app's **Alerts** page lists both kinds, firing ones first, with each one's state, its channels and when it last told you; each live alert shows its last two hours, read again every 15 seconds, against the line it fires at. Make a live alert there, and on its own page add or remove its channels, send a test, snooze it, or turn it off. A scheduled alert is made on its insight's behalf: ask your agent, which makes one with the `create_alert` tool, or use `POST /v0/alerts`. An alert an agent makes starts checking at once, but where it sends waits for you to approve it.
 
 ### Sending alerts to Slack
 
@@ -95,7 +97,7 @@ Plovent posts to Slack through an incoming webhook, which you make in your own w
 3. Choose **Add New Webhook to Workspace**, pick the channel, and **Authorize**. For a private channel, you need to be in it.
 4. Copy the URL under **Webhook URLs for Your Workspace**. It starts `https://hooks.slack.com/services/`.
 
-Give that URL to your agent, or send it as a destination: `POST /v0/alerts/{id}/destinations` with `{"type": "slack", "webhook_url": "https://hooks.slack.com/services/…"}`. Plovent keeps it encrypted and never shows it again. Anyone holding it can post to the channel, so treat it as a password; to revoke it, remove the webhook in the app's settings.
+Paste that URL into the alert's **Add a channel** on the Alerts page, give it to your agent, or send it as a destination: `POST /v0/alerts/{id}/destinations` with `{"type": "slack", "webhook_url": "https://hooks.slack.com/services/…"}`. Plovent keeps it encrypted and never shows it again. Anyone holding it can post to the channel, so treat it as a password; to revoke it, remove the webhook in the app's settings.
 
 The same Slack destination works for error tracking's issue alerts: make a destination from the `template-slack-webhook` template whose filters name the issue event, and it starts with Plovent's message for that event.
 

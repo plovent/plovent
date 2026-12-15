@@ -124,6 +124,15 @@ import type {
 	SiteAuditPageAnswer,
 } from "@plovent/api/schema";
 import type { AdAccount } from "@plovent/api/ad-accounts";
+import type {
+	Alert,
+	AlertDestinationList,
+	AlertDestinationRequest,
+	AlertTestDelivery,
+	LiveAlertChange,
+	LiveAlertReading,
+	LiveAlertRequest,
+} from "@plovent/api/alerts";
 import type { COMPONENTS as AiVisibilitySchemas } from "@plovent/api/ai-visibility";
 import type { COMPONENTS as BingSchemas } from "@plovent/api/bing-webmaster";
 import type { COMPONENTS as IndexNowSchemas } from "@plovent/api/indexnow";
@@ -167,6 +176,8 @@ export const mayChange = (
 		| "change_request:write"
 		| "project:write"
 		| "link:write"
+		| "alert:write"
+		| "hog_function:write"
 		| "full_access",
 ) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
@@ -337,6 +348,98 @@ export const changeLink = (project: string, link: string, change: LinkEdit) =>
 		project,
 		body: change,
 		method: "PATCH",
+	});
+
+export type AlertObject = v.InferOutput<typeof Alert>;
+export type LiveReadingObject = v.InferOutput<typeof LiveAlertReading>;
+export type AlertDestination = v.InferOutput<typeof AlertDestinationList>["destinations"][number];
+export type LiveAlertInput = v.InferInput<typeof LiveAlertRequest>;
+export type LiveAlertEdit = v.InferInput<typeof LiveAlertChange>;
+export type AlertDestinationInput = Pick<
+	v.InferInput<typeof AlertDestinationRequest>,
+	"type" | "webhook_url" | "email_addresses"
+>;
+/** What the app changes of any alert, an insight alert's too: on or off, and its snooze. */
+export type AlertEdit = LiveAlertEdit | { enabled?: boolean; snoozed_until?: string | null };
+
+/**
+ * The project's alerts, insight and live, newest first (API.md §5.29): those
+ * the person may see, with the kinds of their destinations where the person
+ * reads destinations. Null where the deployment keeps none (no library object).
+ */
+export async function listAlerts(project: string, signal?: AbortSignal) {
+	try {
+		// Each with its destinations' kinds, where the person reads destinations; without, where not.
+		try {
+			return (
+				await call<{ alerts: AlertObject[] }>("/alerts?destinations=true", { project, signal })
+			).alerts;
+		} catch (error) {
+			if (!(error instanceof ApiError && error.body?.code === "missing_scope")) throw error;
+			return (await call<{ alerts: AlertObject[] }>("/alerts", { project, signal })).alerts;
+		}
+	} catch (error) {
+		if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null;
+		throw error;
+	}
+}
+
+/** One alert, an insight alert with its newest checks (20). */
+export const getAlert = (project: string, alert: string, signal?: AbortSignal) =>
+	call<AlertObject>(`/alerts/${encodeURIComponent(alert)}?checks_limit=20`, { project, signal });
+
+/** A live alert's last 120 minutes, a minute at a time, and what it told. */
+export const liveReading = (project: string, alert: string, signal?: AbortSignal) =>
+	call<LiveReadingObject>(`/alerts/${encodeURIComponent(alert)}/live`, { project, signal });
+
+/** An alert's own destinations, by group, each cut to where it sends. */
+export const listAlertDestinations = async (project: string, alert: string, signal?: AbortSignal) =>
+	(
+		await call<v.InferOutput<typeof AlertDestinationList>>(
+			`/alerts/${encodeURIComponent(alert)}/destinations`,
+			{ project, signal },
+		)
+	).destinations;
+
+/** Makes a live alert: the project's policy holds a limited person's to agents' limits. */
+export const createLiveAlert = (project: string, made: LiveAlertInput) =>
+	call<Changed<AlertObject>>("/alerts", { project, body: made });
+
+/** Changes an alert: renamed, on or off, snoozed or woken; a live one's `live` sent whole. */
+export const changeAlert = (project: string, alert: string, change: AlertEdit) =>
+	call<Changed<AlertObject>>(`/alerts/${encodeURIComponent(alert)}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
+
+/** Deletes an alert and its own destinations. */
+export const deleteAlert = (project: string, alert: string) =>
+	call<Changed<undefined>>(`/alerts/${encodeURIComponent(alert)}`, {
+		project,
+		body: {},
+		method: "DELETE",
+	});
+
+/** Sends the alert's firing to its destinations, marked a test. */
+export const testAlert = (project: string, alert: string) =>
+	call<v.InferOutput<typeof AlertTestDelivery>>(
+		`/alerts/${encodeURIComponent(alert)}/test-delivery`,
+		{ project, body: {} },
+	);
+
+/** Gives an alert a destination of its own: a limited person's is asked of a person first. */
+export const addAlertDestination = (project: string, alert: string, made: AlertDestinationInput) =>
+	call<Changed<{ hog_function_ids: string[] }>>(
+		`/alerts/${encodeURIComponent(alert)}/destinations`,
+		{ project, body: made },
+	);
+
+/** Takes one of an alert's destinations off, its whole group. */
+export const removeAlertDestination = (project: string, alert: string, ids: readonly string[]) =>
+	call<undefined>(`/alerts/${encodeURIComponent(alert)}/destinations/delete`, {
+		project,
+		body: { hog_function_ids: ids },
 	});
 
 /** The project's events, busiest in the last 30 days first, as pickers list them (API.md §4.2). */

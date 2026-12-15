@@ -1,5 +1,6 @@
 import { Banner } from "@cloudflare/kumo/components/banner";
 import {
+	BellIcon,
 	BugIcon,
 	ChartLineUpIcon,
 	FlaskIcon,
@@ -47,6 +48,7 @@ import { Search, useProject } from "../lib/search.ts";
 const SCREENS = [
 	{ href: "/", label: "Overview", key: "o" },
 	{ href: "/errors", label: "Errors", key: "e" },
+	{ href: "/alerts", label: "Alerts", key: "z" },
 	{ href: "/funnels", label: "Funnels", key: "n" },
 	{ href: "/trends", label: "Trends", key: "t" },
 	{ href: "/retention", label: "Retention", key: "k" },
@@ -117,6 +119,10 @@ function Root() {
 			nav={[
 				{ href: "/", label: "Overview", icon: ChartLineUpIcon, active: pathname === "/" },
 				{ href: "/errors", label: "Errors", icon: BugIcon, active: under("/errors") },
+				// Where the deployment keeps alerts (a library object): no entry elsewhere.
+				...(data.features.library
+					? [{ href: "/alerts", label: "Alerts", icon: BellIcon, active: under("/alerts") }]
+					: []),
 				{ href: "/funnels", label: "Funnels", icon: FunnelIcon, active: pathname === "/funnels" },
 				{ href: "/trends", label: "Trends", icon: TrendUpIcon, active: pathname === "/trends" },
 				{
@@ -234,6 +240,7 @@ function Root() {
 				screens={SCREENS.filter(
 					(screen) =>
 						(screen.href !== "/attribution" || data.features.attribution) &&
+						(screen.href !== "/alerts" || data.features.library) &&
 						(screen.href !== "/links" || data.features.links) &&
 						(screen.href !== "/search" || data.features.search_console) &&
 						(screen.href !== "/connections" ||
