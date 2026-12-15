@@ -1,6 +1,7 @@
 ---
 title: Flags on your framework's server
 description: Three files you copy into a Next.js, Nuxt, SvelteKit or React Router app, so each page's flags are decided on its server, the browser starts from the same answer, nothing mismatches as it hydrates, and capture is served from your own domain.
+icon: Server
 ---
 
 Next.js, Nuxt, SvelteKit and React Router don't take the [Vite plugin](/docs/install), so nothing of Plovent runs on their servers by itself. These recipes put it there: a few files you copy into your app and own, wired in a few lines for [Next.js](/docs/guides/nextjs), [Nuxt](/docs/guides/nuxt), [SvelteKit](/docs/guides/sveltekit) and [React Router](/docs/guides/react-router), and, for Vercel's Flags SDK, an [adapter](/docs/guides/vercel-flags). They are recipes, not packages: yours to read and change. In Plovent's repository (`examples/recipes`), the server's parts are tested against Plovent's own `/flags` and its check of a proxy, and the browser's in jsdom, the files exactly as shown here.

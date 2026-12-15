@@ -1,5 +1,6 @@
 {
   "title": "Guides",
+  "icon": "Compass",
   "pages": [
     "---Site builders---",
     "script-tag-experiments",
