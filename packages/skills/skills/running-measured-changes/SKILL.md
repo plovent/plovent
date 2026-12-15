@@ -302,6 +302,16 @@ The answer's `effective` says what guards it now; `watch` how its last check
 stood. You may add guardrails to what you may change. You may never take one
 away or turn them off: a person can.
 
+Before you widen a rollout, set a live alert on the guardrail's event too
+(`create_live_alert`): a checkout or signup that `stopped`, or a `count`
+of a failure event over a few minutes. It tells the person within seconds,
+where a guardrail check waits up to 15 minutes and the committed table
+minutes more; read it with `live_alert_status`. It rolls nothing back, and
+its counts are provisional: act on the guardrails' verdict, and treat a
+live firing as the reason to read them now. Agents keep few enabled (5
+unless the project's `agent_writes.live_alerts` says), so turn it off
+(`update_alert`) once the rollout is kept.
+
 Read `warnings` before you rely on them. Where the project's browsers
 capture no uncaught errors (`exceptions_captured: false`, the project's
 `autocapture_exceptions_opt_in` set false), the exceptions guardrail counts

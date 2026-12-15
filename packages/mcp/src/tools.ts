@@ -858,6 +858,82 @@ const PROMPT_TEXT =
 const ALERT_SETUP =
 	"Each check asks the question again as the project; turning one off or deleting it is at once.";
 
+/** Where an alert tells, as `create_alert` and `create_live_alert` take them: each waits for a person's approval. */
+const ALERT_DESTINATIONS: Json = {
+	type: "array",
+	maxItems: 5,
+	description: "Where it tells: each waits for a person's approval",
+	items: {
+		type: "object",
+		properties: {
+			type: { type: "string", enum: ["slack", "discord", "teams", "webhook", "email"] },
+			webhook_url: {
+				type: "string",
+				description:
+					"A Slack (https://hooks.slack.com/services/…), Discord, Teams or other webhook",
+			},
+			email_addresses: { type: "array", items: { type: "string" }, maxItems: 50 },
+		},
+		required: ["type"],
+		additionalProperties: false,
+	},
+};
+
+/** What became of each destination an alert was made with. */
+const ALERT_DESTINATION_OUTCOMES: Json = {
+	type: "array",
+	items: {
+		type: "object",
+		properties: {
+			type: { type: "string" },
+			status: { type: "string", enum: ["made", "waiting_for_approval", "refused"] },
+			hog_function_ids: { type: "array", items: { type: "string" } },
+			change_request: {
+				type: "object",
+				properties: {
+					id: { type: "integer" },
+					approve_url: { type: ["string", "null"] },
+					expires_at: { type: "string" },
+				},
+			},
+			code: { type: "string" },
+			detail: { type: "string" },
+		},
+		required: ["type", "status"],
+	},
+};
+
+/** An alert's destinations made one by one through their own route, each's outcome said. */
+async function madeDestinations(id: string, destinations: unknown, ask: AskApi): Promise<Json[]> {
+	const outcomes: Json[] = [];
+	for (const destination of Array.isArray(destinations) ? (destinations as Json[]) : []) {
+		const answered = await ask({
+			method: "POST",
+			path: `/v0/alerts/${encodeURIComponent(id)}/destinations`,
+			body: destination,
+		});
+		outcomes.push(destinationOutcome(String(destination.type), answered));
+	}
+	return outcomes;
+}
+
+/** The minutes and notices `live_alert_status` keeps of a live alert's reading: its last hour, its last ten. */
+const STATUS_MINUTES = 60;
+const STATUS_NOTICES = 10;
+
+/** A live alert's reading cut to what an agent reads: its last hour of minutes and its last notices. */
+function liveStatus(body: unknown): unknown {
+	const reading = body as Json | null;
+	if (!reading || !Array.isArray(reading.minutes)) return body;
+	return {
+		...reading,
+		minutes: (reading.minutes as unknown[]).slice(-STATUS_MINUTES),
+		...(Array.isArray(reading.notices)
+			? { notices: (reading.notices as unknown[]).slice(0, STATUS_NOTICES) }
+			: {}),
+	};
+}
+
 /** What became of one of `create_alert`'s destinations: made, waiting for a person, or refused. */
 function destinationOutcome(type: string, answered: { status: number; body: unknown }): Json {
 	const body = (answered.body ?? {}) as Json;
@@ -883,8 +959,11 @@ function destinationOutcome(type: string, answered: { status: number; body: unkn
 }
 
 /** `create_alert`'s words: the alert made, and each destination's state, the page to approve it on. */
-function alertMadeWords(outcomes: readonly Json[]): string {
-	const words = ["The alert is made, and checked on its schedule."];
+function alertMadeWords(
+	outcomes: readonly Json[],
+	made = "The alert is made, and checked on its schedule.",
+): string {
+	const words = [made];
 	if (outcomes.length === 0)
 		words.push("It has no destination yet, so it tells no one when it fires.");
 	for (const one of outcomes) {
@@ -2368,25 +2447,7 @@ const toolsAll = (): readonly Tool[] => [
 						description:
 							"A trend or funnel to save as the insight it watches, as `trend` or `funnel` take it, with `kind`; or `insight`",
 					},
-					destinations: {
-						type: "array",
-						maxItems: 5,
-						description: "Where it tells: each waits for a person's approval",
-						items: {
-							type: "object",
-							properties: {
-								type: { type: "string", enum: ["slack", "discord", "teams", "webhook", "email"] },
-								webhook_url: {
-									type: "string",
-									description:
-										"A Slack (https://hooks.slack.com/services/…), Discord, Teams or other webhook",
-								},
-								email_addresses: { type: "array", items: { type: "string" }, maxItems: 50 },
-							},
-							required: ["type"],
-							additionalProperties: false,
-						},
-					},
+					destinations: ALERT_DESTINATIONS,
 				},
 				required: ["condition", "config", "threshold"],
 			};
@@ -2396,28 +2457,7 @@ const toolsAll = (): readonly Tool[] => [
 			properties: {
 				alert: { $ref: `${COMPONENT_REF}Alert` },
 				insight: { $ref: `${COMPONENT_REF}Insight` },
-				destinations: {
-					type: "array",
-					items: {
-						type: "object",
-						properties: {
-							type: { type: "string" },
-							status: { type: "string", enum: ["made", "waiting_for_approval", "refused"] },
-							hog_function_ids: { type: "array", items: { type: "string" } },
-							change_request: {
-								type: "object",
-								properties: {
-									id: { type: "integer" },
-									approve_url: { type: ["string", "null"] },
-									expires_at: { type: "string" },
-								},
-							},
-							code: { type: "string" },
-							detail: { type: "string" },
-						},
-						required: ["type", "status"],
-					},
-				},
+				destinations: ALERT_DESTINATION_OUTCOMES,
 				detail: { type: "string", description: "What was made, and what waits for whom" },
 			},
 			required: ["alert", "destinations", "detail"],
@@ -2448,16 +2488,7 @@ const toolsAll = (): readonly Tool[] => [
 				body: { ...alert, ...(insight ? { insight: insight.id } : {}) },
 			});
 			if (made.status !== 201) return made;
-			const id = String((made.body as Json).id);
-			const outcomes: Json[] = [];
-			for (const destination of Array.isArray(destinations) ? (destinations as Json[]) : []) {
-				const answered = await ask({
-					method: "POST",
-					path: `/v0/alerts/${encodeURIComponent(id)}/destinations`,
-					body: destination,
-				});
-				outcomes.push(destinationOutcome(String(destination.type), answered));
-			}
+			const outcomes = await madeDestinations(String((made.body as Json).id), destinations, ask);
 			return {
 				status: 201,
 				body: {
@@ -2468,6 +2499,86 @@ const toolsAll = (): readonly Tool[] => [
 				},
 			};
 		},
+	},
+	{
+		name: "create_live_alert",
+		title: "Alert on an event as it arrives",
+		description:
+			"Watch one event (not `$exception`) as it is stored, and tell `destinations` within seconds when `live.condition` holds: a `count` over 1 to 60 minutes, `stopped`, a `spike` against the hour before, or a `first_seen` property value. Provisional counts. A limited credential's are held to `agent_writes.live_alerts`; each destination waits for a person's approval.",
+		scopes: ["alert:write"],
+		alsoScopes: ["query:read"],
+		feature: "alerts",
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		inputSchema: (() => {
+			const schema = standalone(components().LiveAlertRequest);
+			const { calculation_interval: _live, ...properties } = schema.properties as Json;
+			return {
+				...schema,
+				properties: { ...properties, destinations: ALERT_DESTINATIONS },
+				required: ["live"],
+			};
+		})(),
+		outputSchema: standalone({
+			type: "object",
+			properties: {
+				alert: { $ref: `${COMPONENT_REF}Alert` },
+				destinations: ALERT_DESTINATION_OUTCOMES,
+				detail: { type: "string", description: "What was made, and what waits for whom" },
+			},
+			required: ["alert", "destinations", "detail"],
+		}),
+		request: (args) => {
+			const { destinations: _destinations, ...alert } = args;
+			return {
+				method: "POST",
+				path: "/v0/alerts",
+				body: { ...alert, calculation_interval: "live" },
+			};
+		},
+		run: async (args, ask) => {
+			const { destinations, ...alert } = args;
+			const made = await ask({
+				method: "POST",
+				path: "/v0/alerts",
+				body: { ...alert, calculation_interval: "live" },
+			});
+			if (made.status !== 201) return made;
+			const outcomes = await madeDestinations(String((made.body as Json).id), destinations, ask);
+			return {
+				status: 201,
+				body: {
+					alert: made.body,
+					destinations: outcomes,
+					detail: alertMadeWords(
+						outcomes,
+						"The live alert is made, and counts its event as each is stored.",
+					),
+				},
+			};
+		},
+	},
+	{
+		name: "live_alert_status",
+		title: "A live alert's last hour",
+		description:
+			"A live alert's state, its last 60 minutes by arrival, its last 10 notices, and the hours its count differed from the committed table (`drift`). Provisional: report its counts as live.",
+		scopes: ["alert:read"],
+		alsoScopes: ["query:read"],
+		feature: "alerts",
+		inputSchema: {
+			type: "object",
+			properties: { id: { type: "string", description: "The live alert's id" } },
+			required: ["id"],
+			additionalProperties: false,
+		},
+		outputSchema: answer("LiveAlertReading"),
+		request: (args) =>
+			typeof args.id === "string" && args.id.trim() !== ""
+				? { method: "GET", path: `/v0/alerts/${encodeURIComponent(args.id)}/live`, query: [] }
+				: { refused: "name the live alert: `id`" },
+		reshape: liveStatus,
 	},
 	folded({
 		name: "update_alert",

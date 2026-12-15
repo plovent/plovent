@@ -233,3 +233,88 @@ describe.skipIf(!hasDuckDb())("an alert an agent sets up over MCP", () => {
 		expect(JSON.stringify(refused.content)).toContain("`insight`");
 	});
 });
+
+const LIVE = {
+	name: "Checkouts surged",
+	live: {
+		event: "checkout",
+		filters: { properties: [{ key: "plan", value: "pro", operator: "exact", type: "event" }] },
+		condition: { kind: "count", window_minutes: 5, above: 2 },
+	},
+	destinations: [{ type: "discord", webhook_url: DISCORD }],
+};
+
+describe.skipIf(!hasDuckDb())("a live alert an agent sets up over MCP (API.md §5.29)", () => {
+	it("is made live at once, its destination waiting for a person, and read a minute at a time", async () => {
+		const { p, tool } = setup();
+		const agent = await p.issue(["agent"]);
+		const made = await tool(agent, "create_live_alert", LIVE);
+		expect(made.isError, JSON.stringify(made)).toBe(false);
+		const answer = made.structuredContent as Json;
+		const alert = answer.alert as Json;
+		expect(alert).toMatchObject({
+			name: "Checkouts surged",
+			calculation_interval: "live",
+			state: "Not firing",
+			provisional: true,
+			live: { event: "checkout", condition: { kind: "count", above: 2, of: "events" } },
+		});
+		expect(answer.destinations).toEqual([
+			expect.objectContaining({ type: "discord", status: "waiting_for_approval" }),
+		]);
+		expect(answer.detail).toMatch(
+			/^The live alert is made, and counts its event as each is stored\./,
+		);
+		const id = alert.id as string;
+		const at = p.now() + 1_000;
+		await p.library.observeLive(
+			[
+				{
+					alert_id: id,
+					events: ["a", "b", "c"].map((uuid) => ({ uuid, at, visitor: null, value: null })),
+					more: 0,
+				},
+			],
+			at,
+		);
+		p.later(2_000);
+		const status = await tool(agent, "live_alert_status", { id });
+		expect(status.isError, JSON.stringify(status)).toBe(false);
+		const reading = status.structuredContent as Json;
+		expect(reading).toMatchObject({
+			alert_id: id,
+			state: "Firing",
+			threshold: 2,
+			last_value: 3,
+			drift: { checked_through: null, hours: [] },
+			provisional: true,
+		});
+		// Its last hour, the newest minute last, holding what was counted.
+		const minutes = reading.minutes as Json[];
+		expect(minutes).toHaveLength(60);
+		expect(minutes.at(-1)).toMatchObject({ count: 3 });
+		expect(reading.notices).toEqual([
+			expect.objectContaining({ kind: "firing", status: "waiting" }),
+		]);
+	});
+
+	it("holds a limited credential's live alerts to agent_writes.live_alerts", async () => {
+		const { p, tool } = setup();
+		expect(
+			(await p.call("PATCH", "/v0/project/settings", { agent_writes: { live_alerts: 1 } })).status,
+		).toBe(200);
+		const agent = await p.issue(["agent"]);
+		const { destinations: _none, ...quiet } = LIVE;
+		expect((await tool(agent, "create_live_alert", quiet)).isError).toBe(false);
+		const refused = await tool(agent, "create_live_alert", quiet);
+		expect(refused.isError).toBe(true);
+		expect(JSON.stringify(refused)).toContain("agent_live_alerts");
+	});
+
+	it("reads only a live alert: an id it lacks is refused before asking", async () => {
+		const { p, tool } = setup();
+		const agent = await p.issue(["agent"]);
+		const refused = await tool(agent, "live_alert_status", {});
+		expect(refused.isError).toBe(true);
+	});
+});

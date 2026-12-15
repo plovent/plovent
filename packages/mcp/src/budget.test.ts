@@ -61,9 +61,11 @@ type Json = Record<string, unknown>;
  * 100, to 1,450, for `experiment`, which took its exposures' `view` (1,307
  * and 627 apart; 1,417 together). The agent template's by 400, 2026-12-14,
  * to 45,400, for `ai_visibility` (about 310), whether answer engines cite
- * the site: the list was at 44,935, with no tool left to fold it into.
+ * the site: the list was at 44,935, with no tool left to fold it into. By
+ * 500, 2026-12-15, to 45,900, for live alerts (`create_live_alert` and
+ * `live_alert_status`, about 500 between them), the list then 45,802.
  */
-const BUDGET = { agent: 45_400, projectRead: 2_000, tool: 1_450 } as const;
+const BUDGET = { agent: 45_900, projectRead: 2_000, tool: 1_450 } as const;
 
 /**
  * claude.ai drops a tool whose `inputSchema` reaches this many characters,

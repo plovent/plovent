@@ -1,0 +1,74 @@
+---
+title: Live alerts
+description: Be told within seconds when an event surges, stops, spikes or shows a new value, before the events table has it.
+---
+
+An insight alert asks a saved question again on a schedule, so it can only see what the events table has committed, a few minutes behind at best. A live alert watches one event as each is stored instead, and tells you within seconds of the event that tipped it. It is for the things you'd want to hear about now: checkouts that stopped, signups that surged after a launch, a failure event climbing, a visitor from a country you've never had.
+
+Errors have alerts of their own, on each issue: see [error tracking](/docs/errors). A live alert watches any other event.
+
+## What it watches for
+
+Each live alert names one event, optional filters on its properties (the same filters a destination takes, test accounts left out where you ask), and one condition:
+
+- **A count.** The event happened N or more times in the last 1 to 60 minutes. Count events, or distinct visitors (up to 1,000 a minute). "50 `payment_failed` in 5 minutes."
+- **Stopped.** None arrived in the last 5 to 60 minutes, at an hour of the day when the last 7 days say you'd expect 3 or more. A quiet site at 4 a.m. is never told it stopped. The first event that arrives ends it.
+- **A spike.** The last 5 minutes had at least 50 (or the number you set) and more than 5 times (or the multiplier you set) the average 5 minutes of the hour before. It's the rule error tracking uses for an issue's spike.
+- **A first-seen value.** A property shows a value not seen in the last 90 days: a new country, campaign or plan. Each notice names up to ten. A property that names a person, such as an email address or a phone number, can't be watched.
+
+A firing alert is told again an hour later while it holds (or after the interval you set), and its end is told unless you turn that off. Snoozes, quiet hours and skipped weekends hold back what it sends, never what it decides: a firing that outlasts them is told when they end.
+
+## How fast it is
+
+An alert is judged as soon as the batch holding its event is stored, so a notice usually reaches Slack or your inbox within seconds. Where the deployment has the urgent queue that error tracking uses, the events your live alerts watch go ahead of other traffic on it, so a backlog of page views doesn't hold them up. A project's 20 oldest live alerts get that lane. Page views, `$autocapture` and the other events a site sends with nearly every page never do, since they'd carry most of your traffic, and neither do `$identify` and the other person operations, which have to be taken in order. Alerts on those are still judged as their events arrive, seconds behind when nothing is waiting.
+
+A stop is judged every minute, as there's no event to trigger it.
+
+## Counted by arrival, not by timestamp
+
+A live alert counts each event in the minute it was stored, never by the time the event says it happened. A phone that comes back online with an hour of queued events counts them all now, which is what "is this happening right now" needs. Charts and insights count by the event's own time, so the two can disagree about a minute, and both are right about what they count.
+
+Each event is counted once, by its id, so a retry never counts twice.
+
+## Provisional, and checked every hour
+
+A live alert counts before the events table commits what it counted, so its counts are provisional, and it says so: every alert, reading and notice carries `provisional: true`. A reading also says how far the committed table reaches (`committed_through`).
+
+Every hour, Plovent counts the hour that ended over an hour before again from the committed table, by the same arrival time and the same filters, and keeps both counts for a week. `GET /v0/alerts/{id}/live` (and an agent's `live_alert_status`) lists the hours that disagreed and by how much. An alert whose latest hour is more than 5% off shows as a notice in the deployment's health (`GET /v0/health`). That leaves the deployment healthy and takes back nothing the alert told: it's there so you can tell an alert that miscounts from one that was right.
+
+## Where it tells you
+
+The channels insight alerts use: Slack, Discord, Microsoft Teams, any webhook, or email where the deployment has email set up. Slack works through an incoming webhook you make in your own workspace: see [sending alerts to Slack](/docs/analytics#sending-alerts-to-slack).
+
+A project's live alerts send 60 notices an hour at most between them. Past that, nothing is dropped: the extra notices are counted and told as one ("2 more notices from this alert were held…") as soon as there's room.
+
+## Making one
+
+- **The app**: **Alerts** in the sidebar, then **New live alert**. Pick the event as you would in a trend, add filters and the condition. Each alert's page shows its last two hours a minute at a time against the line it fires at, the notices it sent, and its channels.
+- **Your agent**: the `create_live_alert` tool makes one with its channels, and `live_alert_status` reads its last hour, its notices and the hours it drifted. "Tell me in Slack if checkouts stop for 15 minutes" is enough. Before an agent widens a rollout, it sets one on the event the change could break.
+- **The API**: `POST /v0/alerts` with `calculation_interval: "live"`:
+
+```json
+{
+	"name": "Checkouts stopped",
+	"calculation_interval": "live",
+	"live": {
+		"event": "checkout_completed",
+		"condition": { "kind": "stopped", "window_minutes": 15 }
+	}
+}
+```
+
+API.md §5.29 has every field.
+
+## Limits
+
+- **25 live alerts a project**, a deployment setting.
+- **20 events a project go ahead on the urgent queue**, the oldest alerts' first. The rest are still counted.
+- **60 notices an hour** a project, held back and summarized past that, never dropped.
+- **Agents keep 5 enabled**, unless the project's `agent_writes.live_alerts` says otherwise. A channel an agent adds waits for your approval before anything is sent, and an agent changes or deletes an alert you made only once you approve.
+- **Not `$exception`**: errors alert on their issues.
+
+## A backstop at Cloudflare
+
+A live alert runs inside Plovent, so if Plovent's own path stalls, it stalls too. Where the deployment binds the `PRODUCT_METRICS` Workers Analytics Engine dataset, every stored event is also counted there by name, host, SDK and release, and a Cloudflare Monitor on that dataset can alert on a stop or a surge from Cloudflare's own store, whatever state Plovent is in. API.md §4.10 has the queries to paste into a Monitor.

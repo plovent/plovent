@@ -377,6 +377,8 @@ describe("the tools' list", () => {
 			"create_alert",
 			"update_alert",
 			"delete_alert",
+			// A live alert's too, its own held to `agent_writes.live_alerts` by its route (§5.29).
+			"create_live_alert",
 			// The budget is told past, never refused at: lowered at once, raised by a person.
 			"set_budget",
 			// A diagnosis changes nothing of the site, held to the project's day's allowance.

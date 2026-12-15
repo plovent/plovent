@@ -8121,7 +8121,7 @@ Where this deliberately differs from PostHog's:
 - **No execution modes**: an SQL check always runs, as SQL is never cached
   here.
 
-**Live alerts** **[built: the definitions, their API, publishing, the fast lane, matching, counting, judging, reading the table, telling, upkeep and the hourly drift check]**,
+**Live alerts** **[built]**,
 2026-12-15: an alert on one event as it is stored, rather than on an
 insight's answer on a schedule. Insight alerts poll a committed table, so
 the fastest is minutes behind; a live alert is judged where events are
@@ -8336,6 +8336,12 @@ nearest).
   after the alert counted them; stored more than counted: a batch it never
   heard, or filters the edge and the table read apart. An alert made,
   enabled or changed within the hour is held to the next.
+- **Over MCP**: `create_live_alert` makes one and its destinations as
+  `create_alert` does an insight alert's, a limited credential's held to
+  `agent_writes.live_alerts` and each destination waiting for a person's
+  approval; `live_alert_status` reads its state, its last 60 minutes, its
+  last 10 notices and `drift`. `update_alert` changes, snoozes or deletes
+  one as any alert.
 - **Provisional, and said so**: every live alert, reading and notice says
   `provisional: true`, counted as each event is stored and before the table
   commits it; the reading says the table's `committed_through` beside it.
@@ -20849,8 +20855,8 @@ holds, whatever the model makes of the words:
 - **Writes are never aimed by data.** No MCP writing tool takes a URL to
   call, a recipient, a payload or code (a test holds every writing tool's
   schema to it; `links` are kept as the writer's claim, never fetched), but
-  `create_alert`'s `destinations`, each of which a limited credential's
-  waits for a person to approve on a page naming its hosts and addresses. A
+  `create_alert`'s and `create_live_alert`'s `destinations`, each of which
+  a limited credential's waits for a person to approve on a page naming its hosts and addresses. A
   flag's or experiment's rollout is the argument given, held to the agent
   policy (§5.45). Guardrails act on event data, which anyone can forge, but
   only narrow: they pause, turn off or put back the rollout before the
@@ -21412,6 +21418,8 @@ the extension.
 | `alerts` | `GET /v0/alerts`; with `id`, `/{id}` (was `alert`) | `alert:read` and `query:read` |
 | `alert_simulate` | `POST /v0/alerts/simulate` | `alert:read`, `insight:read` and `query:read` |
 | `create_alert` | `POST /v0/insights` where it sends a `question`, then `POST /v0/alerts`, then `POST /v0/alerts/{id}/destinations` for each destination: a limited credential's each a change request | `alert:write` and `query:read`; `insight:write` for a `question`, `hog_function:write` for destinations |
+| `create_live_alert` | `POST /v0/alerts` with `calculation_interval: "live"`, then `POST /v0/alerts/{id}/destinations` for each destination: a limited credential's live alerts held to `agent_writes.live_alerts`, each destination a change request (§5.29) | `alert:write` and `query:read`; `hog_function:write` for destinations |
+| `live_alert_status` | `GET /v0/alerts/{id}/live`, its last 60 minutes and 10 notices: the state, the minutes by arrival, `drift` and `provisional` (§5.29) | `alert:read` and `query:read` |
 | `update_alert` | `PATCH /v0/alerts/{id}`; `action: "delete"`, `DELETE /v0/alerts/{id}` (was `delete_alert`): a limited credential's, to an alert a person made, a change request (§5.45) | `alert:write` and `query:read` |
 | `subscriptions` | `GET /v0/subscriptions`; with `id`, `/{id}` (was `subscription`); with `deliveries: true` too, `/{id}/deliveries` (was `subscription_deliveries`) | `subscription:read` |
 | `annotations` | `GET /v0/annotations` | `annotation:read` |

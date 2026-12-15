@@ -280,7 +280,7 @@ describe("no writing tool", () => {
 		expect(writing.length).toBeGreaterThan(5);
 		const fields = writing.flatMap((tool) => named(tool.inputSchema, tool.name, []));
 		// `links` are what the writer says it changed, kept with the change as its claim:
-		// never fetched, never sent to. `create_alert`'s destinations are where an alert tells,
+		// never fetched, never sent to. `create_alert`'s and `create_live_alert`'s destinations are where an alert tells,
 		// each a change request a person approves on a page naming its hosts and addresses
 		// before anything is sent (API.md §5.25): never a limited credential's to aim alone.
 		// `preview_url`'s `url` is the site's page its link is made from, given back with the
@@ -294,7 +294,7 @@ describe("no writing tool", () => {
 		const risky = fields.filter(
 			(field) =>
 				!/\.links(\.|$)/.test(field) &&
-				!/^create_alert\.destinations(\.|$)/.test(field) &&
+				!/^create_(live_)?alert\.destinations(\.|$)/.test(field) &&
 				field !== "preview_url.url" &&
 				field !== "save_link.url" &&
 				(field.split(".").pop() ?? "").split("_").some((word) => RISKY.test(word)),
