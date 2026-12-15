@@ -46,6 +46,7 @@ import {
 	slicesOf,
 	stored,
 	FAST_LANE_NAMES,
+	NEVER_AHEAD,
 	URGENT_EVENTS,
 	urgentEventsOf,
 	urgentOf,
@@ -478,6 +479,34 @@ describe("capture behind a queue: what live alerts watch ahead of the rest (API.
 		expect(asked).toEqual(["p"]);
 		expect(urgent.sent.map(names)).toEqual([["$exception"], ["$exception"]]);
 		expect(ingest.sent.map(names)).toEqual([["signup"], ["signup"]]);
+	});
+
+	it("never puts page views, other per-page events or person operations ahead", async () => {
+		const watched = urgentEventsOf([
+			{ event: "$pageview" },
+			{ event: "$autocapture" },
+			{ event: "$identify" },
+			{ event: "$rageclick" },
+			{ event: "signup" },
+		]);
+		expect([...watched]).toEqual(["$exception", "$rageclick", "signup"]);
+		for (const name of NEVER_AHEAD)
+			expect(urgentEventsOf([{ event: name }])).toEqual(URGENT_EVENTS);
+		// They leave the 20 names for the rest.
+		const crowded = urgentEventsOf([
+			...[...NEVER_AHEAD].map((event) => ({ event })),
+			...Array.from({ length: 20 }, (_, i) => ({ event: `event_${i}` })),
+		]);
+		expect(crowded.size).toBe(1 + FAST_LANE_NAMES);
+		expect(crowded.has("event_19")).toBe(true);
+		const ingest = fakeQueue();
+		const urgent = fakeQueue();
+		await handoffOf({ INGEST_QUEUE: ingest.queue, INGEST_URGENT: urgent.queue }, () => watched)(
+			batchOf("$pageview", "signup", "$pageview", "$exception"),
+			tenant,
+		);
+		expect(urgent.sent.map(names)).toEqual([["signup", "$exception"]]);
+		expect(ingest.sent.map(names)).toEqual([["$pageview", "$pageview"]]);
 	});
 
 	it("puts 20 names at most ahead, the oldest alerts' first, each name once", () => {

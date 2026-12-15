@@ -33,7 +33,8 @@
  *
  * So do the events a project's live alerts watch (API.md §5.29), by name,
  * 20 names a project at most (`FAST_LANE_NAMES`), so an alert is judged
- * while a backlog waits. Which they are is read from the project's
+ * while a backlog waits; never page views and the other events a site sends
+ * with nearly every page, nor person operations (`NEVER_AHEAD`). Which they are is read from the project's
  * definitions copy as the isolate holds it, never waiting on a read: where
  * it holds none, or one past its 30 seconds, the batch's exceptions alone
  * go ahead and the copy is read after the answer, for the next batch. Split
@@ -330,6 +331,30 @@ export const URGENT_EVENTS: ReadonlySet<string> = new Set(["$exception"]);
  */
 export const FAST_LANE_NAMES = 20;
 
+/**
+ * The events a live alert may watch but never sends ahead (API.md §5.29):
+ * the ones a site sends with nearly every page, which on the urgent queue
+ * would be most of the project's events beside its exceptions, and the
+ * person operations, which ingest must take in the order they were sent.
+ * PostHog's destinations take every event from the one topic ingestion
+ * writes, none ahead of another; these are judged as their events arrive
+ * through the ingest queue, as an alert past `FAST_LANE_NAMES` is.
+ */
+export const NEVER_AHEAD: ReadonlySet<string> = new Set([
+	"$pageview",
+	"$pageleave",
+	"$screen",
+	"$autocapture",
+	"$web_vitals",
+	"$snapshot",
+	"$feature_flag_called",
+	"$identify",
+	"$set",
+	"$create_alias",
+	"$groupidentify",
+	"$merge_dangerously",
+]);
+
 /** Each list of live alerts' urgent events, made once: a copy of the definitions is shared until read anew. */
 const urgentByAlerts = new WeakMap<readonly { event: string }[], ReadonlySet<string>>();
 
@@ -337,8 +362,8 @@ const urgentByAlerts = new WeakMap<readonly { event: string }[], ReadonlySet<str
  * The events a project sends ahead of the rest (API.md §5.29): exceptions,
  * and the events its live alerts watch, by name whatever their filters, in
  * the order their library object publishes them, the oldest alert's first,
- * `FAST_LANE_NAMES` at most. `alerts` are the live alerts of the project's
- * definitions copy; none, exceptions alone.
+ * `FAST_LANE_NAMES` at most, none of `NEVER_AHEAD`. `alerts` are the live
+ * alerts of the project's definitions copy; none, exceptions alone.
  */
 export function urgentEventsOf(
 	alerts: readonly { event: string }[] | undefined,
@@ -349,7 +374,7 @@ export function urgentEventsOf(
 	const names = new Set(URGENT_EVENTS);
 	for (const { event } of alerts) {
 		if (names.size - URGENT_EVENTS.size >= FAST_LANE_NAMES) break;
-		if (typeof event === "string" && event !== "") names.add(event);
+		if (typeof event === "string" && event !== "" && !NEVER_AHEAD.has(event)) names.add(event);
 	}
 	urgent = names;
 	urgentByAlerts.set(alerts, urgent);

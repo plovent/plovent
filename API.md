@@ -8179,9 +8179,16 @@ nearest).
   watched event can be ingested before an `$identify` sent with it, under
   the id it had before, as an exception can: the person's override mends
   the stored event, but a count of visitors has counted it under the person
-  it had then, so one visitor can be counted twice in a window. A
-  high-volume event watched, `$pageview` say, puts all of it on that queue,
-  beside exceptions.
+  it had then, so one visitor can be counted twice in a window. Never sent
+  ahead, though an alert may watch them: the events a site sends with nearly
+  every page (`$pageview`, `$pageleave`, `$screen`, `$autocapture`,
+  `$web_vitals`, `$snapshot`, `$feature_flag_called`), which would put most
+  of a project's events beside its exceptions, and the person operations
+  (`$identify`, `$set`, `$create_alias`, `$groupidentify`,
+  `$merge_dangerously`), which ingest takes in the order they were sent.
+  An alert on one is judged as its events arrive through the ingest queue,
+  seconds when nothing waits, as PostHog's destinations take every event,
+  none ahead of another; and it takes none of the 20 names.
 - **Limits**: a project keeps at most 25 live alerts (`LIVE_ALERTS_MAX`, a
   deployment setting), refused "Your project has reached the limit of 25
   live alerts." at `calculation_interval`. A limited credential's count
