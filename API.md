@@ -8064,7 +8064,7 @@ Where this deliberately differs from PostHog's:
 - **No execution modes**: an SQL check always runs, as SQL is never cached
   here.
 
-**Live alerts** **[built: the definitions, their API, publishing, matching, counting, judging counts, spikes and first-seen values, and telling]**,
+**Live alerts** **[built: the definitions, their API, publishing, matching, counting, judging, reading the table, telling and upkeep]**,
 2026-12-15: an alert on one event as it is stored, rather than on an
 insight's answer on a schedule. Insight alerts poll a committed table, so
 the fastest is minutes behind; a live alert is judged where events are
@@ -8168,14 +8168,14 @@ nearest).
   end told where `notify_resolve` is on; a snooze, quiet hours and skipped
   weekends hold back what it tells, never what it decides, and a firing
   that outlasts them is told when they end. A stop is judged by the
-  library object's alarm.
+  minute alarm (below).
 - **Telling**: as internal events (§5.25), never stored as events:
   `$live_alert_firing`, `$live_alert_resolved` and `$live_alert_errored`,
   each with `alert_id`, `alert_name`, `watched_event`, `condition` (in
   words), `condition_kind`, `state`, `message` (what it found, in words),
   `provisional: true`, and a count's `value`, `threshold` and
   `window_minutes`, a spike's `value`, `baseline` and `multiplier`, a
-  first-seen alert's `property`, `values` (ten at most) and `new_values`,
+  stop's `value`, `expected` and `window_minutes`, a first-seen alert's `property`, `values` (ten at most) and `new_values`,
   or an error's `error_message`. A notice is written in the transaction
   that judged it, then sent by the Worker that counted it, once its events
   are stored; one the Worker did not say it sent, the library object's
@@ -8191,6 +8191,34 @@ nearest).
   an email's its stopping too; `POST /v0/alerts/{id}/test-delivery` sends
   its `$live_alert_firing`, its message a test's and its name marked
   `[TEST]`.
+- **Reading the table**: a first-seen alert and a stop read the committed
+  table when made, enabled or their `live` changed, then once a day, each
+  reading an alert check's Workflow instance that the library object's
+  alarm starts: asked as a check asks, held to the project's daily budget
+  for alert checks (`ALERTS_DAILY_BYTES`) and counted there. A first-seen
+  alert reads its property's values over the last 90 days, of its event
+  whatever its filters, by SQL, 10,001 at most: those values are known, so
+  only a value new to the project is told, and none before the first
+  reading; past 10,000 it stops judging (`halted`). A stop reads its
+  event's count by the hour over the last 7 days, its filters applied, in
+  UTC: each hour of the day's mean, a minute's share of it, is what a
+  window at that hour expects. A reading refused (a question this API
+  refuses, or the day's budget spent) or failing after its tries errs the
+  alert, told once, and is tried again an hour on; one that succeeds after
+  judges again. The alert's `live` block and its reading say `read_at`, when
+  it last read the table, and `read_error`, why it could not.
+- **The minute alarm**: while a stop has its expected rate, or a count, a
+  spike or a stop is firing, the library object's alarm judges them each
+  minute. A stop fires where its window, watched whole, saw no event and
+  expects 3 or more (`GET /v0/alerts/{id}/live` says what it expects now,
+  `expected`), and a quieter window leaves it as it was, so a quiet site is
+  never told it stopped; an event arriving ends it at once. A firing count
+  or spike ends as its window slides past what fired it. What the alarm
+  judges it sends itself, at once.
+- **Upkeep**, on the alarm, at least hourly while anything is kept: minutes
+  past 120 and hours past 48 pruned, events counted more than 2 hours ago
+  or past the newest 50,000 forgotten, and notices past a week deleted,
+  sent or not.
 
 ### 5.30 Annotations **[built]**
 

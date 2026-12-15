@@ -118,7 +118,11 @@ export interface SqlProbeRead {
  */
 export type AskSql = (
 	question: Record<string, unknown>,
-	options?: AskOptions & { probed?: (probe: SqlProbeRead) => void },
+	options?: AskOptions & {
+		probed?: (probe: SqlProbeRead) => void;
+		/** The rows the answer shows, 100 unless given, as `/v0/sql`'s `limit`. */
+		limit?: number;
+	},
 ) => Promise<unknown>;
 
 /** What a check read, and what Basin SQL bills for it. */

@@ -22,6 +22,7 @@ export * from "./late.ts";
 export * from "./lifecycle.ts";
 export * from "./live.ts";
 export * from "./live-judge.ts";
+export * from "./live-seed.ts";
 export * from "./ongoing.ts";
 export { pythonIsoformat, pythonValueRepr } from "./python.ts";
 export * from "./question.ts";

@@ -6,7 +6,13 @@
  * sees them; the project's cap and agents' own limits. Plovent's own.
  */
 
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { LOCAL_CATALOG } from "@plovent/query";
+import { type Made, madeEngine } from "@plovent/query/made";
+import { useParser } from "@plovent/sql";
+import { afterAll, describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { alertsProject, type AlertsProjectOptions, type Json } from "./alerts.fixture.ts";
 
@@ -375,5 +381,127 @@ describe("a live alert's destinations and test delivery (§5.29)", () => {
 				},
 			},
 		]);
+	});
+});
+
+function hasDuckDb(): boolean {
+	try {
+		execFileSync("duckdb", ["--version"], { stdio: "ignore" });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+describe.skipIf(!hasDuckDb())("a live alert's reading of the table (§5.29)", () => {
+	useParser(
+		readFileSync(
+			createRequire(import.meta.url).resolve(
+				"@guanmingchiu/sqlparser-ts/wasm/sqlparser_rs_wasm_bg.wasm",
+			),
+		),
+	);
+	const cleanups: Array<() => void> = [];
+	afterAll(() => {
+		for (const done of cleanups) done();
+	});
+	const AT = "2026-12-15T12:30:00Z";
+
+	function over(events: Made[]) {
+		const { engine, done } = madeEngine(events);
+		cleanups.push(done);
+		return project({
+			at: AT,
+			engine,
+			build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
+			tableFiles: async () => ({ snapshot_id: "1", files: [] }),
+		});
+	}
+
+	it("knows a first-seen property's values over 90 days, the event's whatever its filters", async () => {
+		const p = over([
+			{
+				person: "a",
+				event: "checkout",
+				at: "2026-12-10 10:00:00",
+				properties: { utm_source: "news" },
+			},
+			{
+				person: "b",
+				event: "checkout",
+				at: "2026-11-01 10:00:00",
+				properties: { utm_source: "ads" },
+			},
+			{
+				person: "c",
+				event: "checkout",
+				at: "2026-11-02 10:00:00",
+				properties: { utm_source: "ads" },
+			},
+			// Too old, another event, or without the property: not known.
+			{
+				person: "d",
+				event: "checkout",
+				at: "2026-08-01 10:00:00",
+				properties: { utm_source: "old" },
+			},
+			{
+				person: "e",
+				event: "signup",
+				at: "2026-12-10 10:00:00",
+				properties: { utm_source: "other" },
+			},
+			{ person: "f", event: "checkout", at: "2026-12-10 10:00:00", properties: {} },
+		]);
+		const made = await p.make({
+			...COUNT,
+			live: {
+				event: "checkout",
+				filters: { properties: [{ key: "plan", value: "pro", operator: "exact", type: "event" }] },
+				condition: { kind: "first_seen", property: "utm_source" },
+			},
+		});
+		expect(await p.seedLive(made.id)).toEqual(["prepare", "read"]);
+		const read = await p.call("GET", `/v0/alerts/${made.id}`);
+		expect(read.body.live).toMatchObject({
+			first_seen_values: 2,
+			read_at: "2026-12-15T12:30:00Z",
+			read_error: null,
+		});
+	});
+
+	it("reads a stop's expected rate by the hour, its filters applied", async () => {
+		const events: Made[] = [];
+		// Each of the last 7 days, 120 pro checkouts in the 12:00 hour, and a free one.
+		for (let day = 8; day <= 14; day++) {
+			for (let i = 0; i < 120; i++) {
+				events.push({
+					person: `p${day}-${i}`,
+					event: "checkout",
+					at: `2026-12-${String(day).padStart(2, "0")} 12:${String(i % 60).padStart(2, "0")}:00`,
+					properties: { plan: "pro" },
+				});
+			}
+			events.push({
+				person: `free${day}`,
+				event: "checkout",
+				at: `2026-12-${String(day).padStart(2, "0")} 12:00:00`,
+				properties: { plan: "free" },
+			});
+		}
+		const p = over(events);
+		const made = await p.make({
+			...COUNT,
+			live: {
+				event: "checkout",
+				filters: { properties: [{ key: "plan", value: "pro", operator: "exact", type: "event" }] },
+				condition: { kind: "stopped", window_minutes: 15 },
+			},
+		});
+		expect(await p.seedLive(made.id)).toEqual(["prepare", "read"]);
+		const reading = await p.call("GET", `/v0/alerts/${made.id}/live`);
+		expect(reading.status, JSON.stringify(reading.body)).toBe(200);
+		// 12:00 to 12:30 read as 120 an hour on 7 days, today's hour left out: 2 a minute, 30 in 15.
+		expect(reading.body).toMatchObject({ expected: 30, read_error: null });
 	});
 });

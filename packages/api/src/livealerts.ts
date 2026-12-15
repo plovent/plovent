@@ -15,6 +15,7 @@
 import {
 	type AgentAlertCaps,
 	DEFAULT_RENOTIFY_MINUTES,
+	expectedIn,
 	LIVE_INTERVAL,
 	liveAlertState,
 	type LiveAlertChange,
@@ -357,11 +358,21 @@ export function liveAlertJson(view: LiveAlertView, now: number) {
 			condition: alert.condition,
 			...(view.first_seen_count === null ? {} : { first_seen_values: view.first_seen_count }),
 			halted: alert.halted,
+			...readOfTable(alert),
 		},
 		notify_resolve: alert.notify_resolve,
 		renotify_interval_minutes: alert.renotify_minutes,
 		// Counted as each event is stored, before the table commits it.
 		provisional: true,
+	};
+}
+
+/** A first-seen alert's or a stop's reading of the table: when it last read it, and why it could not. */
+function readOfTable(alert: LiveReading["alert"]) {
+	if (alert.condition.kind !== "first_seen" && alert.condition.kind !== "stopped") return {};
+	return {
+		read_at: alert.seeded_at === null ? null : iso(alert.seeded_at),
+		read_error: alert.seed_error,
 	};
 }
 
@@ -396,6 +407,12 @@ export function liveReadingJson(reading: LiveReading, now: number) {
 		observing_since: iso(alert.observing_since),
 		...(reading.first_seen_count === null ? {} : { first_seen_values: reading.first_seen_count }),
 		halted: alert.halted,
+		...readOfTable(alert),
+		...(condition.kind === "stopped" && alert.expected !== null
+			? {
+					expected: Math.round(expectedIn(alert.expected, now, condition.window_minutes) * 10) / 10,
+				}
+			: {}),
 		minutes,
 		provisional: true,
 	};

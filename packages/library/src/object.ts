@@ -18,9 +18,11 @@
 
 import {
 	type ActiveAlertDestination,
+	type CheckBudget,
 	type CheckError,
 	type CheckOutcome,
 	isAlertable,
+	type LiveSeeding,
 	scheduleZone,
 } from "@plovent/alerts";
 import { retryable } from "cloudflare:durable-objects";
@@ -206,6 +208,7 @@ import {
 	LIVE_NOTICE_MESSAGE,
 	type LiveNoticeQueue,
 	type LiveReading,
+	type LiveSeedContext,
 	liveSettingsOf,
 	type NewLiveAlert,
 } from "./live.ts";
@@ -1582,8 +1585,8 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			// Subscriptions' deliveries (API.md §5.40), on the same alarm.
 			this.work?.subscriptions.nextAlarm(now, this.env.SUBSCRIPTION_DELIVERIES !== undefined) ??
 				null,
-			// Live alerts' upkeep (API.md §5.29), on the same alarm.
-			this.work?.live.nextAlarm(now) ?? null,
+			// Live alerts' minute, readings of the table and upkeep (API.md §5.29), on the same alarm.
+			this.work?.live.nextAlarm(now, this.env.ALERT_CHECKS !== undefined) ?? null,
 		].filter((at): at is number => at !== null);
 		if (times.length === 0) return;
 		const at = Math.min(...times);
@@ -1709,7 +1712,11 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	}
 	async createLiveAlert(project: string, input: NewLiveAlert): Promise<LiveAlertOutcome> {
 		const done = this.of(project).live.create(input, this.liveSettings());
-		if ("alert" in done && !input.dry) await this.published(project, input.now);
+		if ("alert" in done && !input.dry) {
+			await this.published(project, input.now);
+			// Its reading of the table, and upkeep, are the alarm's.
+			await this.armAlerts(input.now);
+		}
 		return done;
 	}
 	liveAlert(project: string, id: string) {
@@ -1721,7 +1728,10 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		change: LiveAlertChange,
 	): Promise<LiveAlertOutcome | null> {
 		const done = this.of(project).live.update(id, change, this.liveSettings());
-		if (done && "alert" in done && !change.dry) await this.published(project, change.now);
+		if (done && "alert" in done && !change.dry) {
+			await this.published(project, change.now);
+			await this.armAlerts(change.now);
+		}
 		return done;
 	}
 	async deleteLiveAlert(project: string, id: string, now: number): Promise<boolean> {
@@ -1755,6 +1765,38 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	/** Notices the Worker that observed sent: the alarm leaves them be. */
 	liveNoticesSent(project: string, ids: string[], now: number): void {
 		this.of(project).live.noticesSent(ids, now);
+	}
+	/**
+	 * What a live alert's reading of the table needs (API.md §5.29): what it
+	 * reads for, and the project's daily budget for alert checks, which it is
+	 * held to. Null where it reads nothing now.
+	 */
+	liveSeedContext(project: string, alertId: string, now: number) {
+		const work = this.of(project);
+		const context = work.live.seedContext(alertId);
+		if (!context) return null;
+		return { ...context, budget: work.alerts.budget(now, this.alertSettings()) };
+	}
+	/**
+	 * A live alert's reading of the table written, what it read counted
+	 * toward the day's budget for alert checks; what it tells sent by the
+	 * alarm, set for now.
+	 */
+	async recordLiveSeed(
+		project: string,
+		alertId: string,
+		observingSince: number,
+		seeding: LiveSeeding,
+		now: number,
+	): Promise<void> {
+		const work = this.of(project);
+		work.alerts.spend(now, seeding.read_bytes);
+		const recorded = work.live.recordSeed(alertId, observingSince, seeding, {
+			now,
+			timezone: scheduleZone(this.alertVars().PROJECT_TIMEZONE),
+		});
+		if (recorded.republish) await this.published(project, now);
+		await this.armAlerts(now);
 	}
 
 	// Subscriptions (API.md §5.40): kept beside what they send, the same alarm their schedule.
@@ -1862,15 +1904,34 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		const now = Date.now();
 		// Live alerts whose publishing failed, published again (API.md §5.29).
 		if (work.live.unpublished()) await this.published(project, now);
-		// Their notices held past the budget told as one, and those the Worker did not send, sent.
+		// The minute's judging: stops, and firings whose window has slid on.
 		const timezone = scheduleZone(this.alertVars().PROJECT_TIMEZONE);
+		work.live.judgeMinute({ now, timezone });
+		// Their notices held past the budget told as one, and those no Worker sent, sent.
 		work.live.tellHeld({ now, timezone });
 		const queue = this.env.DESTINATIONS_QUEUE;
 		await work.live.drain(
 			now,
 			queue ? (event) => queue.send({ kind: LIVE_NOTICE_MESSAGE, project, event }) : null,
 		);
+		work.live.upkeep(now);
 		const checks = this.env.ALERT_CHECKS;
+		// Their readings of the table, each a Workflow instance as an alert's check is.
+		for (const seed of work.live.prepareSeeds(now, checks !== undefined)) {
+			try {
+				await checks?.create({
+					id: seed.instance,
+					params: { project, alertId: seed.alertId, due: seed.due, live: true },
+				});
+			} catch (error) {
+				console.error(
+					"live alert reading not started",
+					seed.alertId,
+					error instanceof Error ? error.message : "error",
+				);
+				work.live.seedNotStarted(seed.alertId, now);
+			}
+		}
 		work.alerts.prune(now);
 		for (const started of work.alerts.prepare(now, this.alertSettings(), checks !== undefined)) {
 			try {
@@ -2425,6 +2486,14 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			answered<LiveNotice[]>(stub().observeLive(project, structuredClone(matched), now)),
 		liveNoticesSent: (ids: string[], now: number) =>
 			answered<undefined>(stub().liveNoticesSent(project, structuredClone(ids), now)),
+		liveSeedContext: (alertId: string, now: number) =>
+			answered<(LiveSeedContext & { budget: CheckBudget }) | null>(
+				stub().liveSeedContext(project, alertId, now),
+			),
+		recordLiveSeed: (alertId: string, observingSince: number, seeding: LiveSeeding, now: number) =>
+			answered<undefined>(
+				stub().recordLiveSeed(project, alertId, observingSince, structuredClone(seeding), now),
+			),
 		createSubscription: (input: NewSubscription) =>
 			answered<SubscriptionOutcome>(stub().createSubscription(project, structuredClone(input))),
 		subscription: (id: number, includeDeleted = false) =>

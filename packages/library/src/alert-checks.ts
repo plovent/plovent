@@ -28,8 +28,11 @@ import {
 	type AskQuestion,
 	type AskSql,
 	type CheckError,
+	type CheckBudget,
 	type CheckOutcome,
 	evaluateAlert,
+	type LiveSeeding,
+	seedLive,
 } from "@plovent/alerts";
 import {
 	WorkflowEntrypoint,
@@ -38,6 +41,7 @@ import {
 	type WorkflowStepConfig,
 } from "cloudflare:workers";
 import type { AlertCheckContext, AlertEvent, RecordedCheck } from "./alerts.ts";
+import type { LiveSeedContext } from "./live.ts";
 import { type LibraryDO, objectLibrary } from "./object.ts";
 
 /** What the alarm starts a check with. */
@@ -46,6 +50,8 @@ export interface AlertCheckParams {
 	alertId: string;
 	/** When it was due, epoch ms. */
 	due: number;
+	/** A live alert's reading of the table (API.md §5.29, "Live alerts"), rather than an insight alert's check. */
+	live?: boolean;
 }
 
 /** What a check needs of its deployment: its project's questions answered, its events sent. */
@@ -113,6 +119,58 @@ const notifyStep = (realTime: boolean): WorkflowStepConfig =>
 const failureOf = (error: unknown): CheckError => ({
 	message: error instanceof Error ? error.message : String(error),
 });
+
+/** The library object, as a live alert's reading of the table asks it. */
+export interface LiveSeedObject {
+	liveSeedContext(
+		alertId: string,
+		now: number,
+	): Promise<(LiveSeedContext & { budget: CheckBudget }) | null>;
+	recordLiveSeed(
+		alertId: string,
+		observingSince: number,
+		seeding: LiveSeeding,
+		now: number,
+	): Promise<unknown>;
+}
+
+/**
+ * A live alert's reading of the table (API.md §5.29): its alert read back,
+ * then the table asked as a check asks, held to the same daily budget, and
+ * what it said written in the same step, so a first-seen alert's values,
+ * 10,001 at most, never pass through a step's kept result. A refusal is
+ * written as one; a failure tried as an insight alert's evaluation is, then
+ * written as the alert's error.
+ */
+export async function runLiveSeed(
+	steps: CheckSteps,
+	object: LiveSeedObject,
+	kit: Pick<AlertCheckKit, "ask" | "askSql">,
+	params: { alertId: string },
+	now: () => number = Date.now,
+): Promise<void> {
+	const { alertId } = params;
+	const context = await steps.do("prepare", PREPARE, () => object.liveSeedContext(alertId, now()));
+	if (!context) return;
+	const { alert, budget } = context;
+	try {
+		await steps.do("read", evaluateStep(false), async () => {
+			const seeding = await seedLive(alert, kit, { budget }, now());
+			await object.recordLiveSeed(alertId, alert.observing_since, seeding, now());
+			return "error" in seeding ? "refused" : "read";
+		});
+	} catch (error) {
+		await steps.do("record failure", PREPARE, async () => {
+			await object.recordLiveSeed(
+				alertId,
+				alert.observing_since,
+				{ error: failureOf(error).message, read_bytes: 0 },
+				now(),
+			);
+			return "failed";
+		});
+	}
+}
 
 /** One check, start to end: the steps above, over the object and the deployment given. */
 export async function runAlertCheck(
@@ -199,6 +257,11 @@ export function alertCheckWorkflow<Env extends AlertCheckEnv>(
 			const steps: CheckSteps = {
 				do: (name, config, run) => step.do(name, config, run as never) as never,
 			};
+			if (event.payload.live) {
+				const library = objectLibrary(LIBRARY, project);
+				await runLiveSeed(steps, library, kit(this.env, project), { alertId });
+				return;
+			}
 			await runAlertCheck(
 				steps,
 				alertCheckObject(objectLibrary(LIBRARY, project)),

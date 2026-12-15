@@ -362,6 +362,18 @@ export const LiveAlertReading = v.object({
 	),
 	first_seen_values: v.optional(describe(v.number(), "A first-seen alert's: the values it knows")),
 	halted: describe(v.nullable(v.string()), "Why it no longer judges, where it does not"),
+	read_at: v.optional(
+		describe(
+			v.nullable(Instant),
+			"A first-seen alert's or a stop's: when it last read the committed table",
+		),
+	),
+	read_error: v.optional(
+		describe(v.nullable(v.string()), "Why its last reading of the committed table failed"),
+	),
+	expected: v.optional(
+		describe(v.number(), "A stop's: the events its window expects now, from the last 7 days"),
+	),
 	minutes: describe(
 		v.array(
 			v.object({
@@ -466,6 +478,8 @@ export const Alert = v.object({
 				condition: v.record(v.string(), v.unknown()),
 				first_seen_values: v.optional(v.number()),
 				halted: v.nullable(v.string()),
+				read_at: v.optional(v.nullable(v.string())),
+				read_error: v.optional(v.nullable(v.string())),
 			}),
 			"A live alert's event, filters and condition",
 		),

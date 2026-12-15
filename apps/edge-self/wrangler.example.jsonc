@@ -743,7 +743,8 @@
       "class_name": "FindingsDigestWorkflow",
     },
     // Insight alerts (API.md §5.29): each check a Workflow instance, started
-    // by the project's LibraryDO, whose alarm is the alerts' schedule. The
+    // by the project's LibraryDO, whose alarm is the alerts' schedule; so is
+    // each live alert's daily reading of the committed table. The
     // caps are deployment settings: ALERTS_MAX (200),
     // REAL_TIME_ALERTS_MAX (10) and LIVE_ALERTS_MAX (25) in `vars`.
     {

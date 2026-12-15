@@ -23,6 +23,7 @@ import {
 	decideFiringEpisode,
 	evaluateLifecycleCheck,
 	evaluateLifecycleFailure,
+	expectedIn,
 	firstSeenText,
 	type LifecycleCheck,
 	type LiveBucket,
@@ -35,6 +36,10 @@ import {
 	LIVE_ALERT_RESOLVED,
 	LIVE_INTERVAL,
 	LIVE_NOTICES_PER_HOUR,
+	LIVE_SEED_EVERY_MS,
+	LIVE_SEED_RETRY_MS,
+	type LiveSeeding,
+	type LiveSeedTarget,
 	livePolicy,
 	liveSnapshot,
 	MAX_FIRST_SEEN_VALUES,
@@ -44,10 +49,12 @@ import {
 	nextTellable,
 	PERSONAL_TAGS,
 	quietAt,
+	seedsFromTable,
 	type ScheduleRestriction,
 	SPIKE_BUCKET_MINUTES,
 	SPIKE_BUCKETS,
 	spikeOf,
+	STOP_MIN_EXPECTED,
 	visitorsIn,
 	windowStart,
 } from "@plovent/alerts";
@@ -332,6 +339,26 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 /** The minutes a live alert keeps: two hours. */
 export const LIVE_MINUTES_KEPT = 120;
+/** The hours a live alert keeps, for the drift check: two days. */
+export const LIVE_HOURS_KEPT = 48;
+/** How long an event counted is remembered, so a retry of its batch counts nothing: two hours. */
+export const LIVE_SEEN_KEPT_MS = 2 * 60 * 60_000;
+/** The most events remembered, the newest. */
+export const LIVE_SEEN_MOST = 50_000;
+/** How long what an alert told is kept: a week. */
+export const LIVE_NOTICES_KEPT_MS = 7 * 24 * 60 * 60_000;
+
+/** A reading of the table the alarm starts: the alert, the Workflow instance's id, and when it was due. */
+export interface LiveSeedStart {
+	alertId: string;
+	instance: string;
+	due: number;
+}
+
+/** What a reading of the table needs of its alert: what it reads for, and which watching it is for. */
+export interface LiveSeedContext {
+	alert: LiveSeedTarget & { id: string; observing_since: number };
+}
 
 interface LiveRow extends Record<string, SqlStorageValue> {
 	id: string;
@@ -816,12 +843,21 @@ export class LiveAlertBook {
 
 	/**
 	 * When the alarm should next wake for live alerts: a minute on while
-	 * publishing has failed; when the soonest notice not yet sent is due.
-	 * Null for nothing.
+	 * publishing has failed; the next minute while one is judged by the
+	 * minute (a stop, or a firing that may end as its window slides); when
+	 * the soonest notice not yet sent is due; when an alert's reading of the
+	 * table is, where readings can be started (`seeding`); and an hour on
+	 * while anything is kept, to prune it. Null for nothing.
 	 */
-	nextAlarm(now: number): number | null {
+	nextAlarm(now: number, seeding = false): number | null {
 		const times: number[] = [];
 		if (this.unpublished()) times.push(now + MINUTE_MS);
+		if (this.byTheMinute().length > 0) times.push(minuteOf(now) + MINUTE_MS);
+		if (seeding) {
+			const seed = this.nextSeed(now);
+			if (seed !== null) times.push(seed);
+		}
+		if (this.keeps()) times.push(now + HOUR_MS);
 		const due = this.sql
 			.exec<{ at: number | null }>(
 				"SELECT min(next_at) AS at FROM live_notices WHERE sent_at IS NULL AND next_at IS NOT NULL",
@@ -960,8 +996,8 @@ export class LiveAlertBook {
 	): { notices: LiveNotice[]; halted: boolean } {
 		const condition = alert.condition;
 		if (condition.kind === "first_seen") return this.judgeFirsts(alert, values, clock);
-		// A stop is judged by the alarm, every minute: an event arriving ends none.
-		if (condition.kind === "stopped") return { notices: [], halted: false };
+		// A stop is judged by the alarm, every minute; an event arriving ends one at once.
+		if (condition.kind === "stopped" && !isFiring(alert)) return { notices: [], halted: false };
 		return { notices: this.judge(alert, clock), halted: false };
 	}
 
@@ -1012,6 +1048,25 @@ export class LiveAlertBook {
 					message: `${reading.current.toLocaleString("en-US")} ${alert.event} events in the current 5 minutes, over ${condition.multiplier} times the hour before's mean of ${mean.toLocaleString("en-US")}.`,
 				};
 				resolvedText = `${reading.current.toLocaleString("en-US")} ${alert.event} events in the current 5 minutes, against the hour before's mean of ${mean.toLocaleString("en-US")}.`;
+			}
+		} else if (condition.kind === "stopped") {
+			const window = condition.window_minutes;
+			value = countIn(this.bucketsFrom(alert.id, windowStart(now, window)), now, window);
+			const expected = alert.expected === null ? null : expectedIn(alert.expected, now, window);
+			// Watched for its whole window, its expected rate read, and a window that expects enough.
+			const watched = now - alert.observing_since >= window * MINUTE_MS;
+			if (!watched || expected === null || (value === 0 && expected < STOP_MIN_EXPECTED)) {
+				check = { threshold_breached: false, is_inconclusive: true };
+			} else {
+				check = { threshold_breached: value === 0 };
+				const about = Math.round(expected * 10) / 10;
+				properties = {
+					value,
+					expected: about,
+					window_minutes: window,
+					message: `No ${alert.event} events in the last ${window} minutes, where the last 7 days expect about ${about.toLocaleString("en-US")} in that time.`,
+				};
+				resolvedText = `${countText(alert.event, { kind: "count", window_minutes: window, above: 1, of: "events" }, value)} again.`;
 			}
 		} else {
 			return [];
@@ -1110,28 +1165,7 @@ export class LiveAlertBook {
 		const known = this.firstSeenCount(alert) ?? 0;
 		let next: StoredLiveAlert = { ...alert, last_value: known, last_judged_at: now };
 		const notices: LiveNotice[] = [];
-		if (known > MAX_FIRST_SEEN_VALUES) {
-			const halted = `\`${alert.condition.property}\` has more than ${MAX_FIRST_SEEN_VALUES.toLocaleString("en-US")} values, so a new one is not news: watch a property with fewer, or filter the event to fewer.`;
-			const outcome = evaluateLifecycleFailure(next, { error_message: halted }, livePolicy(next));
-			next = {
-				...next,
-				halted,
-				state: outcome.new_state as LiveState,
-				consecutive_failures: outcome.consecutive_failures,
-			};
-			if (outcome.notification === "error") {
-				const told = this.tell(
-					next,
-					"errored",
-					LIVE_ALERT_ERRORED,
-					{ error_message: halted },
-					clock,
-				);
-				if (told) notices.push(told);
-			}
-			this.put(next);
-			return { notices, halted: true };
-		}
+		if (known > MAX_FIRST_SEEN_VALUES) return { notices: this.halt(next, clock), halted: true };
 		const snoozed = alert.snoozed_until !== null && alert.snoozed_until > now;
 		if (fresh.length > 0 && alert.seeded_at !== null && !snoozed) {
 			const told = this.tell(
@@ -1153,6 +1187,39 @@ export class LiveAlertBook {
 		}
 		this.put(next);
 		return { notices, halted: false };
+	}
+
+	/**
+	 * A first-seen alert whose property has more values than a set keeps:
+	 * it stops judging, errored, says why once, and is no longer matched.
+	 */
+	private halt(alert: StoredLiveAlert, clock: LiveClock): LiveNotice[] {
+		if (alert.condition.kind !== "first_seen") return [];
+		const halted = `\`${alert.condition.property}\` has more than ${MAX_FIRST_SEEN_VALUES.toLocaleString("en-US")} values, so a new one is not news: watch a property with fewer, or filter the event to fewer.`;
+		return this.fail({ ...alert, halted }, halted, clock);
+	}
+
+	/** A failure as the lifecycle takes it, the alert written errored, and its notice where the streak starts. */
+	private fail(alert: StoredLiveAlert, message: string, clock: LiveClock): LiveNotice[] {
+		const outcome = evaluateLifecycleFailure(alert, { error_message: message }, livePolicy(alert));
+		const next: StoredLiveAlert = {
+			...alert,
+			state: outcome.new_state as LiveState,
+			consecutive_failures: outcome.consecutive_failures,
+		};
+		const notices: LiveNotice[] = [];
+		if (outcome.notification === "error") {
+			const told = this.tell(
+				next,
+				"errored",
+				LIVE_ALERT_ERRORED,
+				{ error_message: message },
+				clock,
+			);
+			if (told) notices.push(told);
+		}
+		this.put(next);
+		return notices;
 	}
 
 	/** What quiet hours and weekends read of an alert. */
@@ -1319,6 +1386,224 @@ export class LiveAlertBook {
 		return sent;
 	}
 
+	// ---- The minute alarm, readings of the table, upkeep (API.md §5.29) ------------
+
+	/** Enabled alerts still judging. */
+	private judging(): StoredLiveAlert[] {
+		return this.sql
+			.exec<LiveRow>("SELECT * FROM live_alerts WHERE enabled = 1 AND halted IS NULL ORDER BY id")
+			.toArray()
+			.map(liveAlertOf);
+	}
+
+	/**
+	 * The alerts the alarm judges each minute: a stop with its expected rate
+	 * read, and a count, a spike or a stop that is firing, whose window may
+	 * slide past what made it fire.
+	 */
+	private byTheMinute(): StoredLiveAlert[] {
+		return this.judging().filter((alert) =>
+			alert.condition.kind === "stopped"
+				? alert.expected !== null || isFiring(alert)
+				: alert.condition.kind !== "first_seen" && isFiring(alert),
+		);
+	}
+
+	/**
+	 * The minute's judging, on the alarm: each alert `byTheMinute` names
+	 * judged at `clock.now`. What it tells is due at once, the alarm's to
+	 * send, no Worker having asked.
+	 */
+	judgeMinute(clock: LiveClock): LiveNotice[] {
+		return this.transact(() => {
+			const notices: LiveNotice[] = [];
+			for (const alert of this.byTheMinute()) notices.push(...this.judge(alert, clock));
+			this.dueNow(notices, clock.now);
+			return notices;
+		});
+	}
+
+	/** Notices no Worker will send, due now for the alarm's drain. */
+	private dueNow(notices: readonly LiveNotice[], now: number): void {
+		for (const notice of notices)
+			this.sql.exec("UPDATE live_notices SET next_at = ? WHERE id = ?", now, notice.id);
+	}
+
+	/** Whether anything is kept that upkeep prunes. */
+	private keeps(): boolean {
+		return (
+			this.sql
+				.exec(
+					`SELECT 1 AS one WHERE EXISTS (SELECT 1 FROM live_alerts) OR EXISTS (SELECT 1 FROM live_seen)
+					 OR EXISTS (SELECT 1 FROM live_notices)`,
+				)
+				.toArray().length > 0
+		);
+	}
+
+	/**
+	 * What is past keeping, pruned: minutes past 120, hours past 48, events
+	 * counted more than two hours ago or past the newest 50,000, and notices
+	 * past a week, sent or not.
+	 */
+	upkeep(now: number): void {
+		this.transact(() => {
+			this.sql.exec(
+				"DELETE FROM live_buckets WHERE minute < ?",
+				minuteOf(now) - (LIVE_MINUTES_KEPT - 1) * MINUTE_MS,
+			);
+			this.sql.exec(
+				"DELETE FROM live_hours WHERE hour < ?",
+				Math.floor(now / HOUR_MS) * HOUR_MS - (LIVE_HOURS_KEPT - 1) * HOUR_MS,
+			);
+			this.sql.exec("DELETE FROM live_seen WHERE at < ?", now - LIVE_SEEN_KEPT_MS);
+			const newest = this.sql
+				.exec<{ at: number }>(
+					"SELECT at FROM live_seen ORDER BY at DESC LIMIT 1 OFFSET ?",
+					LIVE_SEEN_MOST - 1,
+				)
+				.toArray()[0];
+			if (newest) this.sql.exec("DELETE FROM live_seen WHERE at < ?", newest.at);
+			this.sql.exec("DELETE FROM live_notices WHERE at < ?", now - LIVE_NOTICES_KEPT_MS);
+		});
+	}
+
+	/** When an alert's reading of the table was started and has not reported back: its job's time. */
+	private seedStarted(id: string): number | null {
+		return (
+			this.sql
+				.exec<{ at: number }>("SELECT at FROM alert_jobs WHERE name = ?", `live_seed:${id}`)
+				.toArray()[0]?.at ?? null
+		);
+	}
+
+	/**
+	 * When an alert next reads the table: at once where it never has (made,
+	 * enabled, its condition changed), a day after it last did, and an hour
+	 * after a reading was started that failed or never reported back.
+	 */
+	private seedDue(alert: StoredLiveAlert): number | null {
+		if (!seedsFromTable(alert.condition)) return null;
+		const started = this.seedStarted(alert.id);
+		const due = alert.seeded_at === null ? 0 : alert.seeded_at + LIVE_SEED_EVERY_MS;
+		return Math.max(due, started === null ? 0 : started + LIVE_SEED_RETRY_MS);
+	}
+
+	private nextSeed(now: number): number | null {
+		let next: number | null = null;
+		for (const alert of this.judging()) {
+			const due = this.seedDue(alert);
+			if (due !== null) next = Math.min(next ?? Number.POSITIVE_INFINITY, Math.max(due, now));
+		}
+		return next;
+	}
+
+	/**
+	 * The readings of the table due now, each marked started so the next
+	 * alarm starts none of them again within the hour: one an alert, the
+	 * Workflow instance's id its own. None where readings cannot be started.
+	 */
+	prepareSeeds(now: number, bound: boolean): LiveSeedStart[] {
+		if (!bound) return [];
+		return this.transact(() => {
+			const starts: LiveSeedStart[] = [];
+			for (const alert of this.judging()) {
+				const due = this.seedDue(alert);
+				if (due === null || due > now) continue;
+				this.sql.exec(
+					"INSERT INTO alert_jobs (name, at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at",
+					`live_seed:${alert.id}`,
+					now,
+				);
+				starts.push({ alertId: alert.id, instance: `live-${alert.id}-${now}`, due });
+			}
+			return starts;
+		});
+	}
+
+	/** A reading its Workflow would not start, tried again a minute on. */
+	seedNotStarted(id: string, now: number): void {
+		this.sql.exec(
+			"UPDATE alert_jobs SET at = ? WHERE name = ?",
+			now - LIVE_SEED_RETRY_MS + MINUTE_MS,
+			`live_seed:${id}`,
+		);
+	}
+
+	/** What a reading needs of its alert, or null where it reads nothing now: gone, off, halted. */
+	seedContext(id: string): LiveSeedContext | null {
+		const alert = this.row(id);
+		if (!alert || !alert.enabled || alert.halted !== null || !seedsFromTable(alert.condition))
+			return null;
+		return {
+			alert: {
+				id: alert.id,
+				event: alert.event,
+				filters: alert.filters,
+				condition: alert.condition,
+				observing_since: alert.observing_since,
+			},
+		};
+	}
+
+	/**
+	 * A reading of the table written, where its alert is still the watching
+	 * it was read for: a first-seen alert's values known (halted past what a
+	 * set keeps), a stop's expected rate kept, an alert errored by an earlier
+	 * failure judging again; or its failure, the alert errored and told once,
+	 * tried again in an hour. What it tells is due at once.
+	 */
+	recordSeed(
+		id: string,
+		observingSince: number,
+		seeding: LiveSeeding,
+		clock: LiveClock,
+	): LiveObserved {
+		return this.transact(() => {
+			const { now } = clock;
+			const alert = this.row(id);
+			if (!alert || alert.observing_since !== observingSince || alert.halted !== null)
+				return { notices: [], republish: false };
+			if ("error" in seeding) {
+				const notices = this.fail({ ...alert, seed_error: seeding.error }, seeding.error, clock);
+				this.dueNow(notices, now);
+				return { notices, republish: false };
+			}
+			this.sql.exec("DELETE FROM alert_jobs WHERE name = ?", `live_seed:${id}`);
+			let next: StoredLiveAlert = {
+				...alert,
+				seeded_at: now,
+				seed_error: null,
+				...(alert.state === "errored"
+					? { state: "not_firing" as const, consecutive_failures: 0 }
+					: {}),
+			};
+			const seed = seeding.seed;
+			if (seed.kind === "stopped") {
+				this.put({ ...next, expected: seed.expected });
+				return { notices: [], republish: false };
+			}
+			for (const value of seed.values) {
+				this.sql.exec(
+					`INSERT INTO live_firsts (alert_id, value, first_at, seeded) VALUES (?, ?, ?, 1)
+					 ON CONFLICT (alert_id, value) DO UPDATE SET seeded = 1`,
+					id,
+					value,
+					now,
+				);
+			}
+			const known = this.firstSeenCount(next) ?? 0;
+			next = { ...next, last_value: known };
+			if (seed.more || known > MAX_FIRST_SEEN_VALUES) {
+				const notices = this.halt(next, clock);
+				this.dueNow(notices, now);
+				return { notices, republish: true };
+			}
+			this.put(next);
+			return { notices: [], republish: false };
+		});
+	}
+
 	/** Whether any live alert stands: the alarm has nothing of theirs to do otherwise. */
 	any(): boolean {
 		return (
@@ -1327,6 +1612,10 @@ export class LiveAlertBook {
 		);
 	}
 }
+
+/** Whether an alert is in a firing: firing, or on its way to resolving. */
+const isFiring = (alert: StoredLiveAlert): boolean =>
+	alert.state === "firing" || alert.state === "pending_resolve";
 
 /** The deployment's live alert settings from its variables. */
 export function liveSettingsOf(env: { LIVE_ALERTS_MAX?: string | number }): LiveSettings {
@@ -1341,6 +1630,7 @@ export type { LiveCondition, LiveDefinition, LiveFilters, LiveSpec } from "@plov
 export {
 	conditionText,
 	DEFAULT_RENOTIFY_MINUTES,
+	expectedIn,
 	LIVE_INTERVAL,
 	liveDestinationFilters,
 	LiveSpecError,

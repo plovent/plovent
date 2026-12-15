@@ -26,6 +26,7 @@ import {
 	LibraryDO,
 	objectLibrary,
 	runAlertCheck,
+	runLiveSeed,
 	type Sql,
 	savepoints,
 } from "@plovent/library";
@@ -255,6 +256,15 @@ export function alertsProject(sql: Sql, options: AlertsProjectOptions = {}) {
 				{ alertId, instance: `alert-${alertId}-${now}` },
 				() => now,
 			);
+			return log;
+		},
+		/**
+		 * A live alert's reading of the table now, as its Workflow runs it
+		 * (API.md §5.29): the steps it ran and failed, in order.
+		 */
+		seedLive: async (alertId: string): Promise<string[]> => {
+			const log: string[] = [];
+			await runLiveSeed(testSteps(log), library, { ask, askSql }, { alertId }, () => now);
 			return log;
 		},
 	};

@@ -5410,13 +5410,14 @@ async function heldToBudget<T>(checking: CheckAsking, work: () => Promise<T>): P
  * (§5.29): its variables' defaults spliced in, its own `LIMIT` asked one row
  * more so the answer says whether every row came (`has_more`, null where it
  * cannot be proven), as the project, no token's hour metered. `probed` is
- * told what the probe read before anything is priced or read.
+ * told what the probe read before anything is priced or read; `limit`, the
+ * rows shown, 100 unless given (a live alert's first-seen values ask more).
  */
 export async function askSavedSql(
 	env: ApiEnv,
 	options: ApiOptions,
 	saved: Record<string, unknown>,
-	checking: CheckAsking & { probed?: (probe: SqlProbe) => void } = {},
+	checking: CheckAsking & { probed?: (probe: SqlProbe) => void; limit?: number } = {},
 ): Promise<unknown> {
 	if (!hasParser()) {
 		throw notConfigured("SQL needs its parser, which this deployment has not been given");
@@ -5431,7 +5432,7 @@ export async function askSavedSql(
 			stored,
 			{
 				values: sqlDefaults(stored, sqlClock(stored, clockOf(a))),
-				limit: PAGE.default,
+				limit: Math.min(checking.limit ?? PAGE.default, PAGE.most),
 				probe: true,
 				...(checking.probed ? { probed: checking.probed } : {}),
 				dry_run: checking.dry_run,

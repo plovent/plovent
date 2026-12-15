@@ -216,11 +216,11 @@ describe("publishing that fails (§5.29)", () => {
 		fail(false);
 		await object.alarm();
 		expect(published.at(-1)).toHaveLength(1);
-		// Published, nothing more is due for live alerts.
-		const before = alarms.length;
+		// Published, nothing more is due for live alerts but their upkeep, an hour on.
+		const at = Date.now();
 		await object.alarm();
 		expect(published).toHaveLength(1);
-		expect(alarms.length).toBe(before);
+		expect(alarms.at(-1)).toBeGreaterThanOrEqual(at + 60 * MINUTE);
 	});
 });
 
@@ -534,5 +534,286 @@ describe("a live alert's notices (§5.29)", () => {
 		expect(queued.map((message) => message.event.properties.message)).toEqual([
 			"2 more notices from this alert were held: a project's live alerts tell 60 an hour at most.",
 		]);
+	});
+});
+
+/** The alarm run as if at `at`. */
+async function alarmAt(object: LibraryDO, at: number): Promise<void> {
+	vi.useFakeTimers({ now: at, toFake: ["Date"] });
+	try {
+		await object.alarm();
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
+/** Every UTC hour expecting `perMinute` events a minute. */
+const flat = (perMinute: number) => Array.from({ length: 24 }, () => perMinute);
+
+describe("a live alert's reading of the table (§5.29)", () => {
+	it("is started by the alarm as an alert check's Workflow, once, and again an hour on where it never reported back", async () => {
+		const started: Array<{ id: string; params: Record<string, unknown> }> = [];
+		const { library, object, alarms } = setup({
+			ALERT_CHECKS: {
+				create: async (instance: { id: string; params: Record<string, unknown> }) => {
+					started.push(instance);
+					return { id: instance.id };
+				},
+			},
+		});
+		const at = Date.now();
+		const id = await made(library, {
+			now: at,
+			condition: { kind: "first_seen", property: "utm_source", property_type: "event" },
+		});
+		// A count reads nothing of the table.
+		await made(library, { now: at + 1 });
+		expect(alarms.at(-1)).toBeLessThanOrEqual(at + 1);
+		await alarmAt(object, at + 10);
+		await alarmAt(object, at + MINUTE);
+		expect(started).toEqual([
+			{
+				id: `live-${id}-${at + 10}`,
+				params: { project: "test", alertId: id, due: 0, live: true },
+			},
+		]);
+		await alarmAt(object, at + 10 + 60 * MINUTE);
+		expect(started).toHaveLength(2);
+	});
+
+	it("knows a first-seen alert's values, tells only new ones after, and reads again a day on", async () => {
+		const { library, object } = setup({ ALERT_CHECKS: { create: async () => ({}) } });
+		const at = Date.now();
+		const id = await made(library, {
+			now: at,
+			condition: { kind: "first_seen", property: "utm_source", property_type: "event" },
+		});
+		const context = await library.liveSeedContext(id, at);
+		expect(context?.alert).toMatchObject({ id, event: "checkout", observing_since: at });
+		expect(context?.budget).toMatchObject({ spent: 0 });
+		await library.recordLiveSeed(
+			id,
+			at,
+			{ seed: { kind: "first_seen", values: ["news", "ads"], more: false }, read_bytes: 4096 },
+			at + 5,
+		);
+		expect((await library.liveSeedContext(id, at + 6))?.budget.spent).toBe(4096);
+		const notices = await library.observeLive(
+			[
+				{
+					alert_id: id,
+					events: [
+						{ uuid: "a", at: at + 10, visitor: null, value: "news" },
+						{ uuid: "b", at: at + 10, visitor: null, value: "social" },
+					],
+					more: 0,
+				},
+			],
+			at + 10,
+		);
+		expect(notices.map((notice) => notice.event.properties.values)).toEqual([["social"]]);
+		const read = (await library.liveAlert(id))?.alert;
+		expect(read).toMatchObject({ seeded_at: at + 5, seed_error: null });
+		// Read a day on, not before.
+		const started: string[] = [];
+		(object as unknown as { env: Record<string, unknown> }).env.ALERT_CHECKS = {
+			create: async (instance: { id: string }) => {
+				started.push(instance.id);
+			},
+		};
+		await alarmAt(object, at + 23 * 60 * MINUTE);
+		expect(started).toEqual([]);
+		await alarmAt(object, at + 24 * 60 * MINUTE + 5);
+		expect(started).toHaveLength(1);
+	});
+
+	it("writes nothing for an alert started over since it was read", async () => {
+		const { library } = setup();
+		const id = await made(library, {
+			condition: { kind: "first_seen", property: "utm_source", property_type: "event" },
+		});
+		await library.updateLiveAlert(id, {
+			by: "tok_1",
+			now: NOW + MINUTE,
+			live: {
+				event: "signup",
+				filters: { properties: [] },
+				compiled: COMPILED,
+				condition: { kind: "first_seen", property: "utm_source", property_type: "event" },
+			},
+		});
+		await library.recordLiveSeed(
+			id,
+			NOW,
+			{ seed: { kind: "first_seen", values: ["news"], more: false }, read_bytes: 0 },
+			NOW + 2 * MINUTE,
+		);
+		expect(await library.liveAlert(id)).toMatchObject({
+			alert: { seeded_at: null },
+			first_seen_count: 0,
+		});
+	});
+
+	it("stops a first-seen alert whose property has more values than a set keeps", async () => {
+		const { library, published } = setup();
+		const id = await made(library, {
+			condition: { kind: "first_seen", property: "path", property_type: "event" },
+		});
+		await library.recordLiveSeed(
+			id,
+			NOW,
+			{ seed: { kind: "first_seen", values: ["/a"], more: true }, read_bytes: 0 },
+			NOW + 1,
+		);
+		const read = (await library.liveAlert(id))?.alert;
+		expect(read).toMatchObject({ state: "errored" });
+		expect(read?.halted).toMatch(/more than 10,000 values/);
+		expect(published.at(-1)).toEqual([]);
+	});
+
+	it("errs on a failed reading, told once, and judges again once one succeeds", async () => {
+		const { library, sql } = setup();
+		const id = await made(library, {
+			condition: { kind: "stopped", window_minutes: 15 },
+		});
+		for (const at of [NOW + 1, NOW + 60 * MINUTE]) {
+			await library.recordLiveSeed(id, NOW, { error: "Over the daily budget", read_bytes: 0 }, at);
+		}
+		const told = sql
+			.exec<{ kind: string; next_at: number }>("SELECT kind, next_at FROM live_notices")
+			.toArray();
+		// Told once, due at once: no Worker sends it.
+		expect(told).toEqual([{ kind: "errored", next_at: NOW + 1 }]);
+		expect((await library.liveAlert(id))?.alert).toMatchObject({
+			state: "errored",
+			seed_error: "Over the daily budget",
+		});
+		await library.recordLiveSeed(
+			id,
+			NOW,
+			{ seed: { kind: "stopped", expected: flat(1) }, read_bytes: 0 },
+			NOW + 2 * 60 * MINUTE,
+		);
+		expect((await library.liveAlert(id))?.alert).toMatchObject({
+			state: "not_firing",
+			seed_error: null,
+			expected: flat(1),
+		});
+	});
+});
+
+describe("the minute alarm (§5.29)", () => {
+	it("fires a stop where its window expects enough and saw nothing, and resolves it as events come", async () => {
+		const { library, object, queued } = setup();
+		const at = Date.now();
+		const id = await made(library, {
+			now: at,
+			condition: { kind: "stopped", window_minutes: 15 },
+		});
+		await library.recordLiveSeed(
+			id,
+			at,
+			{ seed: { kind: "stopped", expected: flat(1) }, read_bytes: 0 },
+			at,
+		);
+		// Not yet watched for its whole window: no verdict.
+		await alarmAt(object, at + 10 * MINUTE);
+		expect((await library.liveAlert(id))?.alert.state).toBe("not_firing");
+		const later = at + 16 * MINUTE;
+		await alarmAt(object, later);
+		expect((await library.liveAlert(id))?.alert.state).toBe("firing");
+		expect(queued.map((message) => message.event.event)).toEqual(["$live_alert_firing"]);
+		expect(queued[0]?.event.properties).toMatchObject({
+			value: 0,
+			expected: 15,
+			window_minutes: 15,
+			message:
+				"No checkout events in the last 15 minutes, where the last 7 days expect about 15 in that time.",
+		});
+		// An event arriving ends the stop at once.
+		const notices = await library.observeLive([matched(id, 1, later + 1_000)], later + 1_000);
+		expect(notices.map((notice) => notice.event.event)).toEqual(["$live_alert_resolved"]);
+	});
+
+	it("leaves a stop alone where its window expects fewer than 3", async () => {
+		const { library, object } = setup();
+		const at = Date.now();
+		const id = await made(library, {
+			now: at,
+			condition: { kind: "stopped", window_minutes: 15 },
+		});
+		await library.recordLiveSeed(
+			id,
+			at,
+			{ seed: { kind: "stopped", expected: flat(0.1) }, read_bytes: 0 },
+			at,
+		);
+		await alarmAt(object, at + 20 * MINUTE);
+		expect((await library.liveAlert(id))?.alert).toMatchObject({
+			state: "not_firing",
+			last_judged_at: null,
+		});
+	});
+
+	it("resolves a firing count once its window slides past what fired it, and wakes each minute while it fires", async () => {
+		const { library, object, alarms, queued } = setup();
+		const at = Date.now();
+		const id = await made(library, {
+			now: at,
+			condition: { kind: "count", window_minutes: 2, above: 2, of: "events" },
+		});
+		const notices = await library.observeLive([matched(id, 2, at + 10)], at + 10);
+		await library.liveNoticesSent(
+			notices.map((notice) => notice.id),
+			at + 10,
+		);
+		expect(alarms.at(-1)).toBe(Math.floor((at + 10) / MINUTE) * MINUTE + MINUTE);
+		await alarmAt(object, at + 3 * MINUTE);
+		expect((await library.liveAlert(id))?.alert.state).toBe("not_firing");
+		expect(queued.map((message) => message.event.event)).toEqual(["$live_alert_resolved"]);
+	});
+});
+
+describe("upkeep (§5.29)", () => {
+	it("prunes minutes past 120, hours past 48, events counted past 2 hours, and notices past a week", async () => {
+		const { library, object, sql } = setup();
+		const at = Date.now();
+		const id = await made(library, { now: at - 3 * 24 * 60 * MINUTE });
+		const minute = Math.floor(at / MINUTE) * MINUTE;
+		const hour = Math.floor(at / (60 * MINUTE)) * 60 * MINUTE;
+		for (const [m, n] of [
+			[minute - 130 * MINUTE, 1],
+			[minute - 60 * MINUTE, 2],
+		])
+			sql.exec("INSERT INTO live_buckets (alert_id, minute, count) VALUES (?, ?, ?)", id, m, n);
+		for (const h of [hour - 50 * 60 * MINUTE, hour - 2 * 60 * MINUTE])
+			sql.exec("INSERT INTO live_hours (alert_id, hour, count) VALUES (?, ?, 1)", id, h);
+		sql.exec(
+			"INSERT INTO live_seen (uuid, at) VALUES ('old', ?), ('new', ?)",
+			at - 3 * 60 * MINUTE,
+			at,
+		);
+		sql.exec(
+			"INSERT INTO live_notices (id, alert_id, kind, event, at, sent_at) VALUES ('n1', ?, 'firing', '{}', ?, ?), ('n2', ?, 'firing', '{}', ?, ?)",
+			id,
+			at - 8 * 24 * 60 * MINUTE,
+			at - 8 * 24 * 60 * MINUTE,
+			id,
+			at - MINUTE,
+			at - MINUTE,
+		);
+		await alarmAt(object, at);
+		const counts = (table: string) =>
+			sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).toArray()[0]?.n;
+		expect(counts("live_buckets")).toBe(1);
+		expect(counts("live_hours")).toBe(1);
+		expect(sql.exec<{ uuid: string }>("SELECT uuid FROM live_seen").toArray()).toEqual([
+			{ uuid: "new" },
+		]);
+		expect(sql.exec<{ id: string }>("SELECT id FROM live_notices").toArray()).toEqual([
+			{ id: "n2" },
+		]);
+		// Kept, it is pruned again within the hour.
+		expect(await library.liveAlert(id)).not.toBeNull();
 	});
 });

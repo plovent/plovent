@@ -576,8 +576,10 @@ export interface Env {
 	 * Insight alerts (API.md §5.29), kept in `LIBRARY`, whose alarm is their
 	 * schedule: each check a Workflow instance, asking its insight's question
 	 * through R2 SQL as the project, and telling the project's internal
-	 * destinations through `DESTINATIONS_QUEUE`. Without it, alerts are kept
-	 * and never checked, and `GET /v0` says `alerts: false`.
+	 * destinations through `DESTINATIONS_QUEUE`; and a live alert's daily
+	 * reading of the committed table. Without it, alerts are kept and never
+	 * checked, live alerts never read the table, and `GET /v0` says
+	 * `alerts: false`.
 	 */
 	ALERT_CHECKS?: Workflow<AlertCheckParams>;
 	/** The most alerts a project keeps: 200 unless set. */
