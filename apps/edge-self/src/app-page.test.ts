@@ -554,6 +554,40 @@ describe("the app's token for changes", () => {
 		}
 	});
 
+	it("is taken on error tracking's channels, threshold and spikes, never on another hog function (§5.22)", () => {
+		const FN = "0193a0a0-0000-7000-8000-000000000001";
+		for (const [method, path] of [
+			["POST", "/v0/error_tracking/destinations"],
+			["PATCH", `/v0/error_tracking/destinations/${FN}`],
+			["DELETE", `/v0/error_tracking/destinations/${FN}`],
+			["POST", `/v0/error_tracking/destinations/${FN}/test`],
+			["PATCH", "/v0/error_tracking/threshold_config"],
+			["PATCH", "/v0/error_tracking/spike_detection_config"],
+		] as const) {
+			expect(forAppChange(method, path), `${method} ${path}`).toBe(true);
+		}
+		for (const [method, path] of [
+			["POST", "/v0/hog_functions"],
+			["PATCH", `/v0/hog_functions/${FN}`],
+			["POST", `/v0/hog_functions/${FN}/invocations`],
+			["PATCH", "/v0/error_tracking/destinations/not-an-id"],
+			["POST", `/v0/error_tracking/destinations/${FN}`],
+			["POST", `/v0/error_tracking/destinations/${FN}/logs`],
+			["GET", `/v0/error_tracking/destinations/${FN}/test`],
+		] as const) {
+			expect(forAppChange(method, path), `${method} ${path}`).toBe(false);
+		}
+		for (const path of [
+			"/v0/error_tracking/destinations",
+			"/v0/error_tracking/threshold_config",
+			"/v0/error_tracking/spike_detection_config",
+		]) {
+			expect(forApp("GET", path), path).toBe(true);
+		}
+		expect(forApp("GET", "/v0/hog_functions")).toBe(false);
+		expect(forApp("GET", `/v0/error_tracking/destinations/${FN}`)).toBe(false);
+	});
+
 	it("is taken on cohorts, a static one's people and erasing a person, carrying those writes", async () => {
 		for (const [method, path] of [
 			["POST", "/v0/cohorts"],

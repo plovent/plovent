@@ -151,6 +151,14 @@ import {
 	thresholdConfigJson,
 } from "./issuelifecycle.ts";
 import {
+	createErrorDestination,
+	deleteErrorDestination,
+	type ErrorDestinationsContext,
+	listErrorDestinations,
+	testErrorDestination,
+	updateErrorDestination,
+} from "./errordestinations.ts";
+import {
 	ApiError,
 	catalogBusy,
 	conflict,
@@ -3995,6 +4003,30 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		}
 		return json(thresholdConfigJson(await store.updateThresholdConfig(change)));
 	},
+	listErrorDestinations: async (a) => json(await listErrorDestinations(errorDestinationsOf(a))),
+	createErrorDestination: async (a) => {
+		const made = await createErrorDestination(
+			{ ...errorDestinationsOf(a), review: destinationReview(a) },
+			await readBody(a.request),
+		);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(made, 201);
+	},
+	updateErrorDestination: async (a) => {
+		const changed = await updateErrorDestination(
+			{ ...errorDestinationsOf(a), review: destinationReview(a) },
+			a.id,
+			await readBody(a.request),
+		);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(changed);
+	},
+	deleteErrorDestination: async (a) => {
+		await deleteErrorDestination(errorDestinationsOf(a), a.id);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	testErrorDestination: async (a) => json(await testErrorDestination(errorDestinationsOf(a), a.id)),
 	cloudflareConnection: (a) =>
 		getCloudflareConnection(
 			issuesOf(a.options.issues),
@@ -5569,6 +5601,18 @@ function alertDestinationsOf(a: Asked, holds: (scope: Scope) => boolean): AlertD
 		by: a.caller.id,
 		now: a.now(),
 		holds,
+	};
+}
+
+/** What error tracking's channels are read and written with: the flags and destinations objects, and who asks. */
+function errorDestinationsOf(a: Asked): ErrorDestinationsContext {
+	return {
+		flags: a.options.flags,
+		destinations: a.options.destinations,
+		by: a.caller.id,
+		now: a.now(),
+		project: projectOf(a.env),
+		siteUrl: siteUrlOf(a),
 	};
 }
 

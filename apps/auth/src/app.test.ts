@@ -879,6 +879,49 @@ describe("the app's changes", () => {
 		);
 	});
 
+	it("make, change, test and delete error tracking's channels, and change its threshold and spikes", async () => {
+		const { go } = await signedIn(["error_tracking:write", "hog_function:write"], ["shop"]);
+		const FN = "0193a0a0-0000-7000-8000-000000000001";
+		for (const [method, path, body] of [
+			[
+				"POST",
+				"/v0/error_tracking/destinations",
+				{ type: "slack", webhook_url: "https://hooks.slack.com/services/T0/B0/x" },
+			],
+			["PATCH", `/v0/error_tracking/destinations/${FN}`, { enabled: false, name: "Errors" }],
+			["DELETE", `/v0/error_tracking/destinations/${FN}`, {}],
+			["POST", `/v0/error_tracking/destinations/${FN}/test`, {}],
+			["PATCH", "/v0/error_tracking/threshold_config", { occurrences: 10, visitors: 5 }],
+			["PATCH", "/v0/error_tracking/spike_detection_config", { multiplier: 5 }],
+		] as const) {
+			const sent = await go(path, { ...post(body, same), method });
+			expect(sent.status, `${method} ${path}`).toBe(200);
+			const { received } = (await sent.json()) as Echo;
+			expect(received, path).toMatchObject({ method, path });
+			// No read rides on these: only an alert's change carries one.
+			expect(String((await verified(received.token)).scope), path).toBe(
+				"error_tracking:write hog_function:write",
+			);
+		}
+		// A hog function's own fields are the API's alone: the page sends a channel's.
+		const coded = await go(
+			"/v0/error_tracking/destinations",
+			post({ type: "webhook", webhook_url: "https://hooks.example/x", hog: "fetch('x')" }, same),
+		);
+		expect(coded.status).toBe(400);
+		const filtered = await go(`/v0/error_tracking/destinations/${FN}`, {
+			...post({ filters: { events: [{ id: "$pageview" }] } }, same),
+			method: "PATCH",
+		});
+		expect(filtered.status).toBe(400);
+		// Nor any other hog function: the generic routes are not the app's.
+		expect((await go("/v0/hog_functions", post({ name: "x" }, same))).status).toBe(404);
+		expect(
+			(await go(`/v0/hog_functions/${FN}`, { ...post({ enabled: false }, same), method: "PATCH" }))
+				.status,
+		).toBe(404);
+	});
+
 	it("are offered on the page only where the person holds their scope", async () => {
 		const reader = await signedIn(["query:read"]);
 		expect(await (await reader.go("/")).text()).toContain(

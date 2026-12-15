@@ -325,6 +325,10 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"where live issue counts and the table's differed, kept in the issues object",
 	"/v0/error_tracking/threshold_config":
 		"a project's threshold, Plovent's own, kept in the issues object",
+	"/v0/error_tracking/destinations":
+		"where error tracking's notices go: internal destinations, kept in the flags object",
+	"/v0/error_tracking/destinations/{id}": "a channel's change",
+	"/v0/error_tracking/destinations/{id}/test": "a test sent through a channel",
 	"/v0/error_tracking/issues/{id}/diagnosis":
 		"an issue's AI diagnosis, a model's text kept in the issues object",
 	"/v0/error_tracking/diagnosis_config": "a project's diagnosis config, kept in the issues object",

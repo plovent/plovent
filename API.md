@@ -222,6 +222,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `PATCH /v0/error_tracking/diagnosis_config` | `error_tracking:read`; `error_tracking:write` and full access to change | Whether a project's issues are diagnosed, by which provider and model, and how many a day (§5.22) **[built]** |
 | | `GET /v0/error_tracking/incidents` | `error_tracking:read` | The project's incidents, each an issue's run of exceptions from the first after a quiet half hour, newest first (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/threshold_config` | `error_tracking:read`; `error_tracking:write` to change | When an issue says it reached its threshold of occurrences and visitors in a window: Plovent's own, the counterpart of Workers Issues' occurrence-threshold automation (§5.22) **[built]** |
+| | `GET`, `POST /v0/error_tracking/destinations`; `PATCH`, `DELETE …/destinations/{id}`; `POST …/{id}/test` | `hog_function:read`; `hog_function:write` to change or test | The destinations hearing issues' notices, grouped as one channel each choice made, and only those: what the app's Errors tab lists and changes (§5.22) **[built]** |
 | | `GET`, `POST /v0/error_tracking/{kind}_rules`; `PATCH …/reorder`; `GET`, `PATCH`, `DELETE …/{id}`, for `suppression`, `grouping` and `severity` | `error_tracking:read`; `error_tracking:write` to change | The rules ingest applies to exceptions: which to drop, which to group together, and what severity a new issue has **[built]** |
 | | `GET /v0/error_tracking/symbol_sets`; `POST …/bulk_check_upload`, `/bulk_start_upload`, `/bulk_finish_upload`, `/bulk_delete`; `GET`, `PUT`, `PATCH`, `DELETE …/{id}`; `GET …/{id}/download`; and at PostHog's paths for posthog-cli | `error_tracking:read`; `error_tracking:write` to change | Source maps: uploaded with posthog-cli, and those fetched from scripts' URLs **[built]** |
 | | `PUT /v0/error_tracking/symbol_sets/{id}/upload`, `GET …/{id}/file` | the secret in its URL | Where an upload's file goes, and a download's comes from **[built]** |
@@ -5730,6 +5731,40 @@ shard, and only when it reaches the threshold.
   one would go without its exception, `first_party` false, and it is a
   threshold that may start a coding agent. The rest's issue (above) is
   never charged.
+- **Its channels**: `/v0/error_tracking/destinations` lists, makes,
+  changes, tests and deletes the `internal_destination`s that hear the four
+  issue events, and nothing else, so the app can choose where notices go
+  without the generic `/v0/hog_functions` routes. A channel is what one
+  choice made: the Slack, Discord, Microsoft Teams and email templates
+  make one function an event, each with its message, grouped back into
+  one channel by template, where it sends and filters; a webhook or a
+  coding agent's preset (`coding_agent_webhook`, `claude_code_routine`,
+  `devin_session`, `cursor_agent`) is one function hearing them all; a
+  function made otherwise is its own channel, `type: "other"`. `GET`
+  answers each with `id` (its oldest function's), `hog_function_ids`,
+  `name`, `type`, `template_id`, `events`, `enabled`, `status`
+  (`healthy`, `degraded`, `disabled` or `off`) and `webhook_url` as its
+  origin alone, never the secret path, or `email_addresses`; an agent's
+  shows its service's host. `POST` takes `type`, `name`, `events` (all
+  four unless set; an agent never hears `$error_tracking_issue_created`,
+  and hears the three by default, its template's `first_party` filter and
+  delivery limits kept), `webhook_url` or `email_addresses`, or an agent's
+  `inputs` (its template's keys, required ones needed); 20 channels a
+  project at most, and one a place it sends. `PATCH /{id}` changes `name`,
+  `events` (functions made or deleted for the notice templates, filters
+  changed for the rest), `enabled`, where it sends, or an agent's
+  `inputs` (a secret left out kept); `DELETE /{id}` deletes its
+  functions, but a function that also hears other events keeps them;
+  `POST /{id}/test` runs its first function once, for real, on a made-up
+  `[TEST]` issue, and answers `status` and `errors` (409 for a Claude Code
+  routine, Devin or Cursor, which would start a session). `hog_function:read`
+  to list, `hog_function:write` to change; a limited credential's write
+  that would send anew (made on, turned on, an event or a place added, new
+  inputs) asks a person first, its secrets redacted in the request, as
+  `POST /v0/hog_functions` does (§9), and turning one off or renaming it
+  does not. The app's change token reaches these routes and the threshold
+  and spike detection, with their listed fields alone (§9, OAuth, What
+  the app calls).
 - **First party**: whether the exception is the site's own code. True
   where its top in-app frame, the innermost frame its SDK marked in-app,
   was resolved through a symbol set uploaded to this project, named by the
@@ -21162,8 +21197,14 @@ failed has left Access out, so it is not kept.
   added or taken out (`person_ids`, `distinct_ids`), and a person erased
   (`distinct_id`), and since 2026-12-12 a campaign link made, changed or
   archived with `link:write`, and the `links` settings with full access
-  (§5.71): each by its method and path, its body's fields those
-  alone. A cohort's change is held to the project's agent policy as any
+  (§5.71), and since 2026-12-15 error tracking's channels
+  (`/v0/error_tracking/destinations`: read, made with `type`, `name`,
+  `events`, `webhook_url`, `email_addresses` and `inputs`, changed, tested
+  and deleted with `hog_function:write`, never another hog function), its
+  threshold (`enabled`, `occurrences`, `visitors`, `window_minutes`) and
+  spike detection (`threshold`, `multiplier`, `snooze_duration_minutes`),
+  both read as well (§5.22): each by its method and path, its body's
+  fields those alone. A cohort's change is held to the project's agent policy as any
   limited credential's is (§5.45) unless the person's role has full access.
 - **Each person acts on projects** in a deployment of several (§3.2),
   carried in every token as its `projects` claim **[built]**, 2026-10-04:

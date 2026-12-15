@@ -1713,6 +1713,38 @@ export const OPERATIONS = [
 		path: "/v0/error_tracking/threshold_config",
 		needs: "error_tracking:write",
 	},
+	// Plovent's own: where error tracking's notices go, as channels the app's Alerts page lists and
+	// changes; each a group of internal destinations, so the hog functions' scopes (§5.22).
+	{
+		id: "listErrorDestinations",
+		method: "GET",
+		path: "/v0/error_tracking/destinations",
+		needs: "hog_function:read",
+	},
+	{
+		id: "createErrorDestination",
+		method: "POST",
+		path: "/v0/error_tracking/destinations",
+		needs: "hog_function:write",
+	},
+	{
+		id: "updateErrorDestination",
+		method: "PATCH",
+		path: "/v0/error_tracking/destinations/{id}",
+		needs: "hog_function:write",
+	},
+	{
+		id: "deleteErrorDestination",
+		method: "DELETE",
+		path: "/v0/error_tracking/destinations/{id}",
+		needs: "hog_function:write",
+	},
+	{
+		id: "testErrorDestination",
+		method: "POST",
+		path: "/v0/error_tracking/destinations/{id}/test",
+		needs: "hog_function:write",
+	},
 	// A project's link to Cloudflare Workers Issues: its account, token and webhook secret (§5.22).
 	{
 		id: "cloudflareConnection",

@@ -11,6 +11,7 @@
 import { toJsonSchemaDefs } from "@valibot/to-json-schema";
 import { type Needs, OPERATIONS, type OperationId } from "./operations.ts";
 import * as alertSchema from "./alertschema.ts";
+import * as errorDestinationSchema from "./errordestinationschema.ts";
 import * as proposalSchema from "./proposalschema.ts";
 import * as slotEditSchema from "./sloteditschema.ts";
 import * as pageSchema from "./pageschema.ts";
@@ -475,6 +476,11 @@ const COMPONENTS = {
 	AlertDestinationCreated: alertSchema.AlertDestinationCreated,
 	AlertDestinationList: alertSchema.AlertDestinationList,
 	AlertDestinationDelete: alertSchema.AlertDestinationDelete,
+	ErrorDestination: errorDestinationSchema.ErrorDestination,
+	ErrorDestinationList: errorDestinationSchema.ErrorDestinationList,
+	ErrorDestinationRequest: errorDestinationSchema.ErrorDestinationRequest,
+	ErrorDestinationChange: errorDestinationSchema.ErrorDestinationChange,
+	ErrorDestinationTest: errorDestinationSchema.ErrorDestinationTest,
 	VariableDeclaration: endpointSchema.VariableDeclaration,
 	SqlEndpointQuery: endpointSchema.SqlEndpointQuery,
 	EndpointQuery: endpointSchema.EndpointQuery,
@@ -2735,6 +2741,48 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		responses: {
 			"200": answer("The threshold, changed", "ThresholdConfig"),
 			...failures(400, 401, 403, 404, 501),
+		},
+	},
+	listErrorDestinations: {
+		summary:
+			"Where error tracking's notices go: the project's internal destinations hearing an issue made, reopened, spiking or past its threshold, as channels, each one's kind, where it sends (cut to its scheme and host), which of the four it hears, whether it is on, and its health",
+		responses: {
+			"200": answer("The channels", "ErrorDestinationList"),
+			...failures(401, 403, 501),
+		},
+	},
+	createErrorDestination: {
+		summary:
+			"Tell a Slack, Discord or Teams channel (by its incoming webhook), the project's own email addresses, a webhook or a coding agent of issues: a function an event, each with its message, or one function hearing them all. All four events unless `events` says; a coding agent's three, never an issue made. A limited credential's is asked of a person first. Twenty channels at most",
+		requestBody: { required: true, ...body("ErrorDestinationRequest") },
+		responses: {
+			"201": answer("The channel", "ErrorDestination"),
+			...failures(400, 401, 403, 501),
+		},
+	},
+	updateErrorDestination: {
+		summary:
+			"Change the channel holding this function: its name, on or off, its events, or where it sends. An event added to a message channel makes its function; one taken away deletes it. A limited credential's change that would send anew is asked of a person first",
+		parameters: [ID],
+		requestBody: { required: true, ...body("ErrorDestinationChange") },
+		responses: {
+			"200": answer("The channel, changed", "ErrorDestination"),
+			...failures(400, 401, 403, 404, 409, 501),
+		},
+	},
+	deleteErrorDestination: {
+		summary:
+			"Delete the channel holding this function: its functions turned off and deleted; one hearing other events too keeps them, without error tracking's",
+		parameters: [ID],
+		responses: { "204": { description: "Deleted" }, ...failures(401, 403, 404, 501) },
+	},
+	testErrorDestination: {
+		summary:
+			"Send one made-up notice, marked a test, through the channel as kept, for real. Never a Claude Code routine's, Devin's or Cursor's, which would start a session: 409",
+		parameters: [ID],
+		responses: {
+			"200": answer("What the test did", "ErrorDestinationTest"),
+			...failures(401, 403, 404, 409, 501),
 		},
 	},
 	cloudflareConnection: {

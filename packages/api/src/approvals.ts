@@ -738,6 +738,21 @@ const inErrorTracking =
 		version: null,
 	});
 
+/** The secret inputs of the coding agents' presets a channel for error tracking is made from (§5.22). */
+const AGENT_SECRET_INPUTS: ReadonlySet<string> = new Set(
+	[
+		"template-coding-agent-webhook",
+		"template-claude-code-routine",
+		"template-devin-session",
+		"template-cursor-agent",
+	].flatMap(
+		(id) =>
+			templateById(id)
+				?.inputs_schema.filter((item) => item.secret)
+				.map((item) => item.key) ?? [],
+	),
+);
+
 /**
  * The operations whose refusals can be asked of a person, each with how it
  * finds the object it changes. One not listed is refused as before.
@@ -829,6 +844,17 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 	}),
 	updateHogFunction: (e) => destinationById(e.store, e.id),
 	createAlertDestination: alertDestination,
+	// A limited credential's channel for error tracking's notices that would send anew (§5.22).
+	createErrorDestination: async (_e, body) => ({
+		scope: "Destination",
+		item_id: null,
+		item_key:
+			typeof body.name === "string" && body.name !== ""
+				? body.name
+				: "a new channel for error tracking's notices",
+		version: null,
+	}),
+	updateErrorDestination: (e) => destinationById(e.store, e.id),
 	// A limited credential's change to an insight or an alert a person made (§5.45), and a share link it opens (§5.47).
 	updateInsight: insightAsked,
 	updateInsightSharing: insightAsked,
@@ -1106,6 +1132,24 @@ function shownBody(
 		return typeof body.webhook_url === "string"
 			? { ...body, webhook_url: redactWebhookUrl(body.webhook_url) }
 			: body;
+	}
+	// A channel's webhook cut to its host, and a coding agent's secret inputs shown as set (§5.22).
+	if (
+		request.operation === "createErrorDestination" ||
+		request.operation === "updateErrorDestination"
+	) {
+		const shown: Record<string, unknown> = { ...body };
+		if (typeof body.webhook_url === "string")
+			shown.webhook_url = redactWebhookUrl(body.webhook_url);
+		if (isRecord(body.inputs)) {
+			shown.inputs = Object.fromEntries(
+				Object.entries(body.inputs).map(([key, value]) => [
+					key,
+					AGENT_SECRET_INPUTS.has(key) ? shownSecret() : value,
+				]),
+			);
+		}
+		return shown;
 	}
 	if (request.operation !== "createHogFunction" && request.operation !== "updateHogFunction") {
 		return body;

@@ -85,6 +85,17 @@ const LIVE_ALERT_FIELDS = [
 	"notify_resolve",
 	"renotify_interval_minutes",
 ] as const;
+/** A hog function's id, a UUIDT: a channel for error tracking's notices named by one of its own (§5.22). */
+const HOG_FUNCTION = ISSUE;
+/** What a channel for error tracking's notices is made or changed with from the Alerts page (§5.22). */
+const ERROR_CHANNEL_FIELDS = [
+	"name",
+	"events",
+	"enabled",
+	"webhook_url",
+	"email_addresses",
+	"inputs",
+] as const;
 /** An insight or a dashboard by its id, or an insight by its 8-character short id. */
 const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
@@ -150,6 +161,12 @@ export const APP_READS: readonly AppCall[] = [
 	// The Alerts page (§5.29): the project's alerts, one with its checks, a live one's minutes and
 	// notices, and an alert's own destinations.
 	{ method: "GET", path: new RegExp(`^/alerts(/${ALERT}(/live|/destinations)?)?$`) },
+	// The Alerts page's Errors tab (§5.22): where error tracking's notices go, and the threshold
+	// and spike detection that send two of them.
+	{
+		method: "GET",
+		path: /^\/error_tracking\/(destinations|threshold_config|spike_detection_config)$/,
+	},
 ];
 
 /**
@@ -183,7 +200,8 @@ export const APP_CHANGE_SCOPES = [
 	// A live alert made, changed, snoozed or deleted, an insight alert turned off, snoozed or
 	// deleted, and a test of either sent (§5.29).
 	"alert:write",
-	// An alert's own destination made, which sends where its maker says (§5.29).
+	// An alert's own destination made, which sends where its maker says (§5.29), and a channel for
+	// error tracking's notices made, changed, deleted or tested (§5.22).
 	"hog_function:write",
 ] as const;
 
@@ -198,7 +216,9 @@ export const APP_CHANGE_SCOPES = [
  * dashboard made, duplicated, renamed, described, filtered, arranged or
  * deleted, an insight or a text put on it, a text changed, and a tile taken
  * off (§5.28); and an alert made, changed, snoozed, deleted or tested, and
- * its own destinations made and taken off (§5.29). One path may be a change
+ * its own destinations made and taken off (§5.29); and a channel for error
+ * tracking's notices made, changed, deleted or tested, and the threshold and
+ * spike detection changed (§5.22). One path may be a change
  * by two methods (a flag's or a cohort's `PATCH` and `DELETE`).
  */
 export const APP_CHANGES: readonly AppChange[] = [
@@ -324,6 +344,41 @@ export const APP_CHANGES: readonly AppChange[] = [
 		path: new RegExp(`^/alerts/${ALERT}/destinations/delete$`),
 		fields: ["hog_function_ids"],
 		reads: ALERT_READS,
+	},
+	// The Alerts page's Errors tab (§5.22): a channel for error tracking's notices made, renamed,
+	// turned on or off, its events or where it sends changed, deleted or tested, with
+	// `hog_function:write`, through routes that change internal destinations hearing those four
+	// events alone, never another hog function; and the threshold and spike detection changed,
+	// with `error_tracking:write`.
+	{
+		method: "POST",
+		path: /^\/error_tracking\/destinations$/,
+		fields: ["type", ...ERROR_CHANNEL_FIELDS],
+	},
+	{
+		method: "PATCH",
+		path: new RegExp(`^/error_tracking/destinations/${HOG_FUNCTION}$`),
+		fields: ERROR_CHANNEL_FIELDS,
+	},
+	{
+		method: "DELETE",
+		path: new RegExp(`^/error_tracking/destinations/${HOG_FUNCTION}$`),
+		fields: [],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/error_tracking/destinations/${HOG_FUNCTION}/test$`),
+		fields: [],
+	},
+	{
+		method: "PATCH",
+		path: /^\/error_tracking\/threshold_config$/,
+		fields: ["enabled", "occurrences", "visitors", "window_minutes"],
+	},
+	{
+		method: "PATCH",
+		path: /^\/error_tracking\/spike_detection_config$/,
+		fields: ["threshold", "multiplier", "snooze_duration_minutes"],
 	},
 	// A flag made, changed or deleted, its rollout widened or narrowed, and its guardrails set
 	// (FLAGS.md §5, API.md §5.45).

@@ -8,6 +8,7 @@
     "./schema": "./src/schema.ts",
     "./experiments": "./src/experimentschema.ts",
     "./alerts": "./src/alertschema.ts",
+    "./error-destinations": "./src/errordestinationschema.ts",
     "./scopes": "./src/scopes.ts",
     "./app-calls": "./src/app-calls.ts",
     "./search-console": "./src/searchconsoleschema.ts",
