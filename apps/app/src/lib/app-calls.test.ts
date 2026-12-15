@@ -25,6 +25,8 @@ const SAMPLES: Record<string, string> = {
 	"encodeURIComponent(link)": "0192f3a0-0000-7000-8000-000000000001",
 	// An alert (§5.29).
 	"encodeURIComponent(alert)": "0193a0a0-0000-7000-8000-000000000001",
+	// A channel for error tracking's notices, by one of its functions (§5.22).
+	"encodeURIComponent(channel)": "0193a0a0-0000-7000-8000-000000000002",
 	// A Search Console connection (§5.72).
 	"encodeURIComponent(connection)": "scc_0192f3a0000070008000000000000001",
 	// A Bing Webmaster Tools connection (§5.72).

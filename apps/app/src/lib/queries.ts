@@ -63,6 +63,9 @@ import {
 	getAlert,
 	liveReading as readLive,
 	listAlertDestinations,
+	listErrorChannels,
+	errorThreshold as readErrorThreshold,
+	errorSpikes as readErrorSpikes,
 } from "./api.ts";
 import { localTraffic } from "./local.ts";
 
@@ -466,6 +469,30 @@ export const alertDestinations = (project: string, id: string) =>
 	queryOptions({
 		queryKey: ["alerts", project, id, "destinations"],
 		queryFn: ({ signal }) => listAlertDestinations(project, id, signal),
+		staleTime: 60_000,
+	});
+
+/** Where error tracking's notices go (API.md §5.22), or null where the deployment has no destinations. */
+export const errorChannels = (project: string) =>
+	queryOptions({
+		queryKey: ["error-notices", project, "channels"],
+		queryFn: ({ signal }) => listErrorChannels(project, signal),
+		staleTime: 60_000,
+	});
+
+/** When an issue says it's past its threshold. */
+export const errorThreshold = (project: string) =>
+	queryOptions({
+		queryKey: ["error-notices", project, "threshold"],
+		queryFn: ({ signal }) => readErrorThreshold(project, signal),
+		staleTime: 60_000,
+	});
+
+/** When an issue spikes. */
+export const errorSpikes = (project: string) =>
+	queryOptions({
+		queryKey: ["error-notices", project, "spikes"],
+		queryFn: ({ signal }) => readErrorSpikes(project, signal),
 		staleTime: 60_000,
 	});
 

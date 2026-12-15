@@ -4,6 +4,7 @@
  * state, when it last told, and the kinds of channel it tells; a live one
  * with its last two hours as a counter. Firing ones first. A live alert is
  * made here; a scheduled one on its insight, through the API or an agent.
+ * Its Errors tab says where error tracking's notices go (`error-notices.tsx`).
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -17,13 +18,14 @@ import { getRouteApi, useNavigate } from "@tanstack/react-router";
 
 import { Breaks, OnPhone, OnPhoneAcross } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
-import { PageBody, PageHeader } from "../../components/shell.tsx";
+import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { type AlertObject, mayChange } from "../../lib/api.ts";
 import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { alerts as alertsQuery } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { byUrgency, CADENCES, CHANNELS, conditionSentence, stateOf } from "./alert.ts";
+import { ErrorNotices } from "./error-notices.tsx";
 import { RowCounter } from "./live-counter.tsx";
 import { LiveAlertForm } from "./live-form.tsx";
 
@@ -32,7 +34,7 @@ const route = getRouteApi("/alerts/");
 const DOCS = "https://plovent.com/docs/analytics";
 
 export function Alerts() {
-	const { new: making } = route.useSearch();
+	const { new: making, errors } = route.useSearch();
 	const navigate = route.useNavigate();
 	const goTo = useNavigate();
 	const setMaking = (open: boolean) => {
@@ -43,35 +45,77 @@ export function Alerts() {
 		<>
 			<PageHeader
 				title="Alerts"
-				description="What tells you, in seconds, when an event surges, stops or shows something new, and the insights checked on a schedule."
+				description={
+					errors
+						? "Where you're told about errors: a new issue, one that comes back, a spike, or one past its threshold."
+						: "What tells you, in seconds, when an event surges, stops or shows something new, and the insights checked on a schedule."
+				}
 			>
-				{writes && !making && (
+				<Segmented
+					label="Alerts or errors"
+					value={errors ? "errors" : "alerts"}
+					options={[
+						{ value: "alerts", label: "Alerts" },
+						{ value: "errors", label: "Errors" },
+					]}
+					onChange={(next) => {
+						void navigate({
+							search: (previous) => ({
+								...previous,
+								errors: next === "errors" || undefined,
+								new: undefined,
+							}),
+						});
+					}}
+				/>
+				{writes && !making && !errors && (
 					<Button variant="primary" icon={<PlusIcon />} onClick={() => setMaking(true)}>
 						New live alert
 					</Button>
 				)}
 			</PageHeader>
 			<PageBody>
-				{writes && making && (
-					<Card title="New live alert" wide>
-						<LiveAlertForm
-							alert={null}
-							onDone={(saved) => {
-								if (saved) {
-									void goTo({
-										to: "/alerts/$id",
-										params: { id: saved.id },
-										search: (previous) => ({ ...previous, new: undefined }),
-									});
-								} else setMaking(false);
-							}}
-						/>
-					</Card>
+				{errors ? (
+					<ErrorNotices />
+				) : (
+					<AlertsTab making={writes && making === true} setMaking={setMaking} goTo={goTo} />
 				)}
-				<Asked fallback={<Placeholder height="list" />}>
-					<AlertLists />
-				</Asked>
 			</PageBody>
+		</>
+	);
+}
+
+/** Live and scheduled alerts, with a new live alert's form where it's being made. */
+function AlertsTab({
+	making,
+	setMaking,
+	goTo,
+}: {
+	making: boolean;
+	setMaking: (open: boolean) => void;
+	goTo: ReturnType<typeof useNavigate>;
+}) {
+	return (
+		<>
+			{making && (
+				<Card title="New live alert" wide>
+					<LiveAlertForm
+						alert={null}
+						onDone={(saved) => {
+							if (saved) {
+								void goTo({
+									to: "/alerts/$id",
+									params: { id: saved.id },
+									search: (previous) => ({ ...previous, new: undefined }),
+								});
+							} else setMaking(false);
+						}}
+					/>
+				</Card>
+			)}
+			<Asked fallback={<Placeholder height="list" />}>
+				<AlertLists />
+			</Asked>
 		</>
 	);
 }

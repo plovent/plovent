@@ -9,12 +9,14 @@
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
+import { BellIcon } from "@phosphor-icons/react";
 import { Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 
 import { Breaks, Shortened } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
+import { SearchLink } from "../../components/form-parts.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Sparkline } from "../../components/sparkline.tsx";
@@ -51,6 +53,10 @@ export function Issues() {
 					}}
 				/>
 				<RangeChoice />
+				<SearchLink to="/alerts" search={{ errors: true }}>
+					<BellIcon aria-hidden />
+					Notifications
+				</SearchLink>
 			</PageHeader>
 			<PageBody>
 				<Card title="Issues" wide stale={stale}>

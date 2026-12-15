@@ -51,6 +51,16 @@ export function FieldWidth({ children }: { children: ReactNode }) {
 	return <div className="w-56 max-w-full">{children}</div>;
 }
 
+/** A number's field beside others in a row: a few digits wide. */
+export function NumberWidth({ children }: { children: ReactNode }) {
+	return <div className="w-44 max-w-full">{children}</div>;
+}
+
+/** A control a row never squeezes: a switch whose label would wrap under it otherwise. */
+export function Unsqueezed({ children }: { children: ReactNode }) {
+	return <div className="shrink-0">{children}</div>;
+}
+
 /** A field that takes what's left of its row, up to a long address's width, on a row of its own where too little is left. */
 export function Wider({ children }: { children: ReactNode }) {
 	return <div className="min-w-0 max-w-xl flex-1 basis-72">{children}</div>;

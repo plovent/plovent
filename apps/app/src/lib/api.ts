@@ -122,6 +122,8 @@ import type {
 	SiteAuditAnswer,
 	SiteAuditPage,
 	SiteAuditPageAnswer,
+	SpikeDetectionConfig as SpikeDetectionConfigSchema,
+	ThresholdConfig as ThresholdConfigSchema,
 } from "@plovent/api/schema";
 import type { AdAccount } from "@plovent/api/ad-accounts";
 import type {
@@ -133,6 +135,12 @@ import type {
 	LiveAlertReading,
 	LiveAlertRequest,
 } from "@plovent/api/alerts";
+import type {
+	ErrorDestination,
+	ErrorDestinationChange,
+	ErrorDestinationRequest,
+	ErrorDestinationTest,
+} from "@plovent/api/error-destinations";
 import type { COMPONENTS as AiVisibilitySchemas } from "@plovent/api/ai-visibility";
 import type { COMPONENTS as BingSchemas } from "@plovent/api/bing-webmaster";
 import type { COMPONENTS as IndexNowSchemas } from "@plovent/api/indexnow";
@@ -440,6 +448,82 @@ export const removeAlertDestination = (project: string, alert: string, ids: read
 	call<undefined>(`/alerts/${encodeURIComponent(alert)}/destinations/delete`, {
 		project,
 		body: { hog_function_ids: ids },
+	});
+
+export type ErrorChannel = v.InferOutput<typeof ErrorDestination>;
+export type ErrorChannelInput = v.InferInput<typeof ErrorDestinationRequest>;
+export type ErrorChannelEdit = v.InferInput<typeof ErrorDestinationChange>;
+export type ThresholdConfig = v.InferOutput<typeof ThresholdConfigSchema>;
+export type SpikeConfig = v.InferOutput<typeof SpikeDetectionConfigSchema>;
+
+/**
+ * Where error tracking's notices go (API.md §5.22): the project's channels,
+ * each cut to where it sends. Null where the deployment has no destinations
+ * (no flags or destinations object).
+ */
+export async function listErrorChannels(project: string, signal?: AbortSignal) {
+	try {
+		return (
+			await call<{ destinations: ErrorChannel[] }>("/error_tracking/destinations", {
+				project,
+				signal,
+			})
+		).destinations;
+	} catch (error) {
+		if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null;
+		throw error;
+	}
+}
+
+/** Makes a channel for error tracking's notices: a limited person's is asked of a person first. */
+export const addErrorChannel = (project: string, made: ErrorChannelInput) =>
+	call<Changed<ErrorChannel>>("/error_tracking/destinations", { project, body: made });
+
+/** Changes a channel, named by any of its functions: renamed, on or off, its events, where it sends. */
+export const changeErrorChannel = (project: string, channel: string, change: ErrorChannelEdit) =>
+	call<Changed<ErrorChannel>>(`/error_tracking/destinations/${encodeURIComponent(channel)}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
+
+/** Deletes a channel, every function of its own. */
+export const deleteErrorChannel = (project: string, channel: string) =>
+	call<undefined>(`/error_tracking/destinations/${encodeURIComponent(channel)}`, {
+		project,
+		body: {},
+		method: "DELETE",
+	});
+
+/** Sends one made-up notice, marked a test, through a channel as kept. */
+export const testErrorChannel = (project: string, channel: string) =>
+	call<v.InferOutput<typeof ErrorDestinationTest>>(
+		`/error_tracking/destinations/${encodeURIComponent(channel)}/test`,
+		{ project, body: {} },
+	);
+
+/** When an issue says it's past its threshold: occurrences, visitors and minutes. */
+export const errorThreshold = (project: string, signal?: AbortSignal) =>
+	call<ThresholdConfig>("/error_tracking/threshold_config", { project, signal });
+
+/** The threshold changed: any of its numbers, or turned off (a limited person's off, asked first). */
+export const changeErrorThreshold = (project: string, change: Partial<ThresholdConfig>) =>
+	call<Changed<ThresholdConfig>>("/error_tracking/threshold_config", {
+		project,
+		body: change,
+		method: "PATCH",
+	});
+
+/** When an issue spikes: its five minutes' count, against its baseline, and how long it then says nothing. */
+export const errorSpikes = (project: string, signal?: AbortSignal) =>
+	call<SpikeConfig>("/error_tracking/spike_detection_config", { project, signal });
+
+/** Spike detection changed: any of its three numbers. */
+export const changeErrorSpikes = (project: string, change: Partial<SpikeConfig>) =>
+	call<SpikeConfig>("/error_tracking/spike_detection_config", {
+		project,
+		body: change,
+		method: "PATCH",
 	});
 
 /** The project's events, busiest in the last 30 days first, as pickers list them (API.md §4.2). */

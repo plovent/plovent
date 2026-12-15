@@ -20,6 +20,8 @@ import { OPERATORS, type Operator, VALUELESS } from "../dashboards/filters.ts";
 /** What the Alerts screen's URL holds: whether a new live alert's form is open. */
 export const AlertsSearch = v.object({
 	new: v.fallback(v.optional(v.boolean()), undefined),
+	/** The Errors tab: where error tracking's notices go. */
+	errors: v.fallback(v.optional(v.boolean()), undefined),
 });
 export type AlertsSearch = v.InferOutput<typeof AlertsSearch>;
 
@@ -399,7 +401,10 @@ export function whereOf(destination: AlertDestination): string {
 }
 
 /** A destination's health in a word, and its badge's tone. */
-export function healthOf(destination: AlertDestination): { label: string; tone: Tone } {
+export function healthOf(destination: Pick<AlertDestination, "status">): {
+	label: string;
+	tone: Tone;
+} {
 	switch (destination.status) {
 		case "degraded":
 			return { label: "Failing", tone: "warning" };
