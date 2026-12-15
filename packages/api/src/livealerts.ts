@@ -35,6 +35,7 @@ import type { FlagStore } from "@plovent/flags";
 import { DestinationValidationError, validateFilters } from "@plovent/destinations";
 import {
 	type ListedAlert,
+	LIVE_ALERT_SCOPE,
 	booleanOf,
 	capped,
 	nameOf,
@@ -50,8 +51,7 @@ import { filterContextOf, refusalOf } from "./hogfunctions.ts";
 import type { Scope } from "./scopes.ts";
 import { iso } from "./time.ts";
 
-/** What seeing a live alert needs besides `alert:read`: counting events. */
-export const LIVE_ALERT_SCOPE: Scope = "query:read";
+export { LIVE_ALERT_SCOPE } from "./alerts.ts";
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);

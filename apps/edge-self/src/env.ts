@@ -21,7 +21,11 @@ import type { CookielessDO } from "@plovent/cookieless";
 import type { ConversionsDO, DedupeDO } from "@plovent/dedupe";
 import type { RateLimitBinding } from "@plovent/edge";
 import type { GroupDO, GroupStream } from "@plovent/group";
-import type { AlertCheckParams, SubscriptionDeliveryParams } from "@plovent/library";
+import type {
+	AlertCheckParams,
+	LiveNoticeMessage,
+	SubscriptionDeliveryParams,
+} from "@plovent/library";
 import type { ModelRunParams, SyncParams } from "@plovent/warehouse";
 import type { AdReadParams } from "@plovent/warehouse/ads";
 import type { DestinationMessage, DestinationsDO } from "@plovent/destinations";
@@ -490,8 +494,9 @@ export interface Env {
 	 */
 	DESTINATIONS?: DurableObjectNamespace<DestinationsDO>;
 	/**
-	 * Also a shard's notices its alarm sends (`IssueNoticeMessage`), handed on
-	 * by its consumer. What the consumer gives up on, Queues moves to its
+	 * Also a shard's notices its alarm sends (`IssueNoticeMessage`), and a
+	 * live alert's its library object's alarm sends (`LiveNoticeMessage`,
+	 * API.md §5.29), handed on by its consumer. What the consumer gives up on, Queues moves to its
 	 * dead-letter queue, which this Worker consumes too and keeps in `TABLES`
 	 * to be queued again (destination-dead-letters.ts):
 	 *
@@ -499,7 +504,11 @@ export interface Env {
 	 *     --message-retention-period-secs 1209600
 	 */
 	DESTINATIONS_QUEUE?: Queue<
-		DestinationMessage | IssueNoticeMessage | CloudflareReadJob | typeof REHIDE_MESSAGE
+		| DestinationMessage
+		| IssueNoticeMessage
+		| LiveNoticeMessage
+		| CloudflareReadJob
+		| typeof REHIDE_MESSAGE
 	>;
 	ENCRYPTION_KEY?: string;
 	/**

@@ -39,6 +39,17 @@ export const INSIGHT_ALERT_ERRORED = "$insight_alert_errored";
 /** An insight alert was turned off, its configuration no longer valid: where PostHog emails its owners. */
 export const INSIGHT_ALERT_AUTO_DISABLED = "$insight_alert_auto_disabled";
 
+/**
+ * A live alert's condition began to hold, held again past its renotify
+ * wait, or a first-seen alert saw new values (API.md §5.29): Plovent's own,
+ * named after PostHog's `…_alert_firing`. `@plovent/alerts` names it too.
+ */
+export const LIVE_ALERT_FIRING = "$live_alert_firing";
+/** A live alert's condition no longer holds, where its owner asked to hear it. */
+export const LIVE_ALERT_RESOLVED = "$live_alert_resolved";
+/** A live alert stopped judging, or could not: the first of a streak. */
+export const LIVE_ALERT_ERRORED = "$live_alert_errored";
+
 /** An AI evaluation was turned off by a run's failure: where PostHog emails its members (API.md §5.43). */
 export const AI_EVALUATION_AUTO_DISABLED = "$ai_evaluation_auto_disabled";
 
@@ -172,6 +183,9 @@ export const INTERNAL_ALERT_EVENTS = [
 	INSIGHT_ALERT_FIRING,
 	INSIGHT_ALERT_ERRORED,
 	INSIGHT_ALERT_AUTO_DISABLED,
+	LIVE_ALERT_FIRING,
+	LIVE_ALERT_RESOLVED,
+	LIVE_ALERT_ERRORED,
 	AI_EVALUATION_AUTO_DISABLED,
 	EXPERIMENT_METRIC_SIGNIFICANT,
 	SUBSCRIPTION_DELIVERED,

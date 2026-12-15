@@ -37,6 +37,13 @@ export const DEFAULT_SPIKE_MULTIPLIER = 5;
 /** A spike's multiplier, more than once its baseline and at most a thousand times. */
 export const MAX_SPIKE_MULTIPLIER = 1_000;
 
+/**
+ * The most values a first-seen alert knows: past it, it stops judging and
+ * says why, as a property with that many values is not one whose new value
+ * is news.
+ */
+export const MAX_FIRST_SEEN_VALUES = 10_000;
+
 /** How long a firing alert waits before it says so again: an hour, unless set; null never. */
 export const DEFAULT_RENOTIFY_MINUTES = 60;
 /** The longest wait to say so again: a week. */

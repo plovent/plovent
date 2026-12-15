@@ -3,7 +3,7 @@ import type { CookielessDO } from "@plovent/cookieless";
 import type { ConversionsDO } from "@plovent/dedupe";
 import type { DailyJob } from "../src/daily-job.ts";
 import type { HealthDO } from "../src/health.ts";
-import type { TestLabBufferDO } from "./worker.ts";
+import type { LiveLibraryDO, TestLabBufferDO } from "./worker.ts";
 
 declare global {
 	namespace Cloudflare {
@@ -22,6 +22,7 @@ declare global {
 			TOKENS: DurableObjectNamespace<TokenDO>;
 			COOKIELESS: DurableObjectNamespace<CookielessDO>;
 			CONVERSIONS: DurableObjectNamespace<ConversionsDO>;
+			LIVE_LIBRARY: DurableObjectNamespace<LiveLibraryDO>;
 		}
 	}
 }

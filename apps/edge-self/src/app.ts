@@ -80,7 +80,7 @@ import { LINK_INTAKE_PATH } from "@plovent/edge/sitesigned";
 import { r2ObjectStore, RestCatalog, tableFiles } from "@plovent/iceberg";
 import { ingest } from "@plovent/ingest";
 import { objectBatchExports } from "@plovent/batch-exports";
-import { objectLibrary } from "@plovent/library";
+import { isLiveNoticeMessage, type LiveNoticeMessage, objectLibrary } from "@plovent/library";
 import { objectWarehouse, sourceChecks, WAREHOUSE_NAMESPACE } from "@plovent/warehouse";
 import { objectAds } from "@plovent/warehouse/ads";
 import { objectSiteAudit } from "@plovent/warehouse/audit";
@@ -1800,9 +1800,19 @@ export const worker = {
 			await sendIssueNotices(internalEventsOf(env), sent);
 			if (notices.length === batch.messages.length) return;
 		}
+		// A live alert's notices its library object's alarm sent (§5.29): handed on the same way.
+		const liveNotices = batch.messages.filter((message) => isLiveNoticeMessage(message.body));
+		if (liveNotices.length > 0) {
+			await sendIssueNotices(
+				internalEventsOf(env),
+				liveNotices as Array<Message<LiveNoticeMessage>>,
+			);
+			if (liveNotices.length + notices.length === batch.messages.length) return;
+		}
 		const invocations = batch.messages.filter(
 			(message) =>
 				!isIssueNoticeMessage(message.body) &&
+				!isLiveNoticeMessage(message.body) &&
 				!isCloudflareReadJob(message.body) &&
 				!isRehideMessage(message.body),
 		);

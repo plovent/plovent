@@ -8064,7 +8064,7 @@ Where this deliberately differs from PostHog's:
 - **No execution modes**: an SQL check always runs, as SQL is never cached
   here.
 
-**Live alerts** **[built: the definitions, their API and publishing]**,
+**Live alerts** **[built: the definitions, their API, publishing, matching, counting, judging counts, spikes and first-seen values, and telling]**,
 2026-12-15: an alert on one event as it is stored, rather than on an
 insight's answer on a schedule. Insight alerts poll a committed table, so
 the fastest is minutes behind; a live alert is judged where events are
@@ -8135,6 +8135,62 @@ nearest).
   its enabled live alerts are at most `agent_writes.live_alerts`, 5 unless
   set (403 `agent_live_alerts`); one a person made is changed or deleted
   only once a person approves (`agent_not_yours`, §5.45).
+- **Matching**: each settled batch's stored events, as destinations are
+  matched (§5.25), off the response path, in the module destinations' is
+  loaded with: an event its alert names is run against the alert's
+  compiled filters by the same matcher, so an alert matches what a
+  destination with its filters hears. What matched goes to the project's
+  library object in one call a batch, tried twice, each event with its
+  uuid, when it was stored, its visitor as a hash of the project and the
+  person where the alert counts visitors (an event with no person,
+  `NO_PERSON_ID`, counts as an event and never a visitor), and the
+  property's value where it counts first-seen values; past 1,000 an alert
+  a batch, the rest are counted without them. A failure never fails
+  ingest; a Worker logs it once a minute.
+- **Counting**, in one transaction a batch: each event once, by its uuid
+  (kept 2 hours), so a queue's retry counts nothing again; into the minute
+  and the hour it was stored in, by arrival and never by its own
+  timestamp, so a late batch of old events counts when it arrives; none
+  stored before the alert began watching. A minute keeps 1,000 of an
+  alert's visitors' hashes at most. A first-seen alert's new values are
+  claimed in the same transaction.
+- **Judging**, right after counting: a count sums its window's minutes, the
+  current one and those before it; a spike is cymbal's rule (PostHog's
+  error tracking, `rust/cymbal` at `91bf421`): five-minute buckets aligned
+  to the clock, the current one against the mean of the eleven before it,
+  counted from the one the alert began watching in (no verdict before one
+  has passed); a first-seen value is told once the alert knows the
+  property's past, up to ten named in a notice and how many more. Past
+  10,000 values a first-seen alert stops judging and says why
+  (`halted`), errored. A count and a spike live by insight alerts' state
+  machine (above) under a policy of their own: a firing is told, told
+  again once `renotify_interval_minutes` has passed while it holds, and its
+  end told where `notify_resolve` is on; a snooze, quiet hours and skipped
+  weekends hold back what it tells, never what it decides, and a firing
+  that outlasts them is told when they end. A stop is judged by the
+  library object's alarm.
+- **Telling**: as internal events (§5.25), never stored as events:
+  `$live_alert_firing`, `$live_alert_resolved` and `$live_alert_errored`,
+  each with `alert_id`, `alert_name`, `watched_event`, `condition` (in
+  words), `condition_kind`, `state`, `message` (what it found, in words),
+  `provisional: true`, and a count's `value`, `threshold` and
+  `window_minutes`, a spike's `value`, `baseline` and `multiplier`, a
+  first-seen alert's `property`, `values` (ten at most) and `new_values`,
+  or an error's `error_message`. A notice is written in the transaction
+  that judged it, then sent by the Worker that counted it, once its events
+  are stored; one the Worker did not say it sent, the library object's
+  alarm sends a minute on through the destinations' queue, tried again half
+  a minute on, doubling to an hour; one inside quiet hours waits for their
+  end. Each is sent once to each destination (its id the event's uuid). A
+  project's live alerts tell 60 notices an hour at most, a token bucket
+  refilled a minute at a time: past it, a notice is counted on its alert
+  and told as one ("2 more notices from this alert were held…") once the
+  bucket has a token, never dropped.
+- **Its own destinations**: `POST /v0/alerts/{id}/destinations` makes a
+  live alert's as an insight alert's, hearing its firing and its end, and
+  an email's its stopping too; `POST /v0/alerts/{id}/test-delivery` sends
+  its `$live_alert_firing`, its message a test's and its name marked
+  `[TEST]`.
 
 ### 5.30 Annotations **[built]**
 

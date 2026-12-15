@@ -1085,6 +1085,15 @@ PostHog's saved insights, dashboards, alerts, annotations, notebooks, recording 
       subscriptions/test_insight_snapshot.py, products/product_analytics/
       backend/tests/api/test_insight.py and products/subscriptions/
       frontend/components/Subscriptions/utils.test.ts
+    From commit 91bf421c3992a75773e7b2a5194978f76b57fa22 (API.md §5.29,
+    live alerts), ported by behaviour and credited at the point of use:
+    packages/alerts/src/live-judge.ts and its test
+      a live alert's spike, five-minute buckets against the mean of the
+      eleven before from the one it began in, at a minimum and over a
+      multiplier, from rust/cymbal/src/modes/processing/stages/alerting/
+      spike_detection.rs and rules/spike.rs; and the lifecycle machine above
+      run under a live alert's policy, after products/alerts_platform/
+      backend/facade/lifecycle.py
 
 PostHog's AI observability — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026

@@ -201,6 +201,10 @@ import {
 	LiveAlertBook,
 	type LiveAlertOutcome,
 	type LiveAlertView,
+	type LiveMatched,
+	type LiveNotice,
+	LIVE_NOTICE_MESSAGE,
+	type LiveNoticeQueue,
 	type LiveReading,
 	liveSettingsOf,
 	type NewLiveAlert,
@@ -1142,6 +1146,11 @@ export interface LibraryEnv {
 	/** The most live alerts a project keeps: 25 unless set. */
 	LIVE_ALERTS_MAX?: string | number;
 	/**
+	 * The destinations' queue, where the alarm sends a live alert's notice the
+	 * Worker that observed did not say it sent (API.md §5.29).
+	 */
+	DESTINATIONS_QUEUE?: LiveNoticeQueue;
+	/**
 	 * Each subscription's delivery a Workflow instance (API.md §5.40), which
 	 * the alarm starts when it is due, and the API when one is asked for.
 	 * Without it, subscriptions are kept and never sent.
@@ -1726,6 +1735,27 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	liveReading(project: string, id: string, now: number) {
 		return this.of(project).live.reading(id, now);
 	}
+	/**
+	 * A stored batch's matches counted and judged (API.md §5.29): the notices
+	 * the Worker sends at once and then says so (`liveNoticesSent`); one it
+	 * does not, the alarm sends a minute on. An alert that stopped judging is
+	 * no longer matched.
+	 */
+	async observeLive(project: string, matched: LiveMatched[], now: number): Promise<LiveNotice[]> {
+		const vars = this.alertVars();
+		const observed = this.of(project).live.observe(matched, {
+			now,
+			timezone: scheduleZone(vars.PROJECT_TIMEZONE),
+		});
+		if (observed.republish) await this.published(project, now);
+		if (observed.notices.length > 0 || this.work?.live.nextAlarm(now) != null)
+			await this.armAlerts(now);
+		return observed.notices;
+	}
+	/** Notices the Worker that observed sent: the alarm leaves them be. */
+	liveNoticesSent(project: string, ids: string[], now: number): void {
+		this.of(project).live.noticesSent(ids, now);
+	}
 
 	// Subscriptions (API.md §5.40): kept beside what they send, the same alarm their schedule.
 	/** What its subscriptions are kept by: the project's zone, and the cap. */
@@ -1832,6 +1862,14 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		const now = Date.now();
 		// Live alerts whose publishing failed, published again (API.md §5.29).
 		if (work.live.unpublished()) await this.published(project, now);
+		// Their notices held past the budget told as one, and those the Worker did not send, sent.
+		const timezone = scheduleZone(this.alertVars().PROJECT_TIMEZONE);
+		work.live.tellHeld({ now, timezone });
+		const queue = this.env.DESTINATIONS_QUEUE;
+		await work.live.drain(
+			now,
+			queue ? (event) => queue.send({ kind: LIVE_NOTICE_MESSAGE, project, event }) : null,
+		);
 		const checks = this.env.ALERT_CHECKS;
 		work.alerts.prune(now);
 		for (const started of work.alerts.prepare(now, this.alertSettings(), checks !== undefined)) {
@@ -2383,6 +2421,10 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			answered<LiveAlertView[]>(stub().listLiveAlerts(project, structuredClone(filter))),
 		liveReading: (id: string, now: number) =>
 			answered<LiveReading | null>(stub().liveReading(project, id, now)),
+		observeLive: (matched: LiveMatched[], now: number) =>
+			answered<LiveNotice[]>(stub().observeLive(project, structuredClone(matched), now)),
+		liveNoticesSent: (ids: string[], now: number) =>
+			answered<undefined>(stub().liveNoticesSent(project, structuredClone(ids), now)),
 		createSubscription: (input: NewSubscription) =>
 			answered<SubscriptionOutcome>(stub().createSubscription(project, structuredClone(input))),
 		subscription: (id: number, includeDeleted = false) =>

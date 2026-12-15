@@ -1,11 +1,18 @@
 /**
  * The notices issues shards send themselves (`@plovent/error-tracking`'s
- * outbox.ts), as the destinations' queue's consumer hands them on: each to
- * the project's internal destinations, as the Worker that linked would have.
+ * outbox.ts), and those live alerts' library objects send (`@plovent/library`'s
+ * live.ts, API.md §5.29), as the destinations' queue's consumer hands them
+ * on: each to the project's internal destinations, as the Worker that linked
+ * or observed would have.
  */
 
-import { type InternalEvents, retryDelaySeconds } from "@plovent/destinations";
-import type { IssueNoticeMessage } from "@plovent/error-tracking";
+import { type InternalEvent, type InternalEvents, retryDelaySeconds } from "@plovent/destinations";
+
+/** A notice an object sent: its project, and the internal event it is, with its uuid. */
+interface NoticeMessage {
+	project: string;
+	event: InternalEvent;
+}
 
 /**
  * Each handed on, and acknowledged; one not handed on tried again by the
@@ -19,7 +26,7 @@ import type { IssueNoticeMessage } from "@plovent/error-tracking";
  */
 export async function sendIssueNotices(
 	events: InternalEvents | undefined,
-	messages: ReadonlyArray<Message<IssueNoticeMessage>>,
+	messages: ReadonlyArray<Message<NoticeMessage>>,
 ): Promise<void> {
 	if (!events) {
 		for (const message of messages) message.retry({ delaySeconds: 300 });
@@ -31,7 +38,7 @@ export async function sendIssueNotices(
 				await events.emit(message.body.project, message.body.event, { once: true });
 				message.ack();
 			} catch (error) {
-				console.error("an issue notice its shard sent was not handed on", error);
+				console.error("a notice its object sent was not handed on", error);
 				message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
 			}
 		}),

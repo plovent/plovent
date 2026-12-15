@@ -176,6 +176,37 @@ function loadedDispatcher<Deps>(
 }
 
 /**
+ * Live alerts' matching (API.md §5.29), loaded with destinations' the first
+ * time a batch is handed to it: the project's live alerts from the
+ * definitions copy, their matches counted by its library object, and the
+ * notices that come back sent to its internal destinations. Where a deployment
+ * keeps no library object, or runs no destinations, there is none.
+ */
+function liveOf(
+	env: Env,
+	ctx: ExecutionContext,
+	definitions: Definitions | undefined,
+): Pick<IngestDeps, "live"> {
+	const { LIBRARY } = env;
+	const events = internalEventsOf(env);
+	if (!definitions || !LIBRARY || !events) return {};
+	const library = (project: string) => LIBRARY.getByName(`library:${project}`);
+	return {
+		live: loadedDispatcher(async () => (await dispatchers()).liveDispatcher, ctx, {
+			definitions,
+			observe: (project, matched, now) => library(project).observeLive(project, matched, now),
+			sent: (project, ids, now) => library(project).liveNoticesSent(project, ids, now),
+			emit: (project, event, options) => events.emit(project, event, options),
+			waitUntil: (promise) => ctx.waitUntil(promise),
+			project: (project) => ({
+				name: projectsOf(env).byId(project)?.name ?? project,
+				siteUrl: (env.PUBLIC_URL ?? "").replace(/\/+$/, ""),
+			}),
+		}),
+	};
+}
+
+/**
  * The alerts of the site's own code diagnosed (issue-diagnoses.ts), its
  * module loaded the first time an alert is: none is on capture's way.
  */
@@ -721,6 +752,8 @@ export function ingestDepsOf(
 					),
 				}
 			: {}),
+		// And counted for the project's live alerts, in its library object, their notices sent (§5.29).
+		...liveOf(env, ctx, definitions),
 		// And the emails identified people set, kept for conversions' email match where a project has it on (§5.61).
 		...matchesOf(env, ctx),
 		// And sampled for the project's AI evaluations, each match queued (§5.43).

@@ -16,13 +16,40 @@
 
 import {
 	type AlertState,
+	chargeNotice,
+	conditionText,
+	countIn,
+	countText,
+	decideFiringEpisode,
+	evaluateLifecycleCheck,
+	evaluateLifecycleFailure,
+	firstSeenText,
+	type LifecycleCheck,
+	type LiveBucket,
+	type LiveBudget,
 	type LiveCondition,
 	type LiveDefinition,
 	type LiveFilters,
+	LIVE_ALERT_ERRORED,
+	LIVE_ALERT_FIRING,
+	LIVE_ALERT_RESOLVED,
 	LIVE_INTERVAL,
+	LIVE_NOTICES_PER_HOUR,
+	livePolicy,
+	liveSnapshot,
+	MAX_FIRST_SEEN_VALUES,
 	MAX_LIVE_ALERTS,
+	MAX_VISITORS_A_MINUTE,
+	minuteOf,
+	nextTellable,
 	PERSONAL_TAGS,
+	quietAt,
 	type ScheduleRestriction,
+	SPIKE_BUCKET_MINUTES,
+	SPIKE_BUCKETS,
+	spikeOf,
+	visitorsIn,
+	windowStart,
 } from "@plovent/alerts";
 import { uuidT } from "@plovent/schema";
 import type { AgentAlertCaps, AlertRefusal } from "./alerts.ts";
@@ -221,10 +248,87 @@ export interface LiveReading {
 	first_seen_count: number | null;
 }
 
+/**
+ * What the edge matched of one stored batch to one alert
+ * (`@plovent/destinations`' `matchLive`): each event's uuid, when it was
+ * stored, its visitor's hash where the alert counts visitors, and the
+ * property's value where it counts firsts; and how many matched past the
+ * batch's cap, counted without them.
+ */
+export interface LiveMatched {
+	alert_id: string;
+	events: Array<{ uuid: string; at: number; visitor: string | null; value: string | null }>;
+	more: number;
+}
+
+/** An internal event a live alert tells, as `internalEvents().emit` takes it: its uuid the notice's id. */
+export interface LiveNoticeEvent {
+	event: string;
+	uuid: string;
+	timestamp: string;
+	properties: Record<string, unknown>;
+}
+
+/** A notice the Worker that observed sends at once, and then says so (`liveNoticesSent`). */
+export interface LiveNotice {
+	id: string;
+	alert_id: string;
+	event: LiveNoticeEvent;
+}
+
+/** What observing a batch made: the notices to send now, and whether what the edge matches changed. */
+export interface LiveObserved {
+	notices: LiveNotice[];
+	republish: boolean;
+}
+
+/** The destinations' queue's message the alarm sends a notice in, one the Worker did not say it sent. */
+export const LIVE_NOTICE_MESSAGE = "live_alert_notice";
+
+export interface LiveNoticeMessage {
+	kind: typeof LIVE_NOTICE_MESSAGE;
+	project: string;
+	event: LiveNoticeEvent;
+}
+
+/** Whether a queue message is a live alert's notice. */
+export function isLiveNoticeMessage(body: unknown): body is LiveNoticeMessage {
+	const message = body as Partial<LiveNoticeMessage> | null;
+	return (
+		message?.kind === LIVE_NOTICE_MESSAGE &&
+		typeof message.project === "string" &&
+		typeof message.event?.uuid === "string" &&
+		typeof message.event.event === "string"
+	);
+}
+
+/** Where the alarm sends the notices the Worker did not: the destinations' queue. */
+export interface LiveNoticeQueue {
+	send(message: LiveNoticeMessage): Promise<unknown>;
+}
+
+/** How long the Worker that observed has to say it sent a notice before the alarm sends it. */
+export const LIVE_NOTICE_GRACE_MS = 60_000;
+/** The most notices an alarm sends at once: the rest at its next. */
+export const LIVE_NOTICES_A_DRAIN = 50;
+const FIRST_RETRY_MS = 30_000;
+const LAST_RETRY_MS = 3_600_000;
+
+/** When a notice tried `attempts` times is tried again: half a minute on, doubling to an hour. */
+export const liveRetryAt = (attempts: number, now: number): number =>
+	now + Math.min(FIRST_RETRY_MS * 2 ** Math.max(0, attempts - 1), LAST_RETRY_MS);
+
+/** What observing needs besides the batch: the time, and the project's time zone, for quiet hours. */
+export interface LiveClock {
+	now: number;
+	timezone: string;
+}
+
 /** `LIVE_ALERTS_MAX` unless set. */
 export const DEFAULT_MAX_LIVE_ALERTS = MAX_LIVE_ALERTS;
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 /** The minutes a live alert keeps: two hours. */
 export const LIVE_MINUTES_KEPT = 120;
@@ -710,11 +814,509 @@ export class LiveAlertBook {
 		);
 	}
 
-	/** When the alarm should next wake for live alerts: a minute on while publishing has failed. Null for nothing. */
+	/**
+	 * When the alarm should next wake for live alerts: a minute on while
+	 * publishing has failed; when the soonest notice not yet sent is due.
+	 * Null for nothing.
+	 */
 	nextAlarm(now: number): number | null {
 		const times: number[] = [];
 		if (this.unpublished()) times.push(now + MINUTE_MS);
+		const due = this.sql
+			.exec<{ at: number | null }>(
+				"SELECT min(next_at) AS at FROM live_notices WHERE sent_at IS NULL AND next_at IS NOT NULL",
+			)
+			.toArray()[0]?.at;
+		if (due !== null && due !== undefined) times.push(Math.max(due, now));
 		return times.length > 0 ? Math.min(...times) : null;
+	}
+
+	// ---- Observing and judging (API.md §5.29) -----------------------------------
+
+	/**
+	 * A stored batch's matches counted and judged, in one transaction: each
+	 * event not counted before added to its minute, its hour, its visitors and
+	 * its alert's first-seen values; then each alert it touched judged —
+	 * a count, a spike, a first-seen value — and what that tells written as
+	 * notices. An event already counted, a queue's retry, counts nothing; one
+	 * stored before its alert was watching neither.
+	 */
+	observe(matched: readonly LiveMatched[], clock: LiveClock): LiveObserved {
+		return this.transact(() => {
+			const { now } = clock;
+			const notices: LiveNotice[] = [];
+			let republish = false;
+			const fresh = new Map<string, boolean>();
+			const isFresh = (uuid: string): boolean => {
+				const known = fresh.get(uuid);
+				if (known !== undefined) return known;
+				const seen =
+					this.sql.exec("SELECT 1 AS one FROM live_seen WHERE uuid = ?", uuid).toArray().length > 0;
+				fresh.set(uuid, !seen);
+				return !seen;
+			};
+			for (const match of matched) {
+				const alert = this.row(match.alert_id);
+				if (!alert || !alert.enabled || alert.halted !== null) continue;
+				const minutes = new Map<number, { count: number; visitors: Set<string> }>();
+				const hours = new Map<number, number>();
+				const values: string[] = [];
+				const add = (at: number, n: number, visitor: string | null) => {
+					const minute = minuteOf(at);
+					const bucket = minutes.get(minute) ?? { count: 0, visitors: new Set<string>() };
+					bucket.count += n;
+					if (visitor !== null) bucket.visitors.add(visitor);
+					minutes.set(minute, bucket);
+					const hour = Math.floor(at / HOUR_MS) * HOUR_MS;
+					hours.set(hour, (hours.get(hour) ?? 0) + n);
+				};
+				for (const event of match.events) {
+					if (!isFresh(event.uuid)) continue;
+					// By arrival, and never later than now.
+					const at = Math.min(event.at, now);
+					if (at < alert.observing_since) continue;
+					add(at, 1, event.visitor);
+					if (event.value !== null && !values.includes(event.value)) values.push(event.value);
+				}
+				if (match.more > 0) add(now, match.more, null);
+				if (minutes.size === 0) continue;
+				this.count(alert, minutes, hours);
+				const judged = this.judgeObserved(alert, values, clock);
+				notices.push(...judged.notices);
+				republish ||= judged.halted;
+			}
+			for (const [uuid, isNew] of fresh) {
+				if (isNew) this.sql.exec("INSERT INTO live_seen (uuid, at) VALUES (?, ?)", uuid, now);
+			}
+			return { notices, republish };
+		});
+	}
+
+	/** A batch's minutes and hours added to what an alert has counted. */
+	private count(
+		alert: StoredLiveAlert,
+		minutes: ReadonlyMap<number, { count: number; visitors: ReadonlySet<string> }>,
+		hours: ReadonlyMap<number, number>,
+	): void {
+		const visitors = alert.condition.kind === "count" && alert.condition.of === "visitors";
+		for (const [minute, bucket] of minutes) {
+			const kept = this.sql
+				.exec<{ count: number; visitors: string | null }>(
+					"SELECT count, visitors FROM live_buckets WHERE alert_id = ? AND minute = ?",
+					alert.id,
+					minute,
+				)
+				.toArray()[0];
+			let hashes: string[] | null = null;
+			if (visitors) {
+				const all = new Set(parsed<string[]>(kept?.visitors, []));
+				for (const visitor of bucket.visitors) {
+					if (all.size >= MAX_VISITORS_A_MINUTE) break;
+					all.add(visitor);
+				}
+				hashes = [...all];
+			}
+			this.sql.exec(
+				`INSERT INTO live_buckets (alert_id, minute, count, visitors) VALUES (?, ?, ?, ?)
+				 ON CONFLICT (alert_id, minute) DO UPDATE SET count = excluded.count, visitors = excluded.visitors`,
+				alert.id,
+				minute,
+				(kept?.count ?? 0) + bucket.count,
+				hashes === null ? null : JSON.stringify(hashes),
+			);
+		}
+		for (const [hour, n] of hours) {
+			this.sql.exec(
+				`INSERT INTO live_hours (alert_id, hour, count) VALUES (?, ?, ?)
+				 ON CONFLICT (alert_id, hour) DO UPDATE SET count = count + excluded.count`,
+				alert.id,
+				hour,
+				n,
+			);
+		}
+	}
+
+	/** An alert's minutes from `from` on, oldest first. */
+	private bucketsFrom(id: string, from: number): LiveBucket[] {
+		return this.sql
+			.exec<{ minute: number; count: number; visitors: string | null }>(
+				"SELECT minute, count, visitors FROM live_buckets WHERE alert_id = ? AND minute >= ? ORDER BY minute",
+				id,
+				from,
+			)
+			.toArray()
+			.map((row) => ({
+				minute: row.minute,
+				count: row.count,
+				...(row.visitors === null ? {} : { visitors: parsed<string[]>(row.visitors, []) }),
+			}));
+	}
+
+	/** An alert judged after a batch was counted: a count, a spike, or its new values. */
+	private judgeObserved(
+		alert: StoredLiveAlert,
+		values: readonly string[],
+		clock: LiveClock,
+	): { notices: LiveNotice[]; halted: boolean } {
+		const condition = alert.condition;
+		if (condition.kind === "first_seen") return this.judgeFirsts(alert, values, clock);
+		// A stop is judged by the alarm, every minute: an event arriving ends none.
+		if (condition.kind === "stopped") return { notices: [], halted: false };
+		return { notices: this.judge(alert, clock), halted: false };
+	}
+
+	/**
+	 * A count or a spike judged at `clock.now` by the lifecycle, the alert
+	 * written, and what it tells.
+	 */
+	judge(alert: StoredLiveAlert, clock: LiveClock): LiveNotice[] {
+		const { now } = clock;
+		const condition = alert.condition;
+		let check: LifecycleCheck;
+		let value: number | null = null;
+		let properties: Record<string, unknown> = {};
+		let resolvedText = "";
+		if (condition.kind === "count") {
+			const buckets = this.bucketsFrom(alert.id, windowStart(now, condition.window_minutes));
+			value =
+				condition.of === "visitors"
+					? visitorsIn(buckets, now, condition.window_minutes)
+					: countIn(buckets, now, condition.window_minutes);
+			check = { threshold_breached: value >= condition.above };
+			const found = countText(alert.event, condition, value);
+			properties = {
+				value,
+				threshold: condition.above,
+				window_minutes: condition.window_minutes,
+				message: `${found}: the alert asks for ${conditionText(alert.event, condition)}.`,
+			};
+			resolvedText = `${found}, under the ${condition.above.toLocaleString("en-US")} the alert asks for.`;
+		} else if (condition.kind === "spike") {
+			const from =
+				Math.floor(now / (SPIKE_BUCKET_MINUTES * MINUTE_MS)) * SPIKE_BUCKET_MINUTES * MINUTE_MS;
+			const buckets = this.bucketsFrom(
+				alert.id,
+				from - (SPIKE_BUCKETS - 1) * SPIKE_BUCKET_MINUTES * MINUTE_MS,
+			);
+			const reading = spikeOf(buckets, now, alert.observing_since, condition);
+			if (reading === null) {
+				check = { threshold_breached: false, is_inconclusive: true };
+			} else {
+				value = reading.current;
+				check = { threshold_breached: reading.breached };
+				const mean = Math.round(reading.baseline * 10) / 10;
+				properties = {
+					value: reading.current,
+					baseline: mean,
+					multiplier: condition.multiplier,
+					message: `${reading.current.toLocaleString("en-US")} ${alert.event} events in the current 5 minutes, over ${condition.multiplier} times the hour before's mean of ${mean.toLocaleString("en-US")}.`,
+				};
+				resolvedText = `${reading.current.toLocaleString("en-US")} ${alert.event} events in the current 5 minutes, against the hour before's mean of ${mean.toLocaleString("en-US")}.`;
+			}
+		} else {
+			return [];
+		}
+		return this.decide(alert, check, value, properties, resolvedText, clock);
+	}
+
+	/** The lifecycle's decision on a check, the alert written as it leaves it, and what it tells. */
+	private decide(
+		alert: StoredLiveAlert,
+		check: LifecycleCheck,
+		value: number | null,
+		properties: Record<string, unknown>,
+		resolvedText: string,
+		clock: LiveClock,
+	): LiveNotice[] {
+		const { now } = clock;
+		const policy = livePolicy(alert);
+		const snapshot = liveSnapshot(alert);
+		const outcome = evaluateLifecycleCheck(
+			snapshot,
+			{ ...check, muted: quietAt(this.quiet(alert, clock), now) },
+			now,
+			policy,
+		);
+		const episode = decideFiringEpisode(snapshot, outcome, now, policy);
+		const next: StoredLiveAlert = {
+			...alert,
+			state: outcome.new_state as LiveState,
+			consecutive_failures: outcome.consecutive_failures,
+			firing_started_at:
+				episode === null || episode.ended ? null : (episode.started_at ?? alert.firing_started_at),
+			last_judged_at: check.is_inconclusive ? alert.last_judged_at : now,
+			last_value: value ?? alert.last_value,
+			last_notified_at: outcome.update_last_notified_at ? now : alert.last_notified_at,
+		};
+		const notices: LiveNotice[] = [];
+		if (outcome.notification === "fire") {
+			const told = this.tell(next, "firing", LIVE_ALERT_FIRING, properties, clock);
+			if (told) notices.push(told);
+		} else if (outcome.notification === "resolve") {
+			const told = this.tell(
+				next,
+				"resolved",
+				LIVE_ALERT_RESOLVED,
+				{ value, message: resolvedText },
+				clock,
+			);
+			if (told) notices.push(told);
+		} else if (outcome.notification === "error") {
+			const told = this.tell(
+				next,
+				"errored",
+				LIVE_ALERT_ERRORED,
+				{ error_message: outcome.error_message },
+				clock,
+			);
+			if (told) notices.push(told);
+		}
+		this.put(next);
+		return notices;
+	}
+
+	/**
+	 * A first-seen alert's new values claimed, and told in one notice where
+	 * the alert knows the property's past (it was seeded) and is not snoozed;
+	 * held to the end of quiet hours where they are on. Past
+	 * `MAX_FIRST_SEEN_VALUES` the alert stops judging, and says why once.
+	 */
+	private judgeFirsts(
+		alert: StoredLiveAlert,
+		values: readonly string[],
+		clock: LiveClock,
+	): { notices: LiveNotice[]; halted: boolean } {
+		const { now } = clock;
+		if (alert.condition.kind !== "first_seen") return { notices: [], halted: false };
+		const fresh: string[] = [];
+		for (const value of values) {
+			const known =
+				this.sql
+					.exec(
+						"SELECT 1 AS one FROM live_firsts WHERE alert_id = ? AND value = ?",
+						alert.id,
+						value,
+					)
+					.toArray().length > 0;
+			if (known) continue;
+			this.sql.exec(
+				"INSERT INTO live_firsts (alert_id, value, first_at, seeded) VALUES (?, ?, ?, 0)",
+				alert.id,
+				value,
+				now,
+			);
+			fresh.push(value);
+		}
+		const known = this.firstSeenCount(alert) ?? 0;
+		let next: StoredLiveAlert = { ...alert, last_value: known, last_judged_at: now };
+		const notices: LiveNotice[] = [];
+		if (known > MAX_FIRST_SEEN_VALUES) {
+			const halted = `\`${alert.condition.property}\` has more than ${MAX_FIRST_SEEN_VALUES.toLocaleString("en-US")} values, so a new one is not news: watch a property with fewer, or filter the event to fewer.`;
+			const outcome = evaluateLifecycleFailure(next, { error_message: halted }, livePolicy(next));
+			next = {
+				...next,
+				halted,
+				state: outcome.new_state as LiveState,
+				consecutive_failures: outcome.consecutive_failures,
+			};
+			if (outcome.notification === "error") {
+				const told = this.tell(
+					next,
+					"errored",
+					LIVE_ALERT_ERRORED,
+					{ error_message: halted },
+					clock,
+				);
+				if (told) notices.push(told);
+			}
+			this.put(next);
+			return { notices, halted: true };
+		}
+		const snoozed = alert.snoozed_until !== null && alert.snoozed_until > now;
+		if (fresh.length > 0 && alert.seeded_at !== null && !snoozed) {
+			const told = this.tell(
+				next,
+				"firing",
+				LIVE_ALERT_FIRING,
+				{
+					values: fresh.slice(0, 10),
+					new_values: fresh.length,
+					property: alert.condition.property,
+					message: `${firstSeenText(alert.condition.property, fresh)}.`,
+				},
+				clock,
+			);
+			if (told) {
+				notices.push(told);
+				next = { ...next, last_notified_at: now };
+			}
+		}
+		this.put(next);
+		return { notices, halted: false };
+	}
+
+	/** What quiet hours and weekends read of an alert. */
+	private quiet(alert: StoredLiveAlert, clock: LiveClock) {
+		return {
+			id: alert.id,
+			schedule_restriction: alert.schedule_restriction,
+			skip_weekend: alert.skip_weekend,
+			timezone: clock.timezone,
+		};
+	}
+
+	/**
+	 * A notice written in the judging transaction, its internal event made:
+	 * charged to the project's budget, or, past it, counted on the alert to
+	 * be told as one summary; inside quiet hours, due at their end, else
+	 * handed back to the Worker to send now and due to the alarm a minute on.
+	 * The notice handed back, or null where it waits.
+	 */
+	private tell(
+		alert: StoredLiveAlert,
+		kind: "firing" | "resolved" | "errored" | "held",
+		event: string,
+		properties: Record<string, unknown>,
+		clock: LiveClock,
+	): LiveNotice | null {
+		const { now } = clock;
+		const budget = this.sql
+			.exec<{ tokens: number; at: number }>("SELECT tokens, at FROM live_budget WHERE one = 1")
+			.toArray()[0];
+		const charged = chargeNotice(budget ?? null, now);
+		this.writeBudget(charged.budget);
+		if (!charged.admitted) {
+			alert.held += 1;
+			return null;
+		}
+		const id = crypto.randomUUID();
+		const made: LiveNoticeEvent = {
+			event,
+			uuid: id,
+			timestamp: new Date(now).toISOString(),
+			properties: {
+				alert_id: alert.id,
+				alert_name: alert.name,
+				watched_event: alert.event,
+				condition_kind: alert.condition.kind,
+				condition: conditionText(alert.event, alert.condition),
+				state: kind === "resolved" ? "not_firing" : kind === "errored" ? "errored" : "firing",
+				...properties,
+				// Counted as stored, before the table commits it.
+				provisional: true,
+			},
+		};
+		const quiet = kind !== "errored" && quietAt(this.quiet(alert, clock), now);
+		const due = quiet ? nextTellable(this.quiet(alert, clock), now) : now + LIVE_NOTICE_GRACE_MS;
+		this.sql.exec(
+			`INSERT INTO live_notices (id, alert_id, kind, event, at, attempts, next_at, sent_at)
+			 VALUES (?, ?, ?, ?, ?, 0, ?, NULL)`,
+			id,
+			alert.id,
+			kind,
+			JSON.stringify(made),
+			now,
+			due,
+		);
+		return quiet ? null : { id, alert_id: alert.id, event: made };
+	}
+
+	private writeBudget(budget: LiveBudget): void {
+		this.sql.exec(
+			`INSERT INTO live_budget (one, tokens, at) VALUES (1, ?, ?)
+			 ON CONFLICT (one) DO UPDATE SET tokens = excluded.tokens, at = excluded.at`,
+			budget.tokens,
+			budget.at,
+		);
+	}
+
+	/**
+	 * The notices held past the budget, told as one summary an alert once
+	 * the bucket has a token again: written for the alarm to send.
+	 */
+	tellHeld(clock: LiveClock): void {
+		this.transact(() => {
+			const holding = this.sql
+				.exec<LiveRow>("SELECT * FROM live_alerts WHERE held > 0 ORDER BY id")
+				.toArray()
+				.map(liveAlertOf);
+			for (const alert of holding) {
+				const held = alert.held;
+				const next = { ...alert, held: 0 };
+				this.tell(
+					next,
+					"held",
+					LIVE_ALERT_FIRING,
+					{
+						held,
+						message: `${held.toLocaleString("en-US")} more ${held === 1 ? "notice" : "notices"} from this alert were held: a project's live alerts tell ${LIVE_NOTICES_PER_HOUR} an hour at most.`,
+					},
+					clock,
+				);
+				// Past the budget still (`tell` counted it on `next`): held as it was, and the rest too.
+				if (next.held > 0) break;
+				this.put(next);
+			}
+		});
+	}
+
+	/** Notices the Worker sent: kept as the alert's record, no longer due. */
+	noticesSent(ids: readonly string[], now: number): void {
+		this.transact(() => {
+			for (const id of ids) {
+				this.sql.exec(
+					"UPDATE live_notices SET sent_at = ?, next_at = NULL WHERE id = ? AND sent_at IS NULL",
+					now,
+					id,
+				);
+			}
+		});
+	}
+
+	/**
+	 * The notices due and not yet sent, at most `LIVE_NOTICES_A_DRAIN`, each
+	 * handed to `send`: sent, kept as the record; not, tried again half a
+	 * minute on, doubling to an hour. How many went.
+	 */
+	async drain(
+		now: number,
+		send: ((event: LiveNoticeEvent) => Promise<unknown>) | null,
+	): Promise<number> {
+		const due = this.sql
+			.exec<{ id: string; event: string; attempts: number }>(
+				`SELECT id, event, attempts FROM live_notices
+				 WHERE sent_at IS NULL AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at LIMIT ?`,
+				now,
+				LIVE_NOTICES_A_DRAIN,
+			)
+			.toArray();
+		let sent = 0;
+		for (const row of due) {
+			const attempts = row.attempts + 1;
+			try {
+				if (!send) throw new Error("no destinations' queue is bound");
+				await send(parsed<LiveNoticeEvent>(row.event, null as never));
+				this.sql.exec(
+					"UPDATE live_notices SET sent_at = ?, next_at = NULL, attempts = ? WHERE id = ?",
+					now,
+					attempts,
+					row.id,
+				);
+				sent++;
+			} catch (error) {
+				console.error(
+					"a live alert's notice not queued; tried again later",
+					error instanceof Error ? error.message : "error",
+				);
+				this.sql.exec(
+					"UPDATE live_notices SET attempts = ?, next_at = ? WHERE id = ?",
+					attempts,
+					liveRetryAt(attempts, now),
+					row.id,
+				);
+			}
+		}
+		return sent;
 	}
 
 	/** Whether any live alert stands: the alarm has nothing of theirs to do otherwise. */
@@ -737,6 +1339,7 @@ export function liveSettingsOf(env: { LIVE_ALERTS_MAX?: string | number }): Live
 export type { LiveCondition, LiveDefinition, LiveFilters, LiveSpec } from "@plovent/alerts";
 // What the API reads a live alert's request with (`@plovent/alerts`' `live.ts`), through this package.
 export {
+	conditionText,
 	DEFAULT_RENOTIFY_MINUTES,
 	LIVE_INTERVAL,
 	liveDestinationFilters,

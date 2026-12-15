@@ -296,3 +296,84 @@ describe("agents' own limits on live alerts (§5.29, §5.45)", () => {
 		expect((await p.call("GET", `/v0/alerts/${made.id}`)).status).toBe(200);
 	});
 });
+
+describe("a live alert's destinations and test delivery (§5.29)", () => {
+	const SENDER = {
+		from: { email: "alerts@example.com", name: "" },
+		send: async () => ({ messageId: "x" }),
+	};
+	const functions = async (p: ReturnType<typeof project>) =>
+		(
+			(await p.flags.listHogFunctions()) as unknown as Array<{
+				name: string;
+				deleted?: boolean;
+				filters: { events: Array<{ id: string }> };
+			}>
+		).filter((fn) => !fn.deleted);
+
+	it("hear it fire and resolve, and by email its stopping too", async () => {
+		const p = project({ destinations: { sql: nodeSql(), email: SENDER } });
+		const made = await p.make();
+		const url = `/v0/alerts/${made.id}/destinations`;
+		const webhook = await p.call("POST", url, {
+			type: "webhook",
+			webhook_url: "https://hooks.example.com/live",
+		});
+		expect(webhook.status, JSON.stringify(webhook.body)).toBe(201);
+		const discord = await p.call("POST", url, {
+			type: "discord",
+			webhook_url: "https://discord.com/api/webhooks/1/secret",
+		});
+		expect(discord.status, JSON.stringify(discord.body)).toBe(201);
+		const email = await p.call("POST", url, {
+			type: "email",
+			email_addresses: ["owner@example.com"],
+		});
+		expect(email.status, JSON.stringify(email.body)).toBe(201);
+		const heard = (await functions(p)).map((fn) => [
+			fn.name,
+			fn.filters.events.map((event) => event.id),
+		]);
+		expect(heard).toEqual([
+			[
+				"Live alert — Checkouts surged (firing, resolved) → Webhook hooks.example.com",
+				["$live_alert_firing", "$live_alert_resolved"],
+			],
+			["Live alert — Checkouts surged (firing) → Discord", ["$live_alert_firing"]],
+			["Live alert — Checkouts surged (resolved) → Discord", ["$live_alert_resolved"]],
+			["Live alert — Checkouts surged (firing) → Email", ["$live_alert_firing"]],
+			["Live alert — Checkouts surged (resolved) → Email", ["$live_alert_resolved"]],
+			["Live alert — Checkouts surged (errored) → Email", ["$live_alert_errored"]],
+		]);
+		// Deleted with the alert.
+		expect((await p.call("DELETE", `/v0/alerts/${made.id}`)).status).toBe(204);
+		expect(await functions(p)).toEqual([]);
+	});
+
+	it("sends a test of its firing, marked a test", async () => {
+		const p = project({
+			destinations: { sql: nodeSql() },
+			targets: () => [{ id: "fn", name: "Webhook", template_id: "template-webhook" } as never],
+		});
+		const made = await p.make();
+		await p.call("POST", `/v0/alerts/${made.id}/destinations`, {
+			type: "webhook",
+			webhook_url: "https://hooks.example.com/live",
+		});
+		const sent = await p.call("POST", `/v0/alerts/${made.id}/test-delivery`);
+		expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+		expect(p.emitted).toMatchObject([
+			{
+				event: "$live_alert_firing",
+				properties: {
+					alert_id: made.id,
+					alert_name: "[TEST] Checkouts surged",
+					watched_event: "checkout",
+					condition: "at least 20 checkout events in 5 minutes",
+					message: "Test alert from Plovent. No action is needed.",
+					is_test: true,
+				},
+			},
+		]);
+	});
+});

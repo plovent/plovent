@@ -1012,6 +1012,10 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		deps.destinations.dispatch(tenant.project_id, stored);
 	}
 
+	// And counted for the project's live alerts, once the batch is settled for the same
+	// reason: what they count is what was stored (API.md §5.29).
+	if (deps.live && stored.length > 0 && settled) deps.live.dispatch(tenant.project_id, stored);
+
 	// And sampled for the project's AI evaluations, as PostHog's scheduler samples
 	// generations, once the batch is settled for the same reason (API.md §5.43).
 	if (deps.evaluations && stored.length > 0 && settled) {

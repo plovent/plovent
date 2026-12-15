@@ -4,6 +4,7 @@ import { DailyJob, type DailyJobEnv } from "../src/daily-job.ts";
 import type { CapturedBatch } from "@plovent/edge";
 import type { EventOutcome, IngestResult } from "@plovent/ingest";
 import { LabBufferObject } from "../src/lab-buffer.ts";
+import { LibraryDO, type LibraryEnv, type LiveNoticeMessage } from "@plovent/library";
 import { lazyObject } from "../src/lazy.ts";
 
 export { DailyJob } from "../src/daily-job.ts";
@@ -78,6 +79,33 @@ export class TestLabBufferDO extends LabBufferObject {
 			heatmap_bytes: 0,
 			outcomes,
 		};
+	}
+}
+
+/**
+ * The project's library object, its destinations' queue a stand-in that
+ * keeps what the alarm sends it: live alerts' observing, judging and
+ * notices in workerd (live-alerts.test.ts).
+ */
+export class LiveLibraryDO extends LibraryDO {
+	private readonly queued: LiveNoticeMessage[] = [];
+
+	constructor(ctx: DurableObjectState, env: LibraryEnv) {
+		const queued: LiveNoticeMessage[] = [];
+		super(ctx, {
+			...env,
+			DESTINATIONS_QUEUE: {
+				send: async (message: LiveNoticeMessage) => {
+					queued.push(message);
+				},
+			},
+		});
+		this.queued = queued;
+	}
+
+	/** What the alarm sent to the destinations' queue. */
+	queuedNotices(): LiveNoticeMessage[] {
+		return [...this.queued];
 	}
 }
 

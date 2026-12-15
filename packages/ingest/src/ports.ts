@@ -642,6 +642,12 @@ export interface IngestDeps {
 	destinations?: DestinationDispatcher;
 	/** AI evaluations, if the deployment runs them. */
 	evaluations?: EvaluationDispatcher;
+	/**
+	 * Live alerts (API.md §5.29), if the deployment keeps them: told each
+	 * settled batch's stored events, as destinations are, to count and judge
+	 * off the response path.
+	 */
+	live?: DestinationDispatcher;
 	/** Conversions' email match (API.md §5.61), if the deployment keeps one. */
 	matches?: EmailMatchIndexer;
 	/**

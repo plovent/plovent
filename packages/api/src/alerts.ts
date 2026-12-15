@@ -38,6 +38,7 @@ import {
 	type AskQuestion,
 	type AskSql,
 	type ChecksQuery,
+	conditionText,
 	DEFAULT_SIMULATION_DETECTOR,
 	DelayedEvaluationUnavailable,
 	type DetectorConfig,
@@ -70,7 +71,8 @@ import {
 	INSIGHT_ALERT_NOTICES,
 	type InternalEvent,
 	type InternalEventTarget,
-	type NoticeSpec,
+	LIVE_ALERT_FIRING,
+	LIVE_ALERT_NOTICES,
 	noticeFunction,
 	type StoredHogFunction,
 	urlHostname,
@@ -697,6 +699,30 @@ export async function updateAlert(
 }
 
 /** An alert the token may see, or 404: its question's scope held. */
+/** What seeing a live alert needs besides `alert:read`: counting events (§5.29). */
+export const LIVE_ALERT_SCOPE: Scope = "query:read";
+
+/**
+ * The alert by this id, either kind, as its destinations and test delivery
+ * see it: its name, and the notices its destinations may hear. A live alert
+ * needs `LIVE_ALERT_SCOPE`; an insight alert, its question's scope.
+ */
+async function noticedAlert(library: LibraryClient, id: string, holds: (scope: Scope) => boolean) {
+	const live = await library.liveAlert(id);
+	if (live) {
+		if (!holds(LIVE_ALERT_SCOPE)) throw noAlert(id);
+		return {
+			id,
+			name: live.alert.name,
+			notices: LIVE_ALERT_NOTICES,
+			live: live.alert,
+			insight: null,
+		};
+	}
+	const view = await visibleAlert(library, id, holds);
+	return { id, name: view.alert.name, notices: INSIGHT_ALERT_NOTICES, live: null, insight: view };
+}
+
 async function visibleAlert(
 	library: LibraryClient,
 	id: string,
@@ -928,7 +954,7 @@ export async function testAlertDelivery(
 	now: number,
 	holds: (scope: Scope) => boolean,
 ) {
-	const view = await visibleAlert(library, id, holds);
+	const noticed = await noticedAlert(library, id, holds);
 	const admitted = await library.admitAlertTestDelivery(now);
 	if ("retryAt" in admitted) {
 		const seconds = Math.max(1, Math.ceil((admitted.retryAt - now) / 1000));
@@ -942,27 +968,50 @@ export async function testAlertDelivery(
 			{ "retry-after": String(seconds) },
 		);
 	}
-	const active = activeAlertDestinations(flags ? await flags.listHogFunctions() : [], id);
+	const firing = noticed.notices[0]?.event_id as string;
+	const active = activeAlertDestinations(flags ? await flags.listHogFunctions() : [], id, [firing]);
 	if (active.length === 0) throw conflict("Add an active destination before sending a test.");
-	const { alert, insight } = view;
-	const properties = firingEventProperties(
-		{
-			alert: {
-				id: alert.id,
-				name: alert.name,
-				state: alert.state,
-				last_checked_at: alert.last_checked_at,
-				detector_config: alert.detector_config as { type?: string; operator?: string } | null,
+	let event: InternalEvent;
+	if (noticed.live) {
+		// A live alert's firing, as its notices say it, its message a test's (§5.29).
+		const live = noticed.live;
+		event = {
+			event: LIVE_ALERT_FIRING,
+			properties: {
+				alert_id: live.id,
+				alert_name: `[TEST] ${live.name}`,
+				watched_event: live.event,
+				condition_kind: live.condition.kind,
+				condition: conditionText(live.event, live.condition),
+				state: "firing",
+				message: TEST_BREACH,
+				is_test: true,
+				provisional: true,
 			},
-			projectName: project,
-			insight: { name: insight.name, short_id: insight.short_id },
-		},
-		{ breaches: TEST_BREACH, is_test: true, alert_name: `[TEST] ${alert.name}` },
-	);
+		};
+	} else {
+		const { alert, insight } = noticed.insight;
+		event = {
+			event: INSIGHT_ALERT_FIRING_EVENT,
+			properties: firingEventProperties(
+				{
+					alert: {
+						id: alert.id,
+						name: alert.name,
+						state: alert.state,
+						last_checked_at: alert.last_checked_at,
+						detector_config: alert.detector_config as { type?: string; operator?: string } | null,
+					},
+					projectName: project,
+					insight: { name: insight.name, short_id: insight.short_id },
+				},
+				{ breaches: TEST_BREACH, is_test: true, alert_name: `[TEST] ${alert.name}` },
+			),
+		};
+	}
 	let taken: InternalEventTarget[] = [];
 	try {
-		if (deps?.emit)
-			taken = await deps.emit(project, { event: INSIGHT_ALERT_FIRING_EVENT, properties });
+		if (deps?.emit) taken = await deps.emit(project, event);
 	} catch (error) {
 		console.error("alert test delivery not sent", error instanceof Error ? error.message : "error");
 	}
@@ -1121,9 +1170,13 @@ export const MAX_DESTINATIONS_PER_ALERT = 5;
 /** The kinds an insight alert's destination may be: PostHog's Slack, and Plovent's four. */
 const ALERT_DESTINATION_KINDS = ["slack", "webhook", "teams", "discord", "email"] as const;
 
-/** The events an insight alert's destinations hear: its firing, and for email its failures too. */
-const INSIGHT_ALERT_EVENTS: ReadonlySet<string> = new Set(
-	INSIGHT_ALERT_NOTICES.map((spec) => spec.event_id),
+/**
+ * The events an alert's destinations hear: an insight alert's firing, and for
+ * email its failures too; a live alert's firing and resolving, and for email
+ * its stopping too.
+ */
+const ALERT_EVENTS: ReadonlySet<string> = new Set(
+	[...INSIGHT_ALERT_NOTICES, ...LIVE_ALERT_NOTICES].map((spec) => spec.event_id),
 );
 
 /**
@@ -1139,7 +1192,7 @@ function ownedAlertDestinations(functions: readonly unknown[], alertId: string) 
 				fn.template_id !== null &&
 				ALERT_DESTINATION_TYPES[fn.template_id] !== undefined &&
 				(fn.filters.events ?? []).some(
-					(event) => isObject(event) && INSIGHT_ALERT_EVENTS.has(String(event.id)),
+					(event) => isObject(event) && ALERT_EVENTS.has(String(event.id)),
 				),
 		)
 		.sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -1208,10 +1261,11 @@ export async function createAlertDestination(
 	}
 	const request = destinationRequestOf(body, text);
 	if (request.type === "slack") throw slackNotBuilt("An alert");
-	const view = await visibleAlert(c.library, id, c.holds);
+	const view = await noticedAlert(c.library, id, c.holds);
 	const { flags, deps } = destinationsOf(c);
 	const functions = await flags.listHogFunctions();
-	if (activeAlertDestinations(functions, id).length >= MAX_DESTINATIONS_PER_ALERT) {
+	const firing = view.notices[0]?.event_id as string;
+	if (activeAlertDestinations(functions, id, [firing]).length >= MAX_DESTINATIONS_PER_ALERT) {
 		throw invalid(
 			"invalid_value",
 			`This alert already has ${MAX_DESTINATIONS_PER_ALERT} destinations. Remove one to add another.`,
@@ -1223,31 +1277,37 @@ export async function createAlertDestination(
 	if (owned.some((fn) => keyOf(fn.template_id as string, configOf(fn)) === wanted)) {
 		throw invalid("invalid_value", "This destination is already configured for this alert.");
 	}
-	const alert = { id: view.alert.id, name: view.alert.name };
+	const alert = { id: view.id, name: view.name };
 	const properties = [{ key: "alert_id", value: alert.id, operator: "exact", type: "event" }];
-	const [firing] = INSIGHT_ALERT_NOTICES as [NoticeSpec];
+	// What a webhook or a chat channel hears: an insight alert's firing; a live alert's firing and
+	// resolving. Email hears every notice besides.
+	const heard = view.live
+		? view.notices.filter((spec) => spec.display_kind !== "errored")
+		: view.notices.slice(0, 1);
+	const product = view.live ? "Live alert" : "Alert";
 	let bodies: Record<string, unknown>[];
 	if (request.type === "webhook") {
 		// PostHog's sub-template: the webhook template's own body, the whole event.
+		const kinds = heard.map((spec) => spec.display_kind).join(", ");
 		bodies = [
 			{
 				type: "internal_destination",
 				enabled: true,
 				filters: {
 					source: "internal-events",
-					events: [{ id: firing.event_id, type: "events" }],
+					events: heard.map((spec) => ({ id: spec.event_id, type: "events" })),
 					properties,
 				},
 				name: clipFunctionName(
-					`Alert — ${alert.name} (firing) → Webhook ${urlHostname(request.webhook_url)}`,
+					`${product} — ${alert.name} (${kinds}) → Webhook ${urlHostname(request.webhook_url)}`,
 				),
-				description: `Sends firing notifications for alert "${alert.name}".`,
+				description: `Sends ${kinds} notifications for ${product.toLowerCase()} "${alert.name}".`,
 				template_id: "template-webhook",
 				inputs: { url: { value: request.webhook_url } },
 			},
 		];
 	} else {
-		const notices = request.type === "email" ? INSIGHT_ALERT_NOTICES : [firing];
+		const notices = request.type === "email" ? view.notices : heard;
 		bodies = notices.map((spec) => noticeFunction(spec, request, { name: alert.name, properties }));
 	}
 	const writer = { by: c.by, now: c.now, newId: () => uuidT(c.now) };
@@ -1266,7 +1326,7 @@ export async function deleteAlertDestinations(
 ) {
 	const body = destinationBodyOf(raw, "a destination's deletion", new Set(["hog_function_ids"]));
 	const ids = deletedIdsOf(body.hog_function_ids);
-	await visibleAlert(c.library, id, c.holds);
+	await noticedAlert(c.library, id, c.holds);
 	const { flags } = destinationsOf(c);
 	const owned = ownedAlertDestinations(await flags.listHogFunctions(), id);
 	return deleteGroups(flags, owned, ids, c.now);

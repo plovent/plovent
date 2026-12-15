@@ -17,8 +17,8 @@
  * (`posthog/templates/email/alert_check_failed_to_evaluate.html`,
  * `alert_disabled.html`); and Plovent's own, a subscription's delivery,
  * a change request waiting for a person, after PostHog's approval email
- * (`posthog/templates/email/approval_requested.html`), and a gap an agent
- * reported.
+ * (`posthog/templates/email/approval_requested.html`), a gap an agent
+ * reported, and a live alert firing, resolving and stopping.
  *
  * Where it differs: PostHog's links point into its app, which Plovent does
  * not have, so a notice links only where Plovent serves a page — a change
@@ -44,6 +44,9 @@ import {
 	INSIGHT_ALERT_ERRORED,
 	INSIGHT_ALERT_FIRING,
 	internalEventIds,
+	LIVE_ALERT_ERRORED,
+	LIVE_ALERT_FIRING,
+	LIVE_ALERT_RESOLVED,
 	FINDINGS_DIGEST,
 	FORM_SUBMISSION,
 	SUBSCRIPTION_DELIVERED,
@@ -290,6 +293,54 @@ export const INSIGHT_ALERT_NOTICES: readonly NoticeSpec[] = [
 	},
 ];
 
+const LIVE_ALERT = "live alert";
+
+/**
+ * A live alert (API.md §5.29): its condition holding, with what it counted
+ * or the new values it saw; its condition no longer holding; and its
+ * stopping judging. Plovent's own words. Each says its counts are
+ * provisional: counted as events are stored, before the table commits them.
+ */
+export const LIVE_ALERT_NOTICES: readonly NoticeSpec[] = [
+	{
+		event_id: LIVE_ALERT_FIRING,
+		display_kind: "firing",
+		header: "Live alert '{event.properties.alert_name}' firing",
+		intro_lines: ["{event.properties.message}"],
+		details: [
+			["Event", "{event.properties.watched_event}"],
+			["Condition", "{event.properties.condition}"],
+			["Counted", "as events are stored, provisional"],
+			["Project", "{project.name}"],
+		],
+		product_label: LIVE_ALERT,
+	},
+	{
+		event_id: LIVE_ALERT_RESOLVED,
+		display_kind: "resolved",
+		header: "Live alert '{event.properties.alert_name}' resolved",
+		intro_lines: ["{event.properties.message}"],
+		details: [
+			["Event", "{event.properties.watched_event}"],
+			["Condition", "{event.properties.condition}"],
+			["Project", "{project.name}"],
+		],
+		product_label: LIVE_ALERT,
+	},
+	{
+		event_id: LIVE_ALERT_ERRORED,
+		display_kind: "errored",
+		header: "🟡 Live alert '{event.properties.alert_name}' stopped judging",
+		intro_lines: ["Plovent stopped judging this live alert. Change it, or delete it."],
+		details: [
+			["Event", "{event.properties.watched_event}"],
+			["Error", "{event.properties.error_message}"],
+			["Project", "{project.name}"],
+		],
+		product_label: LIVE_ALERT,
+	},
+];
+
 /**
  * A subscription delivered: its title and schedule, and each insight in
  * order — its answer as JSON, or why it has none. PostHog sends an image of
@@ -483,6 +534,7 @@ export const FORM_SUBMISSION_NOTICE: NoticeSpec = {
 const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 	[
 		...INSIGHT_ALERT_NOTICES,
+		...LIVE_ALERT_NOTICES,
 		SUBSCRIPTION_NOTICE,
 		FINDINGS_NOTICE,
 		CHANGE_REQUEST_NOTICE,

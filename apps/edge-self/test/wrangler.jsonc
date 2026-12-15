@@ -22,6 +22,8 @@
       { "name": "COOKIELESS", "class_name": "CookielessDO" },
       // Conversions from a server (conversions.test.ts): their dedupe, email match and settings.
       { "name": "CONVERSIONS", "class_name": "ConversionsDO" },
+      // A project's library object, its destinations' queue a stand-in (live-alerts.test.ts).
+      { "name": "LIVE_LIBRARY", "class_name": "LiveLibraryDO" },
     ],
   },
   "exports": {
@@ -34,6 +36,7 @@
     "UnbackedDailyJob": { "type": "durable-object", "storage": "sqlite" },
     "OverkeptDailyJob": { "type": "durable-object", "storage": "sqlite" },
     "TestLabBufferDO": { "type": "durable-object", "storage": "sqlite" },
+    "LiveLibraryDO": { "type": "durable-object", "storage": "sqlite" },
   },
   // Email destinations' sender: miniflare's Email Service, which keeps what it is sent.
   "send_email": [
