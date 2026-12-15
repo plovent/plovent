@@ -94,7 +94,7 @@ If your flags are in [Cloudflare Flagship](https://developers.cloudflare.com/fla
 
 ## What to know
 
-- **Visitors who haven't consented** have no stored id, so a flag is evaluated for them by how their country lets them be counted. What an experiment does with them is on [Experiments before consent](/docs/experiments-before-consent).
+- **Visitors who haven't consented** have no stored id, so a flag is evaluated for them by the daily hash they're counted by, or, where the project [counts by country](/docs/consent#counting-by-country), by how their country lets them be counted. What an experiment does with them is on [Experiments before consent](/docs/experiments-before-consent).
 - **Flags are still evaluated when the project is over its daily quota.** Someone who floods your project with events can't switch off what your flags show.
 - **PostHog's SDKs** read the same flags from `/flags` when pointed at your deployment ([PostHog's SDKs](/docs/posthog)).
 

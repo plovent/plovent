@@ -11,7 +11,7 @@ It is built for one loop, which you or your coding agent can run: install it on 
 ## Start here
 
 1. **Make a deployment** at [plovent.com/start](https://plovent.com/start). Sign in with Cloudflare, name it and choose where its data is kept, and it is made in your account within ten minutes ([what it does](/docs/start)). To make it by hand instead: [Deploy your own](/docs/deploy).
-2. [Install it on your site](/docs/install): TanStack Start, Astro, any other Vite site, or one script tag for anything else.
+2. [Install it on your site](/docs/install): TanStack Start, Astro, any other Vite site, or one script tag for anything else, with [where it goes](/docs/platforms) on WordPress, Webflow, Shopify, Next.js and others, and [guides](/docs/guides/script-tag-experiments) for flags and experiments on site builders.
 3. [Connect your agent](/docs/agents): over MCP, with Plovent's skills.
 
 Sending with PostHog's SDKs already? [Point them here](/docs/posthog).
@@ -20,19 +20,26 @@ Sending with PostHog's SDKs already? [Point them here](/docs/posthog).
 
 Once events arrive, open the app at your deployment's address. A connected agent asks the same questions over MCP.
 
-| To                                                            | Read                                                           |
-| ------------------------------------------------------------- | -------------------------------------------------------------- |
-| See who visits, what they do and whether they come back       | [Web and product analytics](/docs/analytics)                   |
-| Ask anything else of your events                              | [SQL over your tables](/docs/sql)                              |
-| Watch what a visitor did                                      | [Session replay](/docs/replay)                                 |
-| See where on a page people click and how far they scroll      | [Heatmaps](/docs/heatmaps)                                     |
-| Find, diagnose and be told of errors                          | [Error tracking](/docs/errors)                                 |
-| Ship a change to a share of visitors, and roll it back        | [Feature flags](/docs/flags)                                   |
-| Measure whether a change works                                | [Experiments](/docs/experiments)                               |
-| Know what an experiment shows a visitor who hasn't consented  | [Experiments before consent](/docs/experiments-before-consent) |
-| Ask for consent only where the law asks, and publish a notice | [Consent](/docs/consent)                                       |
-| Cap what a flood of events can cost                           | [Usage and limits](/docs/volume-limits)                        |
-| Export your data, or erase a person                           | [Your data](/docs/your-data)                                   |
+| To                                                                      | Read                                                           |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------- |
+| See who visits, what they do and whether they come back                 | [Web and product analytics](/docs/analytics)                   |
+| Be told within seconds when an event stops, surges or shows a new value | [Live alerts](/docs/live-alerts)                               |
+| See which channels and campaigns your signups and sales came by         | [Attribution](/docs/attribution)                               |
+| Share short links that tag a campaign and count their clicks            | [Campaign links](/docs/links)                                  |
+| Ask anything else of your events                                        | [SQL over your tables](/docs/sql)                              |
+| Watch what a visitor did                                                | [Session replay](/docs/replay)                                 |
+| See where on a page people click and how far they scroll                | [Heatmaps](/docs/heatmaps)                                     |
+| Find, diagnose and be told of errors                                    | [Error tracking](/docs/errors)                                 |
+| Ship a change to a share of visitors, and roll it back                  | [Feature flags](/docs/flags)                                   |
+| Measure whether a change works                                          | [Experiments](/docs/experiments)                               |
+| Know what an experiment shows a visitor who hasn't consented            | [Experiments before consent](/docs/experiments-before-consent) |
+| Ask for consent only where the law asks, and publish a notice           | [Consent](/docs/consent)                                       |
+| Cap what a flood of events can cost                                     | [Usage and limits](/docs/volume-limits)                        |
+| Export your data, or erase a person                                     | [Your data](/docs/your-data)                                   |
+| See which AI companies read your site, and the visits they send back    | [AI bots](/docs/ai-bots)                                       |
+| Offer AI agents your site's pages and forms as tools                    | [Tools for agents](/docs/site-tools)                           |
+| See how fast each page loads for real visitors                          | [Page speed](/docs/page-speed)                                 |
+| See how Google and Bing see your site, and whether AI answers cite it   | [Search and SEO](/docs/search)                                 |
 
 ## Install
 
@@ -42,4 +49,10 @@ For a TanStack Start site:
 pnpm add -D @plovent/vite
 ```
 
-Astro, other Vite sites and a script tag are on [Install on your site](/docs/install).
+For an Astro site:
+
+```sh
+pnpm astro add @plovent/astro
+```
+
+Other Vite sites and a script tag are on [Install on your site](/docs/install).

@@ -26,6 +26,8 @@ plovent({ server: { links: true } }); // /go/<key>
 plovent({ server: { links: { path: "/r" } } }); // /r/<key>
 ```
 
+That is `@plovent/vite` or `@plovent/astro` 0.2.0 or later. A Worker of your own that wraps its `fetch` in `@plovent/worker`'s `handle` takes the same option there, `links: true`. The site's Worker asks the deployment where each link lands, so it needs its way there: the `Site` service binding, or a proxy secret on another account, as for [capture from your own domain](/docs/install#your-sites-server).
+
 **Changing the path keeps old links working.** List the paths you used before, and a link under any of them still goes straight to its destination:
 
 ```ts

@@ -1,6 +1,6 @@
 ---
-title: Search Console
-description: Google Search Console's clicks, impressions and positions, read daily into tables beside your site's own analytics.
+title: Search and SEO
+description: Google Search Console and Bing read into tables beside your analytics, a daily site audit, what crawlers got, a head check in your build, IndexNow, and whether AI answers cite you.
 icon: Search
 ---
 
@@ -207,7 +207,7 @@ Where you've [connected Bing Webmaster Tools](#bing), Bing's own crawl issues on
 
 ## What crawlers got [#crawlers]
 
-The site audit fetches your pages as Plovent; your site's own Worker sees what Google and the other search engines actually got. With [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker) in front of your site (the Vite plugin and the Astro integration put it there), each request by a search engine's crawler is counted at your deployment, whatever the answer:
+The site audit fetches your pages as Plovent; your site's own Worker sees what Google and the other search engines actually got. With [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker) 0.3.0 or later in front of your site (the Vite plugin and the Astro integration put it there, from their own 0.3.0), each request by a search engine's crawler is counted at your deployment, whatever the answer:
 
 - **Which crawler**: one Cloudflare verified as a search engine's or an SEO tool's (its "Search Engine Crawler" and "Search Engine Optimization" categories), or one whose user agent names a search engine's crawler: Googlebot, bingbot, Applebot, YandexBot, DuckDuckBot and others. Cloudflare verifies bots only on plans with Bot Management; elsewhere a crawler is known by its user agent alone, which anyone can claim, and the tab says so.
 - **The status**, for any response: pages, redirects, errors, files and sitemaps alike.
@@ -225,7 +225,7 @@ To count neither, set `crawls: false` in the Worker's options, or `server: { cra
 
 ## At build time [#build]
 
-The Vite plugin and the Astro integration check your prerendered pages before they ship. Once the build has written its pages, each `.html` in the build's output is read, and one block at the end of the build says what a search engine would trip on:
+The Vite plugin and the Astro integration, from 0.3.0, check your prerendered pages before they ship. Once the build has written its pages, each `.html` in the build's output is read, and one block at the end of the build says what a search engine would trip on:
 
 - no `<title>`, or an empty one
 - no meta description
@@ -285,11 +285,11 @@ curl https://plovent.example.com/v0/project/settings -X PATCH \
   -d '{"indexnow": true}'
 ```
 
-**The key.** Turning it on makes your project's IndexNow key, 32 letters and digits, kept if you turn it off and on again. It's public by design: search engines check each post by fetching it from your site at `https://your-host/<key>.txt`. Your site's [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker) serves that file for you, on each of your hosts, as long as it reads your deployment's local flags feed (through its `Site` service binding, or with `PLOVENT_FLAGS_TOKEN`). Connections links each key file so you can open it and check.
+**The key.** Turning it on makes your project's IndexNow key, 32 letters and digits, kept if you turn it off and on again. It's public by design: search engines check each post by fetching it from your site at `https://your-host/<key>.txt`. Your site's [`@plovent/worker`](https://www.npmjs.com/package/@plovent/worker), from 0.3.0, serves that file for you, on each of your hosts, as long as it reads your deployment's local flags feed (through its `Site` service binding, or with `PLOVENT_FLAGS_TOKEN`). Connections links each key file so you can open it and check.
 
 **What is posted.** Each day, once the [site audit](#audit) has read your sitemaps, the pages that are new, or whose `lastmod` changed since the day before, are posted to IndexNow: up to 10,000 a day for each of your hosts, the rest the next day. The first audit after you turn it on posts nothing: it notes what your sitemaps list, so turning it on never resubmits your whole site. A sitemap that rewrites every page's `lastmod` on each build makes every page look changed, so give `lastmod` the date a page's content last changed.
 
-**What IndexNow said.** Connections shows the last post: when, how many pages, and IndexNow's answer. If it says **Key file not reachable** (a 403), your site isn't serving the key file yet: open the link shown, which must answer the key as plain text, update `@plovent/worker` if it doesn't, and the same pages are posted again with the next audit. Too many posts (a 429) wait for the next day too; pages IndexNow refuses as not your host's aren't posted again. `GET /v0/indexnow` answers the same.
+**What IndexNow said.** Connections shows the last post: when, how many pages, and IndexNow's answer. If it says **Key file not reachable** (a 403), your site isn't serving the key file yet: open the link shown, which must answer the key as plain text, update `@plovent/worker` to 0.3.0 or later if it doesn't, and the same pages are posted again with the next audit. Too many posts (a 429) wait for the next day too; pages IndexNow refuses as not your host's aren't posted again. `GET /v0/indexnow` answers the same.
 
 **On Cloudflare.** If your site is on a Cloudflare zone, Cloudflare's [Crawler Hints](https://developers.cloudflare.com/cache/advanced-configuration/crawler-hints/) does the same from Cloudflare's side with one switch (**Caching**, **Configuration**), with nothing of Plovent's. You can use either, or both.
 

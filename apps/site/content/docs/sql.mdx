@@ -30,7 +30,7 @@ The query last run is kept in the URL, so a query is a link. **Save** keeps it a
 | `persons` | Person as they are now: `id`, `created_at`, `properties`, `is_identified`, `last_seen_at`                                              |
 | `groups`  | Group as it is now: `type`, `key`, `properties`, `created_at`                                                                          |
 
-`GET /v0/schema` lists every table your project has, with its columns. Every table keeps to the project you are asking as.
+`GET /v0/schema` lists every table your project has, with its columns. Every table keeps to the project you are asking as. Search Console's and Bing's figures, the site audit's fetches and AI visibility's checks are tables too, once connected or turned on: [Search and SEO](/docs/search#the-tables) names them.
 
 `person_id` is the person an event belongs to now, with merges applied, so count people with `count(DISTINCT person_id)`.
 
