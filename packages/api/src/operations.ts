@@ -447,7 +447,8 @@ export const OPERATIONS = [
 		id: "listAlerts",
 		method: "GET",
 		path: "/v0/alerts",
-		needs: { scope: "alert:read", and: ["query:read", "sql:read"] },
+		// Each alert's own destinations' kinds, where the token reads destinations (§5.29).
+		needs: { scope: "alert:read", and: ["query:read", "sql:read", "hog_function:read"] },
 	},
 	{
 		id: "createAlert",
@@ -495,6 +496,17 @@ export const OPERATIONS = [
 		method: "POST",
 		path: "/v0/alerts/{id}/test-delivery",
 		needs: { scope: "alert:write", and: ["query:read", "sql:read"] },
+	},
+	// An alert's own destinations as read (§5.29): where each sends, so `hog_function:read` too.
+	{
+		id: "alertDestinations",
+		method: "GET",
+		path: "/v0/alerts/{id}/destinations",
+		needs: {
+			scope: "alert:read",
+			also: ["hog_function:read"],
+			and: ["query:read", "sql:read"],
+		},
 	},
 	{
 		id: "createAlertDestination",

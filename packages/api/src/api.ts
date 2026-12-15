@@ -265,6 +265,8 @@ import {
 	alertAt,
 	type AlertDestinationsContext,
 	createAlertDestination,
+	listAlertDestinations,
+	withDestinationTypes,
 	deleteAlertDestinations,
 	alertJson,
 	type AlertsDeps,
@@ -2754,15 +2756,20 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		sharing.unlockShared(shareLinkOf(a), a.request, a.id, await readBody(a.request)),
 	// Insight alerts (§5.29): one the token may not ask the question of is not there.
 	listAlerts: {
-		holding: async (a, holds) =>
-			json(
-				await listAlerts(
-					libraryOf(a),
-					a.url,
-					holds,
-					listedLiveAlerts(libraryOf(a), holds, a.now()),
-				),
-			),
+		holding: async (a, holds) => {
+			const listed = await listAlerts(
+				libraryOf(a),
+				a.url,
+				holds,
+				listedLiveAlerts(libraryOf(a), holds, a.now()),
+			);
+			// Each alert's own destinations' kinds, where asked: reading where alerts tell is
+			// reading destinations.
+			if (a.url.searchParams.get("destinations") !== "true") return json(listed);
+			if (!holds("hog_function:read")) throw missingScope("hog_function:read");
+			const functions = a.options.flags ? await a.options.flags.listHogFunctions() : [];
+			return json(withDestinationTypes(listed, functions));
+		},
 	},
 	createAlert: choosing({
 		read: async (a) => {
@@ -2900,6 +2907,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				),
 				202,
 			),
+	},
+	alertDestinations: {
+		holding: async (a, holds) =>
+			json(await listAlertDestinations(alertDestinationsOf(a, holds), a.id)),
 	},
 	createAlertDestination: {
 		holding: async (a, holds) => {

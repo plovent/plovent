@@ -253,6 +253,27 @@ export interface LiveReading {
 	/** Each minute that counted an event, oldest first: its start, its count, its visitors where counted. */
 	buckets: Array<{ minute: number; count: number; visitors?: number }>;
 	first_seen_count: number | null;
+	/** What it told, newest first: `LIVE_NOTICES_LISTED` at most, from the week kept. */
+	notices: LiveNoticeRecord[];
+}
+
+/** The most notices a reading lists: the newest. */
+export const LIVE_NOTICES_LISTED = 50;
+
+/**
+ * A notice an alert told, as its record keeps it: what kind, when it was
+ * written, its words (a finding's `message`, an error's `error_message`), and
+ * whether it went: `sent_at` once the destinations' dispatch took it, else
+ * `next_at`, when it is tried, after `attempts` tries.
+ */
+export interface LiveNoticeRecord {
+	id: string;
+	kind: "firing" | "resolved" | "errored" | "held";
+	at: number;
+	message: string | null;
+	attempts: number;
+	next_at: number | null;
+	sent_at: number | null;
 }
 
 /**
@@ -609,7 +630,46 @@ export class LiveAlertBook {
 				count: row.count,
 				...(visitors ? { visitors: parsed<string[]>(row.visitors, []).length } : {}),
 			}));
-		return { alert, buckets, first_seen_count: this.firstSeenCount(alert) };
+		return {
+			alert,
+			buckets,
+			first_seen_count: this.firstSeenCount(alert),
+			notices: this.noticesOf(id),
+		};
+	}
+
+	/** What an alert told, newest first, `LIVE_NOTICES_LISTED` at most: its words, and whether it went. */
+	private noticesOf(id: string): LiveNoticeRecord[] {
+		return this.sql
+			.exec<{
+				id: string;
+				kind: string;
+				event: string;
+				at: number;
+				attempts: number;
+				next_at: number | null;
+				sent_at: number | null;
+			}>(
+				`SELECT id, kind, event, at, attempts, next_at, sent_at FROM live_notices
+				 WHERE alert_id = ? ORDER BY at DESC, id DESC LIMIT ?`,
+				id,
+				LIVE_NOTICES_LISTED,
+			)
+			.toArray()
+			.map((row) => {
+				const properties =
+					parsed<Partial<LiveNoticeEvent> | null>(row.event, null)?.properties ?? {};
+				const said = properties.message ?? properties.error_message;
+				return {
+					id: row.id,
+					kind: row.kind as LiveNoticeRecord["kind"],
+					at: row.at,
+					message: typeof said === "string" ? said : null,
+					attempts: row.attempts,
+					next_at: row.next_at,
+					sent_at: row.sent_at,
+				};
+			});
 	}
 
 	// ---- Writes ---------------------------------------------------------------

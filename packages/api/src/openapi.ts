@@ -473,6 +473,7 @@ const COMPONENTS = {
 	AlertTestDelivery: alertSchema.AlertTestDelivery,
 	AlertDestinationRequest: alertSchema.AlertDestinationRequest,
 	AlertDestinationCreated: alertSchema.AlertDestinationCreated,
+	AlertDestinationList: alertSchema.AlertDestinationList,
 	AlertDestinationDelete: alertSchema.AlertDestinationDelete,
 	VariableDeclaration: endpointSchema.VariableDeclaration,
 	SqlEndpointQuery: endpointSchema.SqlEndpointQuery,
@@ -1442,6 +1443,11 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 				type: "boolean",
 			}),
 			query("created_by", "Made by this token, or `oauth:<id>`"),
+			query(
+				"destinations",
+				"`true`: each alert with `destination_types`, the kinds of its own destinations that are on. Needs `hog_function:read`",
+				{ type: "boolean" },
+			),
 		],
 		responses: { "200": answer("The alerts", "AlertList"), ...failures(400, 401, 403, 404) },
 	},
@@ -1515,6 +1521,15 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 			"202": answer("Where it went", "AlertTestDelivery"),
 			"503": answer("No destination took it", "Error"),
 			...failures(401, 403, 404, 409, 429),
+		},
+	},
+	alertDestinations: {
+		summary:
+			"An alert's own destinations, in the groups a deletion takes whole: each one's kind, where it sends (a webhook's URL cut to its scheme and host), whether it is on, and its health. Needs `hog_function:read` beside `alert:read`",
+		parameters: [ID],
+		responses: {
+			"200": answer("Its destinations", "AlertDestinationList"),
+			...failures(401, 403, 404, 501),
 		},
 	},
 	createAlertDestination: {

@@ -384,8 +384,52 @@ export const LiveAlertReading = v.object({
 		),
 		"The last 120 minutes, oldest first, by when each event was stored",
 	),
+	notices: describe(
+		v.array(
+			v.object({
+				id: describe(v.string(), "The notice's internal event's uuid"),
+				kind: v.picklist(["firing", "resolved", "errored", "held"]),
+				at: describe(Instant, "When it was judged and written"),
+				message: describe(v.nullable(v.string()), "What it said: its finding, or its error"),
+				status: describe(
+					v.picklist(["sent", "waiting", "retrying"]),
+					"`sent` once the destinations' dispatch took it; `waiting` before its first try, as quiet hours hold one; `retrying` after a try failed",
+				),
+				sent_at: v.nullable(Instant),
+				attempts: v.number(),
+				next_at: describe(v.nullable(Instant), "When it is tried next, where it is not sent"),
+			}),
+		),
+		"What it told, newest first: the last 50, of the week kept",
+	),
 	provisional: describe(v.literal(true), "Counted as stored, before the table commits"),
 });
+
+/** An alert's own destination, a group of internal destinations sending to one place (§5.29). */
+export const AlertDestinationGroup = v.object({
+	hog_function_ids: describe(
+		v.array(v.string()),
+		"Its functions, one an event it hears: what `…/destinations/delete` takes",
+	),
+	type: describe(
+		v.picklist(["webhook", "slack", "teams", "discord", "email"]),
+		"Where it sends: a webhook, a Slack, Teams or Discord channel's incoming webhook, or email",
+	),
+	enabled: describe(v.boolean(), "Whether every one of its functions is on"),
+	status: describe(
+		v.picklist(["healthy", "degraded", "disabled", "off"]),
+		"Its functions' worst: `degraded` or `disabled` where failures have throttled or stopped one, `off` where one is turned off",
+	),
+	webhook_url: v.optional(
+		describe(
+			v.string(),
+			"A webhook's or a channel's, reduced to its scheme and host: the rest is its credential",
+		),
+	),
+	email_addresses: v.optional(v.array(v.string())),
+});
+
+export const AlertDestinationList = v.object({ destinations: v.array(AlertDestinationGroup) });
 
 export const AlertDelivery = v.object({
 	channel: v.literal("hog_function"),
@@ -492,6 +536,12 @@ export const Alert = v.object({
 	),
 	provisional: v.optional(
 		describe(v.literal(true), "A live alert's: counted as stored, before the table commits"),
+	),
+	destination_types: v.optional(
+		describe(
+			v.array(v.picklist(["webhook", "slack", "teams", "discord", "email"])),
+			"A list's, with `destinations=true` (and `hog_function:read`): the kinds of its own destinations that are on, each once",
+		),
 	),
 });
 

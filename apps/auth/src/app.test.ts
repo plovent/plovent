@@ -570,6 +570,8 @@ describe("the app's changes", () => {
 		expect(scope.split(" ").sort()).toEqual([
 			// Reading the record and deciding change requests: a comment, an approval (§5.45).
 			"activity_log:read",
+			// A live alert made, any alert changed or deleted from the Alerts page (§5.29).
+			"alert:write",
 			"change_request:write",
 			"cohort:write",
 			"dashboard:write",
@@ -577,6 +579,8 @@ describe("the app's changes", () => {
 			"experiment:write",
 			"feature_flag:write",
 			"full_access",
+			// An alert's own destination made from the Alerts page (§5.29).
+			"hog_function:write",
 			"insight:write",
 			// A campaign link made or changed from the Links page (§5.71).
 			"link:write",
@@ -832,6 +836,49 @@ describe("the app's changes", () => {
 		expect((await go("/v0/dashboards/4/move_tile", post({}, same))).status).toBe(404);
 	});
 
+	it("make, change and delete alerts and their destinations, with their question's reads where held", async () => {
+		const { go } = await signedIn(
+			["query:read", "alert:write", "hog_function:write", "insight:write"],
+			["shop"],
+		);
+		const ALERT = "0193a0a0-0000-7000-8000-000000000001";
+		const live = {
+			name: "Signups stopped",
+			calculation_interval: "live",
+			live: { event: "signed_up", condition: { kind: "stopped", window_minutes: 30 } },
+		};
+		for (const [method, path, body] of [
+			["POST", "/v0/alerts", live],
+			["PATCH", `/v0/alerts/${ALERT}`, { enabled: false }],
+			["PATCH", `/v0/alerts/${ALERT}`, { snoozed_until: "2h" }],
+			["DELETE", `/v0/alerts/${ALERT}`, {}],
+			["POST", `/v0/alerts/${ALERT}/test-delivery`, {}],
+			[
+				"POST",
+				`/v0/alerts/${ALERT}/destinations`,
+				{ type: "slack", webhook_url: "https://hooks.slack.com/services/T0/B0/x" },
+			],
+			["POST", `/v0/alerts/${ALERT}/destinations/delete`, { hog_function_ids: ["fn"] }],
+		] as const) {
+			const sent = await go(path, { ...post(body, same), method });
+			expect(sent.status, `${method} ${path}`).toBe(200);
+			const { received } = (await sent.json()) as Echo;
+			expect(received, path).toMatchObject({ method, path });
+			// The question's read it holds, for this change alone: never `sql:read`, which it doesn't.
+			expect(String((await verified(received.token)).scope), path).toBe(
+				"insight:write alert:write hog_function:write query:read",
+			);
+		}
+		// An insight alert's own fields are the API's alone: the page makes live alerts.
+		const refused = await go("/v0/alerts", post({ insight: 12, condition: {} }, same));
+		expect(refused.status).toBe(400);
+		// Any other change carries no read.
+		const saved = await go("/v0/insights", post({ name: "Signups" }, same));
+		expect(String((await verified(((await saved.json()) as Echo).received.token)).scope)).toBe(
+			"insight:write alert:write hog_function:write",
+		);
+	});
+
 	it("are offered on the page only where the person holds their scope", async () => {
 		const reader = await signedIn(["query:read"]);
 		expect(await (await reader.go("/")).text()).toContain(
@@ -932,6 +979,7 @@ describe("a cap that holds everything, in the app", () => {
 	const same = { "sec-fetch-site": "same-origin", "x-plovent-project": "shop" };
 	const EVERY_CHANGE = [
 		"activity_log:read",
+		"alert:write",
 		"change_request:write",
 		"cohort:write",
 		"dashboard:write",
@@ -939,6 +987,7 @@ describe("a cap that holds everything, in the app", () => {
 		"experiment:write",
 		"feature_flag:write",
 		"full_access",
+		"hog_function:write",
 		"insight:write",
 		"link:write",
 		"person:write",
@@ -1086,14 +1135,15 @@ describe("a cap that holds everything, in the app", () => {
 		// deciding as an approver, which only everything or the approver's own scope holds.
 		await store(user.id, BEFORE.replace(" hog_function:write", ""));
 		// Nor the props editor or campaign links, which a cap stored with less holds only where it
-		// was given (§5.67, §5.71).
+		// was given (§5.67, §5.71); nor an alert's own destinations, destinations' write (§5.29).
 		expect(await changes(go)).toEqual(
 			EVERY_CHANGE.filter(
 				(scope) =>
 					scope !== "person:write" &&
 					scope !== "change_request:write" &&
 					scope !== "slot_draft:write" &&
-					scope !== "link:write",
+					scope !== "link:write" &&
+					scope !== "hog_function:write",
 			),
 		);
 		// A viewer's read and the three, as `/setup` stored them then: read as everything until

@@ -505,6 +505,36 @@ describe("a live alert's notices (§5.29)", () => {
 		]);
 	});
 
+	it("are its reading's record, newest first: their words, and whether each went", async () => {
+		const { library } = setup();
+		const at = Date.now();
+		const id = await made(library, {
+			now: at,
+			condition: { kind: "count", window_minutes: 5, above: 1, of: "events" },
+		});
+		expect((await library.liveReading(id, at))?.notices).toEqual([]);
+		const told = await library.observeLive([matched(id, 1, at + 10)], at + 10);
+		expect(told).toHaveLength(1);
+		const waiting = (await library.liveReading(id, at + 10))?.notices;
+		expect(waiting).toEqual([
+			{
+				id: told[0]?.id,
+				kind: "firing",
+				at: at + 10,
+				message: told[0]?.event.properties.message,
+				attempts: 0,
+				next_at: at + 10 + 60_000,
+				sent_at: null,
+			},
+		]);
+		expect(waiting?.[0]?.message).toMatch(/checkout/);
+		await library.liveNoticesSent([told[0]?.id as string], at + 20);
+		expect((await library.liveReading(id, at + 20))?.notices[0]).toMatchObject({
+			sent_at: at + 20,
+			next_at: null,
+		});
+	});
+
 	it("past the project's budget are held, counted, and told as one once it refills", async () => {
 		const { library, object, queued, sql } = setup();
 		const at = Date.now();

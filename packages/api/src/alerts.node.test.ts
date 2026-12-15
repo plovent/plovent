@@ -1969,6 +1969,71 @@ describe("an alert's own destinations (Plovent's own)", () => {
 		expect((await fns(p)).map((one) => one.id)).not.toContain(fn?.id);
 	});
 
+	it("lists an alert's destinations by group, each cut to where it sends, never its credential", async () => {
+		const box = await secretBox(randomBytes(32).toString("base64"));
+		const { p } = setup({ destinations: { sql: nodeSql(), box, email: SENDER } });
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		const none = await p.call("GET", url);
+		expect(none.status, JSON.stringify(none.body)).toBe(200);
+		expect(none.body).toEqual({ destinations: [] });
+		for (const made of [
+			{ type: "slack", webhook_url: "https://hooks.slack.com/services/T0/B0/XyZ9token" },
+			{ type: "slack", webhook_url: "https://hooks.slack.com/services/T0/B1/other" },
+			{ type: "webhook", webhook_url: "https://hooks.example.com/alerts/s3cret?key=k" },
+			{ type: "email", email_addresses: ["owner@example.com"] },
+		]) {
+			const answered = await p.call("POST", url, made);
+			expect(answered.status, JSON.stringify(answered.body)).toBe(201);
+		}
+		const listed = await p.call("GET", url);
+		expect(listed.status).toBe(200);
+		const groups = listed.body.destinations as Json[];
+		expect(groups.map((group) => [group.type, group.webhook_url ?? group.email_addresses])).toEqual(
+			[
+				["slack", "https://hooks.slack.com"],
+				["slack", "https://hooks.slack.com"],
+				["webhook", "https://hooks.example.com"],
+				["email", ["owner@example.com"]],
+			],
+		);
+		expect(groups.map((group) => [group.enabled, group.status])).toEqual(
+			Array.from({ length: 4 }, () => [true, "healthy"]),
+		);
+		// Email hears three notices: one group of three functions, as a deletion takes it.
+		expect(groups[3]?.hog_function_ids as string[]).toHaveLength(3);
+		// The list says each alert's kinds, each once, where asked, needing destinations' read.
+		const list = await p.call("GET", "/v0/alerts?destinations=true");
+		expect((list.body.alerts as Json[])[0]?.destination_types).toEqual([
+			"slack",
+			"webhook",
+			"email",
+		]);
+		expect((await p.call("GET", "/v0/alerts")).body.alerts).not.toMatchObject([
+			{ destination_types: expect.anything() },
+		]);
+		const reader = await p.issue(["alert:read", "query:read"]);
+		expect((await p.call("GET", "/v0/alerts", undefined, reader)).status).toBe(200);
+		const unread = await p.call("GET", "/v0/alerts?destinations=true", undefined, reader);
+		expect(unread.status).toBe(403);
+		expect(unread.body.code).toBe("missing_scope");
+		expect((await p.call("GET", url, undefined, reader)).status).toBe(403);
+		expect(JSON.stringify(listed.body)).not.toMatch(/XyZ9token|other|s3cret/);
+		const deleted = await p.call("POST", `${url}/delete`, {
+			hog_function_ids: groups[0]?.hog_function_ids,
+		});
+		expect(deleted.status).toBe(204);
+		const after = await p.call("GET", url);
+		expect((after.body.destinations as Json[]).length).toBe(3);
+		// One not there is not there.
+		const missing = await p.call(
+			"GET",
+			"/v0/alerts/0190f3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b/destinations",
+		);
+		expect(missing.status).toBe(404);
+	});
+
 	it("refuses a Slack URL not an incoming webhook's, and a webhook beside a workspace", async () => {
 		const box = await secretBox(randomBytes(32).toString("base64"));
 		const { p } = setup({ destinations: { sql: nodeSql(), box } });

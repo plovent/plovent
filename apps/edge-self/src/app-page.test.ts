@@ -402,6 +402,22 @@ describe("the app's token for changes", () => {
 		});
 	});
 
+	it("carries an alert's question's reads on an alert's change alone (§5.29)", async () => {
+		const alerter = await token({
+			...CHANGER,
+			scope: "alert:write hog_function:write query:read sql:read",
+		});
+		const ALERT = "0193a0a0-0000-7000-8000-000000000001";
+		expect(await appChangerOf(at(alerter, "PATCH", `/v0/alerts/${ALERT}`), oauth)).toMatchObject({
+			scopes: ["alert:write", "hog_function:write", "query:read", "sql:read"],
+			template: "agent",
+		});
+		// On any other change, the reads are not there.
+		expect(await appChangerOf(at(alerter), oauth)).toMatchObject({
+			scopes: ["alert:write", "hog_function:write"],
+		});
+	});
+
 	it("carries project:write, for the Install page's local development switch (§5.16)", async () => {
 		const owner = await token({
 			...CHANGER,

@@ -247,7 +247,11 @@ export async function appChangerOf(request: Request, oauth: OAuthResource): Prom
 	if (!claims?.sub || claims.purpose !== "app_change") return null;
 	const granted = (typeof claims.scope === "string" ? claims.scope : "").split(" ");
 	const full = granted.includes(FULL_ACCESS);
-	const scopes = APP_CHANGE_SCOPES.filter((scope) => granted.includes(scope));
+	// An alert's change carries its question's reads too (`AppChange.reads`): taken on that
+	// change alone, never on another or as a read of its own.
+	const route = routeUnderV0(new URL(request.url).pathname);
+	const reads = route === null ? [] : (callAt(APP_CHANGES, request.method, route)?.reads ?? []);
+	const scopes = [...APP_CHANGE_SCOPES, ...reads].filter((scope) => granted.includes(scope));
 	return {
 		id: `oauth:${claims.sub}`,
 		label: typeof claims.name === "string" && claims.name !== "" ? claims.name : "a person",

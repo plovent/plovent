@@ -245,7 +245,36 @@ describe("a live alert's minutes (§5.29)", () => {
 			threshold: 3,
 			provisional: true,
 			halted: null,
+			notices: [],
 		});
+	});
+
+	it("lists what it told, newest first, and whether each went", async () => {
+		const p = project();
+		const made = await p.make({
+			...COUNT,
+			live: { event: "checkout", condition: { kind: "count", window_minutes: 5, above: 2 } },
+		});
+		const at = p.now();
+		const events = [0, 1].map((i) => ({ uuid: `e-${i}`, at, visitor: null, value: null }));
+		const told = await p.library.observeLive([{ alert_id: made.id, events, more: 0 }], at);
+		expect(told).toHaveLength(1);
+		const read = await p.call("GET", `/v0/alerts/${made.id}/live`);
+		expect(read.body.notices).toEqual([
+			{
+				id: told[0]?.id,
+				kind: "firing",
+				at: "2026-10-02T12:00:00Z",
+				message: told[0]?.event.properties.message,
+				status: "waiting",
+				sent_at: null,
+				attempts: 0,
+				next_at: "2026-10-02T12:01:00Z",
+			},
+		]);
+		await p.library.liveNoticesSent([told[0]?.id as string], at);
+		const after = await p.call("GET", `/v0/alerts/${made.id}/live`);
+		expect(after.body.notices).toMatchObject([{ status: "sent", sent_at: "2026-10-02T12:00:00Z" }]);
 	});
 
 	it("is 404 for an insight alert or none", async () => {

@@ -29,7 +29,16 @@ export interface AppChange extends AppCall {
 	fields: readonly string[];
 	/** Its body's length at most, where it is longer than a change's 64 KiB: an image's. */
 	maxBody?: number;
+	/**
+	 * The reads it needs beside its write, which its token alone carries,
+	 * each where the person holds it: an alert's change, its question's
+	 * (§5.29), as a live alert counts events and an SQL alert asks SQL.
+	 */
+	reads?: readonly ("query:read" | "sql:read")[];
 }
+
+/** What an alert's change needs beside `alert:write`: the read of what it asks. */
+const ALERT_READS = ["query:read", "sql:read"] as const;
 
 const ISSUE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 /** A flag's key, never `local`: `/v0/flags/local` is a site's server's feed, its carry key in it. */
@@ -62,6 +71,20 @@ const SEARCH_CONNECTION = "scc_[0-9a-f]{32}";
 const BING_CONNECTION = "bwc_[0-9a-f]{32}";
 /** An answer engine's provider, as AI visibility's routes name it (§5.72). */
 const AI_PROVIDER = "(anthropic|openai|perplexity|dataforseo)";
+/** An alert's id, a UUIDT (§5.29). */
+const ALERT = ISSUE;
+/** What a live alert is made or changed with from the Alerts page (§5.29): an insight alert's never. */
+const LIVE_ALERT_FIELDS = [
+	"name",
+	"enabled",
+	"calculation_interval",
+	"live",
+	"skip_weekend",
+	"schedule_restriction",
+	"snoozed_until",
+	"notify_resolve",
+	"renotify_interval_minutes",
+] as const;
 /** An insight or a dashboard by its id, or an insight by its 8-character short id. */
 const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
@@ -124,6 +147,9 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: /^\/indexnow$/ },
 	// AI visibility's engines, runs and prompts, the Connections and Search pages' (§5.72).
 	{ method: "GET", path: /^\/ai_visibility(\/prompts)?$/ },
+	// The Alerts page (§5.29): the project's alerts, one with its checks, a live one's minutes and
+	// notices, and an alert's own destinations.
+	{ method: "GET", path: new RegExp(`^/alerts(/${ALERT}(/live|/destinations)?)?$`) },
 ];
 
 /**
@@ -154,6 +180,11 @@ export const APP_CHANGE_SCOPES = [
 	"project:write",
 	// A campaign link made, changed or archived (§5.71).
 	"link:write",
+	// A live alert made, changed, snoozed or deleted, an insight alert turned off, snoozed or
+	// deleted, and a test of either sent (§5.29).
+	"alert:write",
+	// An alert's own destination made, which sends where its maker says (§5.29).
+	"hog_function:write",
 ] as const;
 
 /**
@@ -166,8 +197,9 @@ export const APP_CHANGE_SCOPES = [
  * out; a person erased (§7.4); and an insight saved, changed or deleted, a
  * dashboard made, duplicated, renamed, described, filtered, arranged or
  * deleted, an insight or a text put on it, a text changed, and a tile taken
- * off (§5.28). One path may be a change by two methods (a
- * flag's or a cohort's `PATCH` and `DELETE`).
+ * off (§5.28); and an alert made, changed, snoozed, deleted or tested, and
+ * its own destinations made and taken off (§5.29). One path may be a change
+ * by two methods (a flag's or a cohort's `PATCH` and `DELETE`).
  */
 export const APP_CHANGES: readonly AppChange[] = [
 	{
@@ -262,6 +294,36 @@ export const APP_CHANGES: readonly AppChange[] = [
 		method: "PATCH",
 		path: new RegExp(`^/links/${LINK}$`),
 		fields: [...LINK_FIELDS, "archived"],
+	},
+	// The Alerts page (§5.29), with `alert:write`: a live alert made; any alert renamed, turned on
+	// or off, snoozed or woken, its quiet hours or how it tells changed, a live one's `live`
+	// whole; deleted; a test sent; and its own destinations made (`hog_function:write` too) and
+	// taken off by group.
+	{ method: "POST", path: /^\/alerts$/, fields: LIVE_ALERT_FIELDS, reads: ALERT_READS },
+	{
+		method: "PATCH",
+		path: new RegExp(`^/alerts/${ALERT}$`),
+		fields: LIVE_ALERT_FIELDS,
+		reads: ALERT_READS,
+	},
+	{ method: "DELETE", path: new RegExp(`^/alerts/${ALERT}$`), fields: [], reads: ALERT_READS },
+	{
+		method: "POST",
+		path: new RegExp(`^/alerts/${ALERT}/test-delivery$`),
+		fields: [],
+		reads: ALERT_READS,
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/alerts/${ALERT}/destinations$`),
+		fields: ["type", "webhook_url", "email_addresses"],
+		reads: ALERT_READS,
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/alerts/${ALERT}/destinations/delete$`),
+		fields: ["hog_function_ids"],
+		reads: ALERT_READS,
 	},
 	// A flag made, changed or deleted, its rollout widened or narrowed, and its guardrails set
 	// (FLAGS.md §5, API.md §5.45).

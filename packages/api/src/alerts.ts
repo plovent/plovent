@@ -76,6 +76,7 @@ import {
 	noticeFunction,
 	type StoredHogFunction,
 	urlHostname,
+	WatcherState,
 } from "@plovent/destinations";
 import { UTC, Zone, type WeekStart } from "@plovent/query";
 import { uuidT } from "@plovent/schema";
@@ -84,7 +85,9 @@ import {
 	DESTINATION_FIELDS,
 	deleteGroups,
 	deletedIdsOf,
+	destinationGroups,
 	destinationRequestOf,
+	groupJson,
 	keyOf,
 	requestConfig,
 	slackNotBuilt,
@@ -94,7 +97,7 @@ import {
 import { alertCapRefusal } from "./agentpolicy.ts";
 import { PolicyRefusal } from "./agentwrites.ts";
 import { ApiError, conflict, invalid, notConfigured, notFound } from "./errors.ts";
-import type { DestinationsDeps } from "./hogfunctions.ts";
+import { type DestinationsDeps, statusesOf } from "./hogfunctions.ts";
 import { one, readParams } from "./params.ts";
 import { questionScope, readQuestion } from "./question.ts";
 import { booleanParam, currentQuestion } from "./savedinsights.ts";
@@ -737,7 +740,15 @@ async function visibleAlert(
 // ---------------------------------------------------------------------------
 // Reading alerts.
 
-const LIST_PARAMS = ["search", "created_by", "insight_id", "insight_tag", "has_detector"];
+const LIST_PARAMS = [
+	"search",
+	"created_by",
+	"insight_id",
+	"insight_tag",
+	"has_detector",
+	// Each alert's own destinations' kinds, where asked (§5.29): read in `api.ts`.
+	"destinations",
+];
 
 /**
  * `GET /v0/alerts`, PostHog's list: newest first; by `insight_id`,
@@ -1230,6 +1241,75 @@ function destinationBodyOf(raw: unknown, what: string, fields: ReadonlySet<strin
 		if (!fields.has(key)) throw invalid("unknown_field", `${what} does not take \`${key}\``, key);
 	}
 	return raw;
+}
+
+/** A group's health, its functions' worst: off before disabled before degraded before healthy. */
+function groupStatus(
+	ids: readonly string[],
+	owned: ReadonlyMap<string, StoredHogFunction>,
+	statuses: ReadonlyMap<string, { state: number }>,
+): "healthy" | "degraded" | "disabled" | "off" {
+	const fns = ids.map((id) => owned.get(id)).filter((fn) => fn !== undefined);
+	if (fns.some((fn) => !fn.enabled)) return "off";
+	const states = fns.map((fn) => statuses.get(fn.id)?.state ?? WatcherState.healthy);
+	if (
+		states.some(
+			(state) => state === WatcherState.disabled || state === WatcherState.forcefully_disabled,
+		)
+	)
+		return "disabled";
+	if (
+		states.some(
+			(state) => state === WatcherState.degraded || state === WatcherState.forcefully_degraded,
+		)
+	)
+		return "degraded";
+	return "healthy";
+}
+
+/**
+ * A list's alerts, each with `destination_types`: the kinds of its own
+ * destinations that are on, in the order they were made, each once. Where
+ * a destination sends is not said here, only its kind.
+ */
+export function withDestinationTypes(
+	listed: { alerts: Record<string, unknown>[] },
+	functions: readonly unknown[],
+) {
+	return {
+		alerts: listed.alerts.map((alert) => ({
+			...alert,
+			destination_types: [
+				...new Set(
+					ownedAlertDestinations(functions, String(alert.id))
+						.filter((fn) => fn.enabled)
+						.map((fn) => ALERT_DESTINATION_TYPES[fn.template_id as string] as string),
+				),
+			],
+		})),
+	};
+}
+
+/**
+ * `GET /v0/alerts/{id}/destinations`: the alert's own destinations, in the
+ * groups `…/destinations/delete` takes whole, in the order they were made:
+ * each one's kind, where it sends (a webhook's URL cut to its scheme and
+ * host, which carry no secret; a Slack webhook's read from its sealed
+ * inputs), whether it is on, and its functions' worst health.
+ */
+export async function listAlertDestinations(c: AlertDestinationsContext, id: string) {
+	await noticedAlert(c.library, id, c.holds);
+	const { flags, deps } = destinationsOf(c);
+	const owned = ownedAlertDestinations(await flags.listHogFunctions(), id);
+	const groups = destinationGroups(owned, await openedConfigs(owned, deps.box));
+	const statuses = await statusesOf(owned, deps.object);
+	const byId = new Map(owned.map((fn) => [fn.id, fn]));
+	return {
+		destinations: groups.map((group) => ({
+			...groupJson(group),
+			status: groupStatus(group.ids, byId, statuses),
+		})),
+	};
 }
 
 /**

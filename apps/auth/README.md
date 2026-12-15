@@ -323,7 +323,9 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   annotations and the bot audit, and, since 2026-11-10, property names
   (`GET /v0/properties`), SQL (`POST /v0/sql`), saved insights (`GET
   /v0/insights`, one by its id or short id, and its `answer`) and dashboards
-  (`GET /v0/dashboards`, one by its id), alone (`APP_READS` in
+  (`GET /v0/dashboards`, one by its id), and, since 2026-12-15, alerts
+  (`GET /v0/alerts`, one by its id, its `live` reading and its
+  `destinations`), alone (`APP_READS` in
   `@plovent/api/app-calls`, `apps/edge-self/src/app-page.ts`).
   A call from another site, by `Sec-Fetch-Site`, or a question that is not
   JSON is refused; a lapsed session answers 401, and the page sends the
@@ -355,12 +357,23 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   changed or deleted (`POST /v0/experiment_saved_metrics`, `PATCH` and
   `DELETE …/{id}`: `name`, `description` and `metric`;
   `/v0/experiment_holdouts` alike: `name`, `description` and
-  `exclusion_percentage`), with `experiment:write`. A change's body is at most 64 KB,
+  `exclusion_percentage`), with `experiment:write`; and, since 2026-12-15,
+  a live alert made or changed (`POST /v0/alerts`, `PATCH
+  /v0/alerts/{id}`: `name`, `enabled`, `calculation_interval`, `live`,
+  `skip_weekend`, `schedule_restriction`, `snoozed_until`,
+  `notify_resolve` and `renotify_interval_minutes`), any alert deleted or
+  tested (`DELETE /v0/alerts/{id}`, `POST …/{id}/test-delivery`), with
+  `alert:write`, and a channel of its own added or taken off (`POST
+  …/{id}/destinations`: `type`, `webhook_url` and `email_addresses`;
+  `POST …/{id}/destinations/delete`, `hog_function_ids`), with
+  `hog_function:write` too. A change's body is at most 64 KB,
   as a question's is, so SQL saved as an insight fits. Each with a token of
   its own, five minutes long, its audience `/v0`, `purpose: "app_change"`,
   carrying of `error_tracking:write`, `feature_flag:write`,
-  `insight:write`, `dashboard:write` and `full_access` what the person's
-  cap holds. The API takes it on those routes alone, as the
+  `insight:write`, `dashboard:write`, `alert:write`, `hog_function:write`
+  and `full_access` what the person's cap holds; an alert's change carries
+  too what its question reads, `query:read` and `sql:read` where held, on
+  that route alone. The API takes it on those routes alone, as the
   person: without full access, held to the project's agent policy as an
   assistant they signed in is, so a suppression, or a flag past the
   policy's limits, or a change to an insight or a dashboard someone else

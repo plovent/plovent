@@ -378,8 +378,10 @@ function readOfTable(alert: LiveReading["alert"]) {
 
 /**
  * `GET /v0/alerts/{id}/live`: the last 120 minutes a minute at a time, by
- * arrival, oldest first, every minute named, an empty one 0; its state, and
- * what it is judged against.
+ * arrival, oldest first, every minute named, an empty one 0; its state,
+ * what it is judged against, and the last 50 notices it told, newest first:
+ * `sent` once the destinations' dispatch took one, `waiting` before its
+ * first try (quiet hours hold one), `retrying` after a failed one.
  */
 export function liveReadingJson(reading: LiveReading, now: number) {
 	const { alert } = reading;
@@ -414,6 +416,16 @@ export function liveReadingJson(reading: LiveReading, now: number) {
 				}
 			: {}),
 		minutes,
+		notices: reading.notices.map((notice) => ({
+			id: notice.id,
+			kind: notice.kind,
+			at: iso(notice.at),
+			message: notice.message,
+			status: notice.sent_at !== null ? "sent" : notice.attempts > 0 ? "retrying" : "waiting",
+			sent_at: notice.sent_at === null ? null : iso(notice.sent_at),
+			attempts: notice.attempts,
+			next_at: notice.next_at === null ? null : iso(notice.next_at),
+		})),
 		provisional: true,
 	};
 }

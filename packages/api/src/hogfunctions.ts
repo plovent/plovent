@@ -148,7 +148,7 @@ async function secretKeysOf(fn: StoredHogFunction, box: SecretBox | null): Promi
  * Each function's status: an enabled one's from its object, PostHog's
  * default for one off, or where the object cannot say (`HogFunction.status`).
  */
-async function statusesOf(
+export async function statusesOf(
 	fns: readonly StoredHogFunction[],
 	object: DestinationsObject,
 ): Promise<Map<string, HogFunctionStatus>> {

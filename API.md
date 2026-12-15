@@ -186,10 +186,11 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/dashboards/{id}/answers` | `dashboard:read`, and each tile what its question needs | Every insight tile's answer, PostHog's `run_insights` **[built]** |
 | Share links | `GET`, `PATCH /v0/insights/{id}/sharing`, `/v0/dashboards/{id}/sharing`; `POST …/sharing/refresh`, `…/sharing/passwords`; `DELETE …/sharing/passwords/{password}` | the object's scope, read or write, and what its questions need | PostHog's sharing: an unlisted link to an insight or a dashboard, turned on or off, rotated, behind passwords if asked (§5.47) **[built]** |
 | | `GET`, `POST /v0/shared/{token}` | none: the token is the credential | What a link shows, answered from the cache within its rates; a link's password unlocked (§5.47) **[built]** |
-| Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL, `query:read` for a live alert | PostHog's insight alerts: a saved trend, funnel or SQL insight checked on a schedule, against a threshold or an anomaly detector; and live alerts, an event watched as it is stored (§5.29) **[built]** |
-| | `GET /v0/alerts/{id}/live` | `alert:read` and `query:read` | A live alert's last 120 minutes, a minute at a time, provisional (§5.29) **[built]** |
+| Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL, `query:read` for a live alert | PostHog's insight alerts: a saved trend, funnel or SQL insight checked on a schedule, against a threshold or an anomaly detector; and live alerts, an event watched as it is stored (§5.29); `?destinations=true` names each one's destinations' kinds, with `hog_function:read` **[built]** |
+| | `GET /v0/alerts/{id}/live` | `alert:read` and `query:read` | A live alert's last 120 minutes, a minute at a time, provisional, and the last 50 notices it told (§5.29) **[built]** |
 | | `POST /v0/alerts/{id}/test-delivery` | `alert:write`, and what its question needs | The alert's firing event to its destinations, as a test **[built]** |
 | | `POST /v0/alerts/simulate` | `alert:read`, `insight:read`, and what the question needs | A detector over an insight's history, every point scored **[built]** |
+| | `GET /v0/alerts/{id}/destinations` | `alert:read` and `hog_function:read`, and what its question needs | The alert's own destinations, by group: each one's kind, where it sends cut to its host, whether it is on, its health (§5.29) **[built]** |
 | | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write`, and `hog_function:write` to make one | The alert's own destinations: a webhook, Slack, Microsoft Teams, Discord or email; Slack by workspace and channel 501 (§5.29) **[built]** |
 | Subscriptions | `GET`, `POST /v0/subscriptions`; `GET`, `PATCH /v0/subscriptions/{id}` | `subscription:read`; `subscription:write` to change, and what each of its questions needs | PostHog's insight and dashboard subscriptions: a saved insight, or 1 to 10 of a dashboard's, asked on a schedule in the project's zone, its answers handed to the project's internal destinations as `$subscription_delivered` (§5.40) **[built]** |
 | | `POST /v0/subscriptions/{id}/test-delivery` | `subscription:write`, and what each of its questions needs | One delivery now, as a test, charged to the token's hour **[built]** |
@@ -7802,7 +7803,12 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   each with the checks that flagged anomalous points. Filters: `insight_id`,
   `insight_tag`, `has_detector`, `created_by` (a token's id); `search` (at
   most 200 characters), PostHog's trigram search of the name, only the
-  exact matches where there are any, each with `search_match_type`.
+  exact matches where there are any, each with `search_match_type`. With
+  `destinations=true` (Plovent's own, since 2026-12-15), each alert has
+  `destination_types`, the kinds of its own destinations that are on
+  (`webhook`, `slack`, `teams`, `discord`, `email`), each once, in the
+  order they were made: what the app's Alerts page names. It needs
+  `hog_function:read`, as reading where alerts tell does (403 without).
 - `POST /v0/alerts/{id}/test-delivery` sends the alert's
   `$insight_alert_firing` to its active destinations, its breach "Test alert
   from Plovent. No action is needed.", `is_test: true` and its name marked
@@ -7864,7 +7870,16 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   and takes their destinations off, at once; one a person made, only once
   a person approves (`agent_not_yours`, §5.45).
   `…/destinations/delete`, `{"hog_function_ids"}`,
-  soft-deletes a destination's whole group. Any
+  soft-deletes a destination's whole group. `GET
+  /v0/alerts/{id}/destinations` (Plovent's own, since 2026-12-15) answers
+  those groups, `{"destinations": [{"hog_function_ids", "type", "enabled",
+  "status", "webhook_url" | "email_addresses"}]}`, in the order they were made: a
+  webhook's or a channel's URL cut to its scheme and host, the rest being
+  its credential (a Slack webhook's read from its sealed inputs);
+  `enabled` where every function of it is on; `status` its functions'
+  worst, `off`, `disabled` or `degraded` (§5.25's watcher) or `healthy`.
+  It needs `hog_function:read` beside `alert:read`, as reading where a
+  destination sends does. Any
   destination may also be made through `POST /v0/hog_functions` (§5.25).
 
 **SQL alerts** (`HogQLExtractor` and `HogQLDetectorExtractor`,
@@ -8155,8 +8170,15 @@ nearest).
   at a time by when each event was stored, oldest first, every minute
   named and an empty one 0, with a count of visitors' `visitors`; its
   `state`, `condition`, a count's `threshold`, `last_value`,
-  `last_checked_at`, `observing_since`, `first_seen_values`, `halted`, and
-  `provisional: true`. 404 for an insight alert.
+  `last_checked_at`, `observing_since`, `first_seen_values`, `halted`,
+  `provisional: true`, and `notices`, the last 50 it told, newest first, of
+  the week kept: each its `id` (its internal event's uuid), `kind`
+  (`firing`, `resolved`, `errored`, or `held`, a summary of those past the
+  budget), `at`, `message` (what it found, or its error), and `status`:
+  `sent` once the destinations' dispatch took it (`sent_at`), `waiting`
+  before its first try, as quiet hours hold one, or `retrying` after a try
+  failed (`attempts`, `next_at`). Which destinations ran it is theirs to
+  say (§5.25's logs and metrics). 404 for an insight alert.
 - **Seeing one needs `query:read`** beside `alert:read`, and making or
   changing one beside `alert:write`: its counts are events counted. Without
   it, a live alert is not there for the token (404), and is not listed.

@@ -27,6 +27,12 @@
  *   `PATCH /v0/project/settings` the test account filters, with
  *   `project:write`, and the `links` settings, which the API gives to full
  *   access alone.
+ * - `POST /v0/alerts`, `PATCH` and `DELETE /v0/alerts/{id}`,
+ *   `…/test-delivery`, `…/destinations` and `…/destinations/delete`: a live
+ *   alert made, any alert renamed, turned on or off, snoozed or deleted, a
+ *   test sent, and its own destinations made or taken off, with
+ *   `alert:write` (and `hog_function:write` for a destination), and the
+ *   question's read an alert's change needs (`query:read`, `sql:read`).
  * - `POST /v0/insights` and `PATCH /v0/insights/{id}`: an insight saved,
  *   renamed, its question changed, or deleted; `POST /v0/dashboards` and
  *   `PATCH /v0/dashboards/{id}`: a dashboard made or duplicated, renamed,
@@ -37,8 +43,10 @@
  * - A token of its own for each call: five minutes long, its audience `/v0`,
  *   `purpose: "app_change"`, carrying of `error_tracking:write`,
  *   `feature_flag:write`, `experiment:write`, `cohort:write`, `person:write`,
- *   `insight:write`, `dashboard:write`, `project:write`, `link:write` and
- *   `full_access` what the person holds, and their projects. The API takes it on these routes alone
+ *   `insight:write`, `dashboard:write`, `project:write`, `link:write`,
+ *   `alert:write`, `hog_function:write` and `full_access` what the person
+ *   holds, and for an alert's change its question's reads, `query:read`
+ *   and `sql:read`, where held (`AppChange.reads`), and their projects. The API takes it on these routes alone
  *   (`apps/edge-self/src/app-page.ts`), as the person: held to the
  *   project's agent policy unless their role has full access, as an
  *   assistant they signed in is, so a change the policy holds is asked of a
@@ -209,9 +217,12 @@ export async function change(
 			{ "retry-after": "5" },
 		);
 	}
-	// What the person holds goes; the API says whether this change needs more (403 `missing_scope`).
+	// What the person holds goes, with the reads this change needs where they hold them; the API
+	// says whether it needs more (403 `missing_scope`).
+	const held = new Set(capOf(user.scopes));
+	const reads = (asked.reads ?? []).filter((scope) => held.has(scope));
 	const headers = new Headers({
-		authorization: `Bearer ${await changeToken(env, auth, user, changesOf(user))}`,
+		authorization: `Bearer ${await changeToken(env, auth, user, [...changesOf(user), ...reads])}`,
 		"content-type": "application/json",
 	});
 	const project = request.headers.get("x-plovent-project");
