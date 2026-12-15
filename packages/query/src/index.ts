@@ -244,6 +244,12 @@ export {
 	issueArrivalsQuery,
 	readIssueArrivals,
 } from "./issues.ts";
+export {
+	type LiveArrivalTarget,
+	LiveArrivalsUncountable,
+	liveArrivalsQuery,
+	readLiveArrivals,
+} from "./livearrivals.ts";
 export { clickhouseRoundSql, pythonRound } from "./rounding.ts";
 export {
 	BREAKDOWN_NULL_LABEL,

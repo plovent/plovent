@@ -3441,7 +3441,7 @@ export const HealthAnswer = v.object({
 	notices: v.pipe(
 		v.array(v.object({ code: v.string(), subject: v.string(), detail: v.string() })),
 		v.description(
-			"What it tells of that is not broken, which leaves `status` `ok`: `budget` (a project's month past 50, 80 or 100% of its budget, its subject `<project> <share>%`) and `budget_projected` (on pace to pass it), each logged once a month by the hourly check, so its Workers Issue emails once",
+			"What it tells of that is not broken, which leaves `status` `ok`: `budget` (a project's month past 50, 80 or 100% of its budget, its subject `<project> <share>%`) and `budget_projected` (on pace to pass it), each logged once a month by the hourly check, so its Workers Issue emails once; and `live_alert_drift` (a live alert whose newest hour held to the committed table counted over 5% apart from it, its subject `<project> <alert id>`)",
 		),
 	),
 	heartbeats: v.pipe(

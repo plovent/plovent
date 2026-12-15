@@ -31,6 +31,10 @@
  *   The cron logs each mark once a month, so its Workers Issue emails once,
  *   and records it as the project's ingestion warning, where its owner
  *   looks rather than the account's.
+ * - **Each project's live alerts held to the committed table** (API.md
+ *   §5.29), from its library object: one whose newest hour checked counted
+ *   over 5% apart from the table is a notice, not logged, as its counts are
+ *   provisional anyway.
  *
  * The hourly cron checks all of it and logs each problem, every hour it
  * lasts. A cron that has stopped firing cannot say so itself, so the health
@@ -51,6 +55,7 @@ import type {
 	HealthProblem,
 	Heartbeat,
 } from "@plovent/api";
+import type { LiveDrifted } from "@plovent/library";
 import { type ErasureDO, erasureStatus } from "@plovent/person";
 import { DAILY_JOB_NAME, type DailyJob, type DailyRun, RUN_CAP_MS } from "./daily-job.ts";
 import { DEAD_PREFIX, deadLetterDays, deadLettersOf, deadStoreOf } from "./dead-letters.ts";
@@ -550,7 +555,24 @@ export interface HealthSources {
 	/** What the destinations queue gave up on, kept to be queued again (destination-dead-letters.ts). */
 	destinationDeadLetters?: () => Promise<DestinationDeadLetters>;
 	budgets?: () => Promise<Budget[]>;
+	/** Each project's live alerts whose newest hour held to the committed table was over 5% apart (§5.29). */
+	liveDrift?: () => Promise<LiveDrift[]>;
 	version?: { id: string; tag?: string | null; timestamp?: string | null };
+}
+
+/** A live alert's newest hour held to the committed table, over 5% apart: its project's. */
+export interface LiveDrift extends LiveDrifted {
+	project: string;
+}
+
+/** A live alert's drift as a notice: nothing is broken, and its count stays provisional. */
+export function liveDriftNotice(drift: LiveDrift): HealthProblem {
+	const percent = Math.round(drift.share * 1000) / 10;
+	return {
+		code: "live_alert_drift",
+		subject: `${drift.project} ${drift.alert_id}`,
+		detail: `the live alert${drift.name ? ` "${drift.name}"` : ""} counted ${drift.live} events that arrived in the hour from ${iso(drift.hour)}, where the events table holds ${drift.stored} (${percent}% apart): its counts and what it told from them are provisional`,
+	};
 }
 
 /** Where the projects' budgets are read, and what they reached told (API.md §3.10). */
@@ -641,7 +663,7 @@ export async function healthOf(
 ): Promise<Health> {
 	const problems: HealthProblem[] = [];
 	const { dropped: drops } = sources;
-	const [beats, daily, erasures, dropped, dead, undelivered, budgets] = await Promise.all([
+	const [beats, daily, erasures, dropped, dead, undelivered, budgets, drift] = await Promise.all([
 		read("heartbeats", sources.heartbeats, problems),
 		read("daily_job", sources.dailyJob, problems),
 		read("erasures", sources.erasures, problems),
@@ -649,6 +671,7 @@ export async function healthOf(
 		read("dead_letters", sources.deadLetters, problems),
 		read("destination_dead_letters", sources.destinationDeadLetters, problems),
 		read("budgets", sources.budgets, problems),
+		read("live_drift", sources.liveDrift, problems),
 	]);
 	if (beats) problems.push(...lateProblems(beats, now));
 	// The cron's last try to start the job did not: said at once, not only once it is late.
@@ -743,7 +766,11 @@ export async function healthOf(
 		});
 	}
 	// Told, not failing: a budget passed leaves the deployment `ok`.
-	const notices = (budgets ?? []).flatMap((use) => budgetNotices(use).map(({ notice }) => notice));
+	const notices = [
+		...(budgets ?? []).flatMap((use) => budgetNotices(use).map(({ notice }) => notice)),
+		// A live alert's count apart from the table's: told, as its counts are provisional anyway.
+		...(drift ?? []).map(liveDriftNotice),
+	];
 	return {
 		status: problems.length === 0 ? "ok" : "unhealthy",
 		checked_at: now,
@@ -794,6 +821,7 @@ export function healthSources(
 	env: HealthBindings,
 	budgets?: BudgetSource,
 	now: () => number = Date.now,
+	liveDrift?: () => Promise<LiveDrift[]>,
 ): HealthSources {
 	const { HEALTH, DAILY_JOB, ACCOUNT_ANALYTICS_TOKEN, R2_SQL_ACCOUNT_ID, CF_VERSION_METADATA } =
 		env;
@@ -839,6 +867,7 @@ export function healthSources(
 				}
 			: {}),
 		...(budgets ? { budgets: () => budgets.uses(now()) } : {}),
+		...(liveDrift ? { liveDrift } : {}),
 		...(CF_VERSION_METADATA ? { version: CF_VERSION_METADATA } : {}),
 	};
 }
@@ -901,10 +930,11 @@ export async function healthNow(
 	env: HealthBindings,
 	now = Date.now(),
 	budgets?: BudgetSource,
+	liveDrift?: () => Promise<LiveDrift[]>,
 ): Promise<Health> {
 	const to = Math.floor(now / HOUR) * HOUR;
 	const window = { from: to - 24 * HOUR, to };
-	const sources = healthSources(env, budgets, () => now);
+	const sources = healthSources(env, budgets, () => now, liveDrift);
 	const { dropped } = sources;
 	if (dropped) {
 		const key = `${env.R2_SQL_ACCOUNT_ID}:${to}`;

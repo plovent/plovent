@@ -842,3 +842,36 @@ describe("a project's budget", () => {
 		).toHaveLength(1);
 	});
 });
+
+describe("a live alert's hours held to the table (API.md §5.29)", () => {
+	const window = { from: NOW - 60 * MINUTE, to: NOW };
+
+	it("tells one past 5% apart as a notice, leaving the deployment ok", async () => {
+		const health = await healthOf(
+			{
+				liveDrift: async () => [
+					{
+						project: "shop",
+						alert_id: "a1",
+						name: "Checkouts surged",
+						hour: Date.parse("2026-10-02T10:00:00Z"),
+						live: 90,
+						stored: 100,
+						share: 0.1,
+					},
+				],
+			},
+			NOW,
+			window,
+		);
+		expect(health.status).toBe("ok");
+		expect(health.notices).toEqual([
+			{
+				code: "live_alert_drift",
+				subject: "shop a1",
+				detail:
+					'the live alert "Checkouts surged" counted 90 events that arrived in the hour from 2026-10-02T10:00:00.000Z, where the events table holds 100 (10% apart): its counts and what it told from them are provisional',
+			},
+		]);
+	});
+});

@@ -33,9 +33,11 @@ import {
 	firstEventPlan,
 	knownZone,
 	type LateIndex,
+	liveArrivalsQuery,
 	type QueryCache,
 	type QueryEngine,
 	R2SqlEngine,
+	readLiveArrivals,
 	type Scan,
 	type SqlView,
 	type TableFiles,
@@ -223,11 +225,13 @@ import { openApi } from "./openapi.ts";
 import {
 	ask,
 	type Answering,
+	buildOf,
 	engineError,
 	MAX_CELLS,
 	type Meter,
 	questionScope,
 	readQuestion,
+	settingOf,
 } from "./question.ts";
 import {
 	type AgentAlertCaps,
@@ -235,6 +239,7 @@ import {
 	type AlertView,
 	checkQuestionAt,
 	type LibraryClient,
+	type LiveFilters,
 	type StoredLink,
 	type Writer,
 } from "@plovent/library";
@@ -453,6 +458,7 @@ import {
 	SeverityRuleRequest,
 	SuppressionRuleChange,
 	SuppressionRuleRequest,
+	type TrendQuestion,
 } from "./schema.ts";
 import {
 	globalSurveyStats,
@@ -2836,7 +2842,18 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		},
 	},
 	liveAlertReading: {
-		holding: async (a, holds) => json(await liveReadingAt(libraryOf(a), a.id, a.now(), holds)),
+		holding: async (a, holds) => {
+			const files = a.options.tableFiles;
+			return json(
+				await liveReadingAt(
+					libraryOf(a),
+					a.id,
+					a.now(),
+					holds,
+					files && (async () => (await files("events")).committed_at),
+				),
+			);
+		},
 	},
 	updateAlert: choosing({
 		read: async (a) => {
@@ -5413,6 +5430,44 @@ async function heldToBudget<T>(checking: CheckAsking, work: () => Promise<T>): P
 				...(whole === undefined ? {} : { unpriced: true, max_bytes: whole }),
 			},
 		});
+	}
+}
+
+/**
+ * A live alert's events that arrived in an hour, as the events table holds
+ * them (§5.29), what the hourly drift check holds its own count to: its
+ * event and filters read as `/v0/query` reads a trend's — the project's
+ * test account filters only where it asks for them, as a destination's are,
+ * a cohort as it is now — counted by arrival, each once. Refused as
+ * `/v0/query` refuses filters it cannot read, an `ApiError`, or where the
+ * table cannot count them (`LiveArrivalsUncountable`); an engine's failure
+ * thrown as a question's is. No token's hour is metered, as no token asks.
+ */
+export async function countLiveArrivals(
+	env: ApiEnv,
+	options: ApiOptions,
+	target: { event: string; filters: LiveFilters },
+	hour: number,
+): Promise<number> {
+	const question = readQuestion({
+		kind: "trend",
+		series: [{ event: target.event }],
+		filters: target.filters.properties,
+		filter_test_accounts: target.filters.filter_test_accounts === true,
+		timezone: "UTC",
+	});
+	const now = options.now ?? Date.now;
+	const asking = await preparing(answering(env, options, now), options, question);
+	const setting = settingOf(question as TrendQuestion, asking);
+	const plan = liveArrivalsQuery(
+		{ event: target.event, ...(setting.filters ? { filters: setting.filters } : {}) },
+		new Date(hour),
+		buildOf(asking),
+	);
+	try {
+		return readLiveArrivals((await asking.engine.run(plan)).rows);
+	} catch (error) {
+		throw engineError(new AnswerError(plan, error));
 	}
 }
 

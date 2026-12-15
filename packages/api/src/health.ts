@@ -41,7 +41,8 @@ export interface HealthProblem {
 	 * `rows_dropped`, `dropped_rows_unread` (Cloudflare's analytics did not
 	 * answer) or `dead_letters`; as a notice, which leaves the deployment
 	 * `ok`, `budget` (a project's month past 50, 80 or 100% of its budget) or
-	 * `budget_projected` (on pace to pass it).
+	 * `budget_projected` (on pace to pass it), and `live_alert_drift` (a live
+	 * alert's newest hour over 5% apart from the committed table's, §5.29).
 	 */
 	code: string;
 	/**
@@ -67,7 +68,7 @@ export interface Health {
 	/** The Worker version that answered, where it knows (its version metadata binding). */
 	version: { id: string; tag: string | null; timestamp: string | null } | null;
 	problems: HealthProblem[];
-	/** What it tells of that is not broken, which leaves it `ok`: projects' budgets passed. */
+	/** What it tells of that is not broken, which leaves it `ok`: projects' budgets passed, live alerts' drift. */
 	notices: HealthProblem[];
 	/** Null without the `HEALTH` object, which keeps them. */
 	heartbeats: Heartbeat[] | null;

@@ -107,6 +107,7 @@ const reading = {
 			next_at: new Date(NOW + 60_000).toISOString(),
 		},
 	],
+	drift: { checked_through: null, hours: [] },
 	provisional: true,
 };
 

@@ -805,7 +805,7 @@ describe("the minute alarm (§5.29)", () => {
 });
 
 describe("upkeep (§5.29)", () => {
-	it("prunes minutes past 120, hours past 48, events counted past 2 hours, and notices past a week", async () => {
+	it("prunes minutes past 120, hours past 48, events counted past 2 hours, and notices and hours checked past a week", async () => {
 		const { library, object, sql } = setup();
 		const at = Date.now();
 		const id = await made(library, { now: at - 3 * 24 * 60 * MINUTE });
@@ -823,6 +823,13 @@ describe("upkeep (§5.29)", () => {
 			at - 3 * 60 * MINUTE,
 			at,
 		);
+		for (const h of [hour - 8 * 24 * 60 * MINUTE, hour - 3 * 60 * MINUTE])
+			sql.exec(
+				"INSERT INTO live_drift (alert_id, hour, live, stored, at) VALUES (?, ?, 1, 1, ?)",
+				id,
+				h,
+				at,
+			);
 		sql.exec(
 			"INSERT INTO live_notices (id, alert_id, kind, event, at, sent_at) VALUES ('n1', ?, 'firing', '{}', ?, ?), ('n2', ?, 'firing', '{}', ?, ?)",
 			id,
@@ -843,7 +850,84 @@ describe("upkeep (§5.29)", () => {
 		expect(sql.exec<{ id: string }>("SELECT id FROM live_notices").toArray()).toEqual([
 			{ id: "n2" },
 		]);
+		expect(counts("live_drift")).toBe(1);
 		// Kept, it is pruned again within the hour.
 		expect(await library.liveAlert(id)).not.toBeNull();
+	});
+});
+
+describe("hours held to the committed table (§5.29)", () => {
+	const HOUR = 60 * MINUTE;
+
+	it("names each alert that watched the whole hour, with what it counted, and none made within it", async () => {
+		const { library } = setup();
+		const watched = await made(library, { name: "Checkouts", now: NOW - 2 * HOUR });
+		const quiet = await made(library, { name: "Signups", event: "signup", now: NOW - 2 * HOUR });
+		await made(library, { name: "Too new", now: NOW - HOUR + MINUTE });
+		const off = await made(library, { name: "Off", now: NOW - 2 * HOUR });
+		await library.updateLiveAlert(off, { by: "tok_1", now: NOW - 2 * HOUR, enabled: false });
+		await library.observeLive([matched(watched, 4, NOW - HOUR + 5 * MINUTE)], NOW);
+		await library.observeLive([matched(watched, 2, NOW + MINUTE, {}, 10)], NOW + MINUTE);
+		const targets = await library.liveHourTargets(NOW - HOUR);
+		expect(targets.map(({ name, live }) => ({ name, live }))).toEqual([
+			{ name: "Checkouts", live: 4 },
+			{ name: "Signups", live: 0 },
+		]);
+		expect(targets.find((one) => one.id === quiet)).toMatchObject({
+			event: "signup",
+			filters: { properties: [] },
+		});
+	});
+
+	it("keeps each hour checked for its reading, and tells the newest hour's past 5% apart", async () => {
+		const { library } = setup();
+		const close = await made(library, { name: "Close", now: NOW - 5 * HOUR });
+		const apart = await made(library, { name: "Apart", now: NOW - 5 * HOUR });
+		const unread = await made(library, { name: "Unread", now: NOW - 5 * HOUR });
+		await library.recordLiveDrift(
+			NOW - 3 * HOUR,
+			[{ alert_id: close, live: 50, stored: 100, error: null }],
+			NOW - HOUR,
+		);
+		expect((await library.liveDrifted()).map((one) => one.name)).toEqual(["Close"]);
+		await library.recordLiveDrift(
+			NOW - 2 * HOUR,
+			[
+				{ alert_id: close, live: 104, stored: 100, error: null },
+				{ alert_id: apart, live: 3, stored: 0, error: null },
+				{ alert_id: unread, live: 3, stored: null, error: "its filters read a group's properties" },
+				{ alert_id: "gone", live: 1, stored: 2, error: null },
+			],
+			NOW,
+		);
+		// The newest hour's alone: 4% is close enough, and none stored of 3 counted is all of it.
+		expect(await library.liveDrifted()).toEqual([
+			{ alert_id: apart, name: "Apart", hour: NOW - 2 * HOUR, live: 3, stored: 0, share: 1 },
+		]);
+		expect((await library.liveReading(close, NOW))?.drift).toEqual([
+			{ hour: NOW - 2 * HOUR, live: 104, stored: 100, error: null, at: NOW },
+			{ hour: NOW - 3 * HOUR, live: 50, stored: 100, error: null, at: NOW - HOUR },
+		]);
+		expect((await library.liveReading(unread, NOW))?.drift).toEqual([
+			{
+				hour: NOW - 2 * HOUR,
+				live: 3,
+				stored: null,
+				error: "its filters read a group's properties",
+				at: NOW,
+			},
+		]);
+		// Started over, what it was held to goes with what it counted.
+		await library.updateLiveAlert(close, {
+			by: "tok_1",
+			now: NOW,
+			live: {
+				event: "checkout",
+				filters: { properties: [] },
+				compiled: COMPILED,
+				condition: { kind: "count", window_minutes: 10, above: 20, of: "events" },
+			},
+		});
+		expect((await library.liveReading(close, NOW))?.drift).toEqual([]);
 	});
 });

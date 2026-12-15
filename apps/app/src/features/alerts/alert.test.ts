@@ -219,6 +219,7 @@ describe("a live alert's counter", () => {
 			halted: null,
 			minutes: counts.map((count, i) => ({ minute: `2026-12-15T00:0${i}:00Z`, count })),
 			notices: [],
+			drift: { checked_through: null, hours: [] },
 			provisional: true,
 			...more,
 		}) as LiveReadingObject;

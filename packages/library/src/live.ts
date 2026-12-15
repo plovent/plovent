@@ -7,8 +7,8 @@
  *
  * What it is judged on is kept here too, by arrival: a minute's count and
  * its visitors, an hour's count, the values a first-seen alert has seen, the
- * events already counted, and the notices it told, which are its outbox
- * until a destination takes them.
+ * events already counted, the notices it told, which are its outbox until
+ * a destination takes them, and its hours held to the committed table.
  *
  * What the edge matches events to is published from here, on every change,
  * to the flags object's definitions copy (`definitions()`).
@@ -142,6 +142,24 @@ export const LIVE_TABLES: readonly string[] = [
 	)`,
 ];
 
+/**
+ * Each live alert's hours held to the committed table, a week of them: what
+ * it counted, what the table holds (null where its filters could not be
+ * counted there, and why), and when it was checked.
+ */
+export const LIVE_DRIFT_TABLES: readonly string[] = [
+	`CREATE TABLE live_drift (
+		alert_id TEXT NOT NULL,
+		hour INTEGER NOT NULL,
+		live INTEGER NOT NULL,
+		stored INTEGER,
+		error TEXT,
+		at INTEGER NOT NULL,
+		PRIMARY KEY (alert_id, hour)
+	) WITHOUT ROWID`,
+	"CREATE INDEX live_drift_hour ON live_drift (hour)",
+];
+
 /** A live alert's state as the lifecycle keeps it (`@plovent/alerts`' `lifecycle.ts`). */
 export type LiveState = "not_firing" | "firing" | "pending_resolve" | "errored";
 
@@ -255,7 +273,56 @@ export interface LiveReading {
 	first_seen_count: number | null;
 	/** What it told, newest first: `LIVE_NOTICES_LISTED` at most, from the week kept. */
 	notices: LiveNoticeRecord[];
+	/** Its hours held to the committed table, newest first: the week kept. */
+	drift: LiveDriftHour[];
 }
+
+/**
+ * A live alert's hour held to the committed table: what it counted by
+ * arrival, what the table holds of the same events that arrived then, and
+ * why the table could not be read for it, where it could not.
+ */
+export interface LiveDriftHour {
+	/** The hour's start, epoch ms. */
+	hour: number;
+	live: number;
+	/** Null where its filters could not be counted in the table: `error` says why. */
+	stored: number | null;
+	error: string | null;
+	/** When it was checked. */
+	at: number;
+}
+
+/** What the hourly check reads of an alert to hold its hour to the table: its event, filters and count. */
+export interface LiveHourTarget {
+	id: string;
+	name: string;
+	event: string;
+	filters: LiveFilters;
+	/** What it counted in the hour, by arrival. */
+	live: number;
+}
+
+/** An alert whose newest hour held to the table differed by more than `LIVE_DRIFT_NOTICE_SHARE`. */
+export interface LiveDrifted {
+	alert_id: string;
+	name: string;
+	hour: number;
+	live: number;
+	stored: number;
+	/** How far apart, as a share of what the table holds: 1 where it holds none and the alert counted some. */
+	share: number;
+}
+
+/** How far apart an hour's two counts are, as a share of the table's: 1 where it holds none and the alert counted some. */
+export const driftShare = (live: number, stored: number): number =>
+	stored === 0 ? (live === 0 ? 0 : 1) : Math.abs(live - stored) / stored;
+
+/** Past this share apart, an alert's newest hour is told in `/v0/health`. */
+export const LIVE_DRIFT_NOTICE_SHARE = 0.05;
+
+/** How long an alert's hours held to the table are kept: a week. */
+export const LIVE_DRIFT_KEPT_MS = 7 * 24 * 60 * 60_000;
 
 /** The most notices a reading lists: the newest. */
 export const LIVE_NOTICES_LISTED = 50;
@@ -550,6 +617,7 @@ export class LiveAlertBook {
 		this.sql.exec("DELETE FROM live_buckets WHERE alert_id = ?", id);
 		this.sql.exec("DELETE FROM live_hours WHERE alert_id = ?", id);
 		this.sql.exec("DELETE FROM live_firsts WHERE alert_id = ?", id);
+		this.sql.exec("DELETE FROM live_drift WHERE alert_id = ?", id);
 	}
 
 	private firstSeenCount(alert: StoredLiveAlert): number | null {
@@ -635,7 +703,25 @@ export class LiveAlertBook {
 			buckets,
 			first_seen_count: this.firstSeenCount(alert),
 			notices: this.noticesOf(id),
+			drift: this.driftOf(id),
 		};
+	}
+
+	/** An alert's hours held to the table, newest first. */
+	private driftOf(id: string): LiveDriftHour[] {
+		return this.sql
+			.exec<{
+				hour: number;
+				live: number;
+				stored: number | null;
+				error: string | null;
+				at: number;
+			}>(
+				"SELECT hour, live, stored, error, at FROM live_drift WHERE alert_id = ? ORDER BY hour DESC",
+				id,
+			)
+			.toArray()
+			.map((row) => ({ ...row }));
 	}
 
 	/** What an alert told, newest first, `LIVE_NOTICES_LISTED` at most: its words, and whether it went. */
@@ -1525,6 +1611,82 @@ export class LiveAlertBook {
 				.toArray()[0];
 			if (newest) this.sql.exec("DELETE FROM live_seen WHERE at < ?", newest.at);
 			this.sql.exec("DELETE FROM live_notices WHERE at < ?", now - LIVE_NOTICES_KEPT_MS);
+			this.sql.exec("DELETE FROM live_drift WHERE hour < ?", now - LIVE_DRIFT_KEPT_MS);
+		});
+	}
+
+	// ---- Held to the committed table, hourly (API.md §5.29) --------------------------
+
+	/**
+	 * The alerts an hour is held to the table for: each enabled one still
+	 * judging that watched the whole hour, its count of the hour by arrival
+	 * (0 where it counted none). An alert made, enabled or changed within the
+	 * hour counted only part of it, and is not held to it.
+	 */
+	hourTargets(hour: number): LiveHourTarget[] {
+		return this.judging()
+			.filter((alert) => alert.observing_since <= hour)
+			.map((alert) => ({
+				id: alert.id,
+				name: alert.name,
+				event: alert.event,
+				filters: alert.filters,
+				live:
+					this.sql
+						.exec<{ count: number }>(
+							"SELECT count FROM live_hours WHERE alert_id = ? AND hour = ?",
+							alert.id,
+							hour,
+						)
+						.toArray()[0]?.count ?? 0,
+			}));
+	}
+
+	/**
+	 * An hour's checks written, each alert's what it counted and what the
+	 * table holds, or why the table could not be read for it; an alert gone
+	 * since is passed over. Kept a week.
+	 */
+	recordDrift(
+		hour: number,
+		checked: ReadonlyArray<Pick<LiveDriftHour, "live" | "stored" | "error"> & { alert_id: string }>,
+		now: number,
+	): void {
+		this.transact(() => {
+			for (const one of checked) {
+				if (!this.row(one.alert_id)) continue;
+				this.sql.exec(
+					`INSERT INTO live_drift (alert_id, hour, live, stored, error, at) VALUES (?, ?, ?, ?, ?, ?)
+					 ON CONFLICT (alert_id, hour) DO UPDATE SET live = excluded.live, stored = excluded.stored,
+						error = excluded.error, at = excluded.at`,
+					one.alert_id,
+					hour,
+					one.live,
+					one.stored,
+					one.error,
+					now,
+				);
+			}
+		});
+	}
+
+	/**
+	 * The alerts whose count of the newest hour held to the table differed
+	 * from the table's by more than `LIVE_DRIFT_NOTICE_SHARE`: told until a
+	 * later hour is checked, then that hour's.
+	 */
+	drifted(): LiveDrifted[] {
+		const rows = this.sql
+			.exec<{ alert_id: string; name: string; hour: number; live: number; stored: number }>(
+				`SELECT d.alert_id, a.name, d.hour, d.live, d.stored FROM live_drift d
+				 JOIN live_alerts a ON a.id = d.alert_id
+				 WHERE d.hour = (SELECT max(hour) FROM live_drift) AND d.stored IS NOT NULL
+				 ORDER BY d.alert_id`,
+			)
+			.toArray();
+		return rows.flatMap((row) => {
+			const share = driftShare(row.live, row.stored);
+			return share > LIVE_DRIFT_NOTICE_SHARE ? [{ ...row, share }] : [];
 		});
 	}
 

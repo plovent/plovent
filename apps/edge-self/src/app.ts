@@ -29,7 +29,9 @@ import {
 	isCloudflareReadJob,
 	runCloudflareRead,
 	type DiagnosisParams,
+	countLiveArrivals,
 	reconcileIssueHour,
+	reconcileLiveHour,
 	settledHour,
 	type Caller,
 	type BotFacts,
@@ -190,6 +192,7 @@ import {
 	DAILY_ALLOWANCE_MS,
 	expectDailyStart,
 	healthNow,
+	type LiveDrift,
 	versionAnswer,
 	CRON_ALLOWANCE_MS,
 } from "./health.ts";
@@ -838,6 +841,29 @@ async function budgetHeld(env: Env, project: string): Promise<number | null> {
 	const configured = configuredBudget(env, project);
 	if (!env.FLAGS) return configured;
 	return budgetSetOf(await objectFlagStore(env.FLAGS, project).projectSettings()) ?? configured;
+}
+
+/**
+ * Each project's live alerts whose newest hour held to the committed table
+ * was over 5% apart (API.md §5.29), for `/v0/health`; none without the
+ * library object.
+ */
+function liveDriftOf(env: Env): (() => Promise<LiveDrift[]>) | undefined {
+	const { LIBRARY } = env;
+	if (!LIBRARY) return undefined;
+	return async () =>
+		(
+			await Promise.all(
+				projectsOf(env)
+					.list()
+					.map(async (project) =>
+						(await objectLibrary(LIBRARY, project.id).liveDrifted()).map((drift) => ({
+							...drift,
+							project: project.id,
+						})),
+					),
+			)
+		).flat();
 }
 
 /**
@@ -1538,7 +1564,7 @@ export const worker = {
 					}
 				: {}),
 			// The deployment's health, asked now (§4.8).
-			health: () => healthNow(env, Date.now(), budgetsOf(env)),
+			health: () => healthNow(env, Date.now(), budgetsOf(env), liveDriftOf(env)),
 			// Where a person watches a recording: the auth Worker's player, each recording's `player_url` (§5.8).
 			...(recordingPage ? { recordingPage } : {}),
 			...projectOptions(projects.defaultProject),
@@ -2235,6 +2261,52 @@ export const worker = {
 							(error: unknown) => {
 								console.error(
 									"issue counts not reconciled",
+									project.id,
+									error instanceof Error ? error.message : "error",
+								);
+							},
+						),
+				);
+			}
+		}
+
+		// Each project's live alerts held to the events table, an hour settled (§5.29).
+		if (env.LIBRARY && sql) {
+			const { LIBRARY } = env;
+			const now = Date.now();
+			const hour = settledHour(now);
+			for (const project of projects) {
+				ctx.waitUntil(
+					run
+						.part(
+							`live_drift:${project.id}`,
+							reconcileLiveHour(
+								objectLibrary(LIBRARY, project.id),
+								(target) =>
+									countLiveArrivals(
+										varsOf(env, project.id),
+										questionOptions(env, project.id),
+										target,
+										hour,
+									),
+								hour,
+								now,
+							),
+						)
+						.then(
+							(reconciled) => {
+								if (reconciled.drifted > 0 || reconciled.unread > 0)
+									console.log(
+										"live alert counts drifted from the table",
+										project.id,
+										new Date(reconciled.hour).toISOString(),
+										reconciled.drifted,
+										reconciled.unread,
+									);
+							},
+							(error: unknown) => {
+								console.error(
+									"live alert counts not reconciled",
 									project.id,
 									error instanceof Error ? error.message : "error",
 								);

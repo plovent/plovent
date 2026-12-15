@@ -8,6 +8,7 @@ export {
 	diagnosisReads,
 	askSavedSql,
 	askSubscribed,
+	countLiveArrivals,
 	evaluationBackfillReads,
 	evaluationUnitReadsOf,
 	findingsAskedFor,
@@ -153,6 +154,7 @@ export {
 	type WorkerTrace,
 } from "./cloudflareissues.ts";
 export { reconcileIssueHour, settledHour } from "./issuereconcile.ts";
+export { type LiveReconciled, reconcileLiveHour } from "./livereconcile.ts";
 export {
 	alertDiagnosis,
 	type DiagnosisKit,

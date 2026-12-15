@@ -203,6 +203,8 @@ import {
 	LiveAlertBook,
 	type LiveAlertOutcome,
 	type LiveAlertView,
+	type LiveDrifted,
+	type LiveHourTarget,
 	type LiveMatched,
 	type LiveNotice,
 	LIVE_NOTICE_MESSAGE,
@@ -1745,6 +1747,23 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	liveReading(project: string, id: string, now: number) {
 		return this.of(project).live.reading(id, now);
 	}
+	/** The live alerts an hour is held to the committed table for, each with its count of it (API.md §5.29). */
+	liveHourTargets(project: string, hour: number) {
+		return this.of(project).live.hourTargets(hour);
+	}
+	/** An hour's checks against the committed table written, kept a week. */
+	recordLiveDrift(
+		project: string,
+		hour: number,
+		checked: Array<{ alert_id: string; live: number; stored: number | null; error: string | null }>,
+		now: number,
+	): void {
+		this.of(project).live.recordDrift(hour, checked, now);
+	}
+	/** The live alerts whose newest hour checked differed from the table by more than 5%. */
+	liveDrifted(project: string) {
+		return this.of(project).live.drifted();
+	}
 	/**
 	 * A stored batch's matches counted and judged (API.md §5.29): the notices
 	 * the Worker sends at once and then says so (`liveNoticesSent`); one it
@@ -2056,6 +2075,9 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			this.prototype.liveAlert,
 			this.prototype.listLiveAlerts,
 			this.prototype.liveReading,
+			this.prototype.liveHourTargets,
+			this.prototype.recordLiveDrift,
+			this.prototype.liveDrifted,
 			this.prototype.subscription,
 			this.prototype.listSubscriptions,
 			this.prototype.subscriptionIdsOnInsight,
@@ -2482,6 +2504,19 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			answered<LiveAlertView[]>(stub().listLiveAlerts(project, structuredClone(filter))),
 		liveReading: (id: string, now: number) =>
 			answered<LiveReading | null>(stub().liveReading(project, id, now)),
+		liveHourTargets: (hour: number) =>
+			answered<LiveHourTarget[]>(stub().liveHourTargets(project, hour)),
+		recordLiveDrift: (
+			hour: number,
+			checked: Array<{
+				alert_id: string;
+				live: number;
+				stored: number | null;
+				error: string | null;
+			}>,
+			now: number,
+		) => answered<undefined>(stub().recordLiveDrift(project, hour, structuredClone(checked), now)),
+		liveDrifted: () => answered<LiveDrifted[]>(stub().liveDrifted(project)),
 		observeLive: (matched: LiveMatched[], now: number) =>
 			answered<LiveNotice[]>(stub().observeLive(project, structuredClone(matched), now)),
 		liveNoticesSent: (ids: string[], now: number) =>

@@ -187,7 +187,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Share links | `GET`, `PATCH /v0/insights/{id}/sharing`, `/v0/dashboards/{id}/sharing`; `POST …/sharing/refresh`, `…/sharing/passwords`; `DELETE …/sharing/passwords/{password}` | the object's scope, read or write, and what its questions need | PostHog's sharing: an unlisted link to an insight or a dashboard, turned on or off, rotated, behind passwords if asked (§5.47) **[built]** |
 | | `GET`, `POST /v0/shared/{token}` | none: the token is the credential | What a link shows, answered from the cache within its rates; a link's password unlocked (§5.47) **[built]** |
 | Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL, `query:read` for a live alert | PostHog's insight alerts: a saved trend, funnel or SQL insight checked on a schedule, against a threshold or an anomaly detector; and live alerts, an event watched as it is stored (§5.29); `?destinations=true` names each one's destinations' kinds, with `hog_function:read` **[built]** |
-| | `GET /v0/alerts/{id}/live` | `alert:read` and `query:read` | A live alert's last 120 minutes, a minute at a time, provisional, and the last 50 notices it told (§5.29) **[built]** |
+| | `GET /v0/alerts/{id}/live` | `alert:read` and `query:read` | A live alert's last 120 minutes, a minute at a time, provisional, the last 50 notices it told, and its hours held to the committed table (§5.29) **[built]** |
 | | `POST /v0/alerts/{id}/test-delivery` | `alert:write`, and what its question needs | The alert's firing event to its destinations, as a test **[built]** |
 | | `POST /v0/alerts/simulate` | `alert:read`, `insight:read`, and what the question needs | A detector over an insight's history, every point scored **[built]** |
 | | `GET /v0/alerts/{id}/destinations` | `alert:read` and `hog_function:read`, and what its question needs | The alert's own destinations, by group: each one's kind, where it sends cut to its host, whether it is on, its health (§5.29) **[built]** |
@@ -2005,6 +2005,7 @@ it.
   what runs on its own: the hourly cron (`cron`), each part of its work
   (`cron:reconcile`, `cron:counts`, `cron:firsts`, `cron:revenue_events`,
   `cron:rehide`, `cron:exports`, `cron:symbol_sets:<project>`,
+  `cron:live_drift:<project>`,
   `cron:surveys:<project>`, `cron:exchange_rates`, `cron:backfill`), the
   week's findings digests (`cron:findings_digests`), the
   daily job's start (`cron:daily_job`), the daily backup (`backup`, below),
@@ -2148,7 +2149,11 @@ it.
   `default 80%`), `budget_projected` (its subject a project on pace to
   pass its budget) and `budget_sampling` (its subject a project and the
   visitors it keeps, `default 1/4`), each logged once a month rather than
-  every hour.
+  every hour; and `live_alert_drift` (its subject a project and a live
+  alert's id), a live alert whose newest hour held to the committed table
+  counted more than 5% apart from it (§5.29), said while that hour is the
+  newest checked and never logged as an error, as its counts are
+  provisional anyway.
 - **Budgets**, each project's month against its budget (§3.10), from its
   usage object: those with one; null without `USAGE`.
 
@@ -8116,7 +8121,7 @@ Where this deliberately differs from PostHog's:
 - **No execution modes**: an SQL check always runs, as SQL is never cached
   here.
 
-**Live alerts** **[built: the definitions, their API, publishing, the fast lane, matching, counting, judging, reading the table, telling and upkeep]**,
+**Live alerts** **[built: the definitions, their API, publishing, the fast lane, matching, counting, judging, reading the table, telling, upkeep and the hourly drift check]**,
 2026-12-15: an alert on one event as it is stored, rather than on an
 insight's answer on a schedule. Insight alerts poll a committed table, so
 the fastest is minutes behind; a live alert is judged where events are
@@ -8178,7 +8183,16 @@ nearest).
   `sent` once the destinations' dispatch took it (`sent_at`), `waiting`
   before its first try, as quiet hours hold one, or `retrying` after a try
   failed (`attempts`, `next_at`). Which destinations ran it is theirs to
-  say (§5.25's logs and metrics). 404 for an insight alert.
+  say (§5.25's logs and metrics). And `drift`, its hours held to the
+  committed table (below): `checked_through`, the end of the newest hour
+  checked (null before the first), and `hours`, the week's whose counts
+  differed, newest first, each its `hour`, `live` (what the alert counted),
+  `stored` (what the table holds) and `share` (how far apart, as a share of
+  `stored`; 1 where the table holds none of what the alert counted), or
+  `stored: null` and `error` where the table could not count its filters;
+  and `committed_through`, when the events table last took a commit, as
+  questions say it (§3.5), where its manifests can be read. 404 for an
+  insight alert.
 - **Seeing one needs `query:read`** beside `alert:read`, and making or
   changing one beside `alert:write`: its counts are events counted. Without
   it, a live alert is not there for the token (404), and is not listed.
@@ -8300,8 +8314,33 @@ nearest).
   judges it sends itself, at once.
 - **Upkeep**, on the alarm, at least hourly while anything is kept: minutes
   past 120 and hours past 48 pruned, events counted more than 2 hours ago
-  or past the newest 50,000 forgotten, and notices past a week deleted,
-  sent or not.
+  or past the newest 50,000 forgotten, and notices and hours checked past a
+  week deleted, sent or not.
+- **Held to the committed table, hourly**, as error tracking's live counts
+  are (§5.22): the hourly cron, at a quarter past, takes the hour that ended
+  over an hour before, past the table's commits, and for each enabled live
+  alert that watched all of it reads the table's count of its event that
+  arrived in that hour, by `ingested_at` (the clock it counts by), its
+  filters applied as `/v0/query` reads a trend's (person properties as the
+  event saw them, a cohort as it is now, the project's test account filters
+  only where the alert asks for them), each event once and unweighted, as
+  the alert counts each stored event once. Both counts are kept a week,
+  answered on `GET /v0/alerts/{id}/live` (`drift`), and an alert whose
+  newest hour's differ by more than 5% of the table's is a
+  `live_alert_drift` notice in `GET /v0/health` (§4.8) until a later hour is
+  checked. Its filters on a group's properties, which the table holds
+  apart, or ones a question would refuse (a cohort since deleted), are kept
+  as why it could not be counted. One read a live alert an hour, not held
+  to the daily budget for alert checks, as error tracking's is not; a
+  notice is never taken back for it. Counted more than stored: events lost
+  after the alert counted them; stored more than counted: a batch it never
+  heard, or filters the edge and the table read apart. An alert made,
+  enabled or changed within the hour is held to the next.
+- **Provisional, and said so**: every live alert, reading and notice says
+  `provisional: true`, counted as each event is stored and before the table
+  commits it; the reading says the table's `committed_through` beside it.
+  A notice says no `committed_through`: the library object that writes it
+  never reads the table's manifests.
 
 ### 5.30 Annotations **[built]**
 

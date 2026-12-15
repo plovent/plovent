@@ -402,7 +402,34 @@ export const LiveAlertReading = v.object({
 		),
 		"What it told, newest first: the last 50, of the week kept",
 	),
+	drift: describe(
+		v.object({
+			checked_through: describe(
+				v.nullable(Instant),
+				"The end of the newest hour held to the committed table; null before the first",
+			),
+			hours: v.array(
+				v.object({
+					hour: describe(Instant, "The hour's start: events that arrived in it"),
+					live: describe(v.number(), "What the alert counted"),
+					stored: describe(
+						v.nullable(v.number()),
+						"What the table holds of the same events, each once; null where its filters can't be counted there",
+					),
+					share: v.optional(describe(v.number(), "How far apart, as a share of `stored`")),
+					error: v.optional(describe(v.nullable(v.string()), "Why the table could not count it")),
+				}),
+			),
+		}),
+		"Its hours held to the committed table each hour, a week kept: the hours whose counts differed, newest first",
+	),
 	provisional: describe(v.literal(true), "Counted as stored, before the table commits"),
+	committed_through: v.optional(
+		describe(
+			Instant,
+			"When the events table last took a commit, where its manifests say: the table holds the events ingested before about then",
+		),
+	),
 });
 
 /** An alert's own destination, a group of internal destinations sending to one place (§5.29). */

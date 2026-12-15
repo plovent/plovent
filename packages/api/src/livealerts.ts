@@ -15,6 +15,7 @@
 import {
 	type AgentAlertCaps,
 	DEFAULT_RENOTIFY_MINUTES,
+	driftShare,
 	expectedIn,
 	LIVE_INTERVAL,
 	liveAlertState,
@@ -381,9 +382,11 @@ function readOfTable(alert: LiveReading["alert"]) {
  * arrival, oldest first, every minute named, an empty one 0; its state,
  * what it is judged against, and the last 50 notices it told, newest first:
  * `sent` once the destinations' dispatch took one, `waiting` before its
- * first try (quiet hours hold one), `retrying` after a failed one.
+ * first try (quiet hours hold one), `retrying` after a failed one. Its hours
+ * held to the committed table (`drift`), and when the table last took a
+ * commit (`committed_through`), where its manifests say.
  */
-export function liveReadingJson(reading: LiveReading, now: number) {
+export function liveReadingJson(reading: LiveReading, now: number, committed?: number) {
 	const { alert } = reading;
 	const minute = 60_000;
 	const last = Math.floor(now / minute) * minute;
@@ -426,7 +429,32 @@ export function liveReadingJson(reading: LiveReading, now: number) {
 			attempts: notice.attempts,
 			next_at: notice.next_at === null ? null : iso(notice.next_at),
 		})),
+		drift: driftJson(reading.drift),
+		// Counted as each event is stored, ahead of the table, whose last commit is said where known.
 		provisional: true,
+		...(committed === undefined ? {} : { committed_through: iso(committed) }),
+	};
+}
+
+/**
+ * A live alert's hours held to the table: the end of the newest checked,
+ * and the week's that differed or could not be read, newest first, each
+ * how far apart as a share of the table's count.
+ */
+function driftJson(hours: LiveReading["drift"]) {
+	const newest = hours[0];
+	return {
+		checked_through: newest === undefined ? null : iso(newest.hour + 3_600_000),
+		hours: hours
+			.filter((one) => one.stored === null || one.stored !== one.live)
+			.map((one) => ({
+				hour: iso(one.hour),
+				live: one.live,
+				stored: one.stored,
+				...(one.stored === null
+					? { error: one.error }
+					: { share: Math.round(driftShare(one.live, one.stored) * 1000) / 1000 }),
+			})),
 	};
 }
 
@@ -448,9 +476,14 @@ export async function liveReadingAt(
 	id: string,
 	now: number,
 	holds: (scope: Scope) => boolean,
+	committed?: () => Promise<number | undefined>,
 ) {
 	if (!holds(LIVE_ALERT_SCOPE)) throw noAlert(id);
-	const reading = await library.liveReading(id, now);
+	const [reading, through] = await Promise.all([
+		library.liveReading(id, now),
+		// Where the manifests can't be read, said as unknown: the reading stands.
+		committed?.().catch(() => undefined),
+	]);
 	if (!reading) {
 		if (await library.alert(id))
 			throw new ApiError(404, {
@@ -460,7 +493,7 @@ export async function liveReadingAt(
 			});
 		throw noAlert(id);
 	}
-	return liveReadingJson(reading, now);
+	return liveReadingJson(reading, now, through);
 }
 
 /**

@@ -15,6 +15,8 @@ import { useParser } from "@plovent/sql";
 import { afterAll, describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { alertsProject, type AlertsProjectOptions, type Json } from "./alerts.fixture.ts";
+import { countLiveArrivals } from "./api.ts";
+import { reconcileLiveHour } from "./livereconcile.ts";
 
 const COUNT: Json = {
 	name: "Checkouts surged",
@@ -446,6 +448,80 @@ describe.skipIf(!hasDuckDb())("a live alert's reading of the table (§5.29)", ()
 			tableFiles: async () => ({ snapshot_id: "1", files: [] }),
 		});
 	}
+
+	it("holds each hour to the table by arrival, each event once, and answers what differed", async () => {
+		const pro = { plan: "pro" };
+		const { engine, done } = madeEngine([
+			// Happened before the hour, arrived in it: counted by arrival, as the alert counts.
+			{ person: "a", event: "checkout", at: "2026-12-15 09:59:59", properties: pro },
+			{ person: "b", event: "checkout", at: "2026-12-15 10:10:00", properties: pro },
+			{ person: "c", event: "checkout", at: "2026-12-15 10:20:00", properties: pro, id: "twice" },
+			{ person: "c", event: "checkout", at: "2026-12-15 10:20:00", properties: pro, id: "twice" },
+			// Filtered out, another event, or another hour.
+			{ person: "d", event: "checkout", at: "2026-12-15 10:30:00", properties: { plan: "free" } },
+			{ person: "e", event: "signup", at: "2026-12-15 10:40:00", properties: pro },
+			{ person: "f", event: "checkout", at: "2026-12-15 11:05:00", properties: pro },
+		]);
+		cleanups.push(done);
+		const p = project({
+			at: "2026-12-15T09:00:00Z",
+			engine,
+			build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
+			tableFiles: async () => ({
+				snapshot_id: "1",
+				files: [],
+				committed_at: Date.parse("2026-12-15T12:25:00Z"),
+			}),
+		});
+		const checkouts = await p.make();
+		const signups = await p.make({
+			...COUNT,
+			name: "Signups",
+			live: { event: "signup", condition: { kind: "count", window_minutes: 5, above: 20 } },
+		});
+		const hour = Date.parse("2026-12-15T10:00:00Z");
+		await p.library.observeLive(
+			[
+				{
+					alert_id: checkouts.id,
+					events: ["a", "b", "c"].map((uuid, i) => ({
+						uuid,
+						at: hour + i * 600_000,
+						visitor: null,
+						value: null,
+					})),
+					more: 0,
+				},
+			],
+			hour + 1_800_000,
+		);
+		p.travel(AT);
+		expect(
+			await reconcileLiveHour(
+				p.library,
+				(target) => countLiveArrivals(p.env, p.options, target, hour),
+				hour,
+				p.now(),
+			),
+		).toEqual({ hour, alerts: 2, drifted: 1, unread: 0 });
+		const close = await p.call("GET", `/v0/alerts/${checkouts.id}/live`);
+		expect(close.status, JSON.stringify(close.body)).toBe(200);
+		expect(close.body).toMatchObject({
+			drift: { checked_through: "2026-12-15T11:00:00Z", hours: [] },
+			provisional: true,
+			committed_through: "2026-12-15T12:25:00Z",
+		});
+		const apart = await p.call("GET", `/v0/alerts/${signups.id}/live`);
+		expect(apart.body).toMatchObject({
+			drift: {
+				checked_through: "2026-12-15T11:00:00Z",
+				hours: [{ hour: "2026-12-15T10:00:00Z", live: 0, stored: 1, share: 1 }],
+			},
+		});
+		expect(await p.library.liveDrifted()).toMatchObject([
+			{ alert_id: signups.id, name: "Signups", live: 0, stored: 1, share: 1 },
+		]);
+	});
 
 	it("knows a first-seen property's values over 90 days, the event's whatever its filters", async () => {
 		const p = over([
