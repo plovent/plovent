@@ -483,6 +483,13 @@ export const OPERATIONS = [
 		path: "/v0/alerts/{id}",
 		needs: { scope: "alert:write", and: ["query:read", "sql:read"] },
 	},
+	// A live alert's last two hours a minute at a time (§5.29): counted events, so `query:read`.
+	{
+		id: "liveAlertReading",
+		method: "GET",
+		path: "/v0/alerts/{id}/live",
+		needs: { scope: "alert:read", and: ["query:read"] },
+	},
 	{
 		id: "testAlertDelivery",
 		method: "POST",

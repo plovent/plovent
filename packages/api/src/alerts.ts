@@ -157,7 +157,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 export const noAlert = (id: string) => notFound(`there is no alert with the id ${id}`);
 
 /** A refusal from the object, as this API answers it. */
-function refused(refusal: AlertRefusal): ApiError {
+export function refused(refusal: AlertRefusal): ApiError {
 	if (refusal.status === 400) return invalid(refusal.code, refusal.detail, refusal.attr);
 	if (refusal.status === 409) return conflict(refusal.detail);
 	return new ApiError(refusal.status, {
@@ -312,7 +312,7 @@ const READ_ONLY = new Set([
 
 const MAX_NAME_LENGTH = 255;
 
-const typeName = (value: unknown): string =>
+export const typeName = (value: unknown): string =>
 	value === null
 		? "NoneType"
 		: Array.isArray(value)
@@ -366,7 +366,7 @@ function insightIdOf(value: unknown): number {
 	);
 }
 
-function nameOf(value: unknown, attr: string): string {
+export function nameOf(value: unknown, attr: string): string {
 	if (value === null) throw invalid("invalid_value", "This field may not be null.", attr);
 	if (typeof value !== "string" && typeof value !== "number")
 		throw invalid("invalid_value", "Not a valid string.", attr);
@@ -381,7 +381,7 @@ function nameOf(value: unknown, attr: string): string {
 	return text;
 }
 
-function booleanOf(value: unknown, attr: string, nullable = false): boolean | null {
+export function booleanOf(value: unknown, attr: string, nullable = false): boolean | null {
 	if (value === null && nullable) return null;
 	if (value === null) throw invalid("invalid_value", "This field may not be null.", attr);
 	if (typeof value !== "boolean") throw invalid("invalid_value", "Must be a valid boolean.", attr);
@@ -486,7 +486,7 @@ function delayOf(value: unknown): number {
 	return value;
 }
 
-function restrictionOf(value: unknown): ScheduleRestriction | null {
+export function restrictionOf(value: unknown): ScheduleRestriction | null {
 	try {
 		return validateAndNormalizeScheduleRestriction(value);
 	} catch (error) {
@@ -507,7 +507,7 @@ function startTimeOf(value: unknown): string | null {
 }
 
 /** `snoozed_until`: a time from now, or an instant; null ends a snooze. */
-function snoozeOf(value: unknown, now: number): number | null {
+export function snoozeOf(value: unknown, now: number): number | null {
 	if (value === null) return null;
 	if (typeof value !== "string") {
 		throw invalid(
@@ -651,11 +651,11 @@ export async function createAlert(
  * policy refuses: with the credential's template, a wait where it has one,
  * and never asked of a person (`agentpolicy.ts`).
  */
-function capped(
-	outcome: AlertOutcome | null,
+export function capped<O extends AlertOutcome | { refused: AlertRefusal } | object>(
+	outcome: O | null,
 	caps: AgentAlertCaps | undefined,
 	now: number,
-): AlertOutcome | null {
+): O | null {
 	if (!caps || !outcome || !("refused" in outcome)) return outcome;
 	const policy = alertCapRefusal(outcome.refused.code, caps, outcome.refused.retry_at);
 	if (policy) throw new PolicyRefusal(policy, now);
@@ -724,6 +724,7 @@ export async function listAlerts(
 	library: LibraryClient,
 	url: URL,
 	holds: (scope: Scope) => boolean,
+	others?: (filter: AlertFilter) => Promise<ListedAlert[]>,
 ) {
 	const params = readParams(url, LIST_PARAMS);
 	const term = searchTerm(params.get("search"));
@@ -744,18 +745,32 @@ export async function listAlerts(
 	if (detector !== undefined) filter.has_detector = detector;
 	const createdBy = one(params, "created_by", 200);
 	if (createdBy !== undefined) filter.created_by = createdBy;
-	const visible = (await library.listAlerts(filter)).filter((view) =>
-		holds(savedQuestionScope(view.insight.question)),
-	);
-	if (term === null) return { alerts: visible.map((view) => alertJson(view)) };
+	const visible: ListedAlert[] = (await library.listAlerts(filter))
+		.filter((view) => holds(savedQuestionScope(view.insight.question)))
+		.map((view) => ({ alert: view.alert, json: (match) => alertJson(view, match) }));
+	// Another kind's, a live alert's, where the filter can name one (§5.29).
+	if (others) {
+		visible.push(...(await others(filter)));
+		visible.sort(newestFirst);
+	}
+	if (term === null) return { alerts: visible.map((row) => row.json()) };
 	const found = fieldSearch(
 		visible,
 		term,
-		(view) => ({ fields: [nameField(view.alert.name)] }),
-		(a, b) => b.alert.created_at - a.alert.created_at || (a.alert.id < b.alert.id ? 1 : -1),
+		(row) => ({ fields: [nameField(row.alert.name)] }),
+		newestFirst,
 	);
-	return { alerts: found.map(({ row, match }) => alertJson(row, match)) };
+	return { alerts: found.map(({ row, match }) => row.json(match)) };
 }
+
+/** A listed alert, of either kind: what it is sorted and searched by, and its answer. */
+export interface ListedAlert {
+	alert: { id: string; name: string; created_at: number };
+	json: (match?: Searched<unknown>["match"]) => Record<string, unknown>;
+}
+
+const newestFirst = (a: ListedAlert, b: ListedAlert) =>
+	b.alert.created_at - a.alert.created_at || (a.alert.id < b.alert.id ? 1 : -1);
 
 /** PostHog's `int(raw)`: whitespace around a sign and digits; null where Python raises. */
 const pythonInt = (raw: string): number | null =>

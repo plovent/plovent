@@ -626,10 +626,10 @@ describe("agents' own limits on alerts (§5.29)", () => {
 		expect(refused.status).toBe(403);
 		expect(refused.body).toMatchObject({ code: "agent_no_limits" });
 		const settings = (await p.call("GET", "/v0/project/settings")).body.agent_writes as Json;
-		expect(settings).toMatchObject({ alerts_per_day: 10, real_time_alerts: 2 });
+		expect(settings).toMatchObject({ alerts_per_day: 10, real_time_alerts: 2, live_alerts: 5 });
 		const told = (await p.call("GET", "/v0", undefined, agent)).body as {
 			writes: { alerts: Json };
 		};
-		expect(told.writes.alerts).toEqual({ per_day: 10, real_time: 2 });
+		expect(told.writes.alerts).toEqual({ per_day: 10, real_time: 2, live: 5 });
 	});
 });

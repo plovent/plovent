@@ -57,8 +57,13 @@ export interface AlertsProjectOptions {
 	build?: ApiOptions["build"];
 	flags?: MemoryFlagStore;
 	env?: Partial<ApiEnv>;
-	/** The object's own settings: `ALERTS_MAX`, `REAL_TIME_ALERTS_MAX`, `ALERTS_DAILY_BYTES`. */
-	objectEnv?: { ALERTS_MAX?: number; REAL_TIME_ALERTS_MAX?: number; ALERTS_DAILY_BYTES?: number };
+	/** The object's own settings: `ALERTS_MAX`, `REAL_TIME_ALERTS_MAX`, `ALERTS_DAILY_BYTES`, `LIVE_ALERTS_MAX`. */
+	objectEnv?: {
+		ALERTS_MAX?: number;
+		REAL_TIME_ALERTS_MAX?: number;
+		ALERTS_DAILY_BYTES?: number;
+		LIVE_ALERTS_MAX?: number;
+	};
 	/** A table's live files, for pricing a question (§3.9): none unless given. */
 	tableFiles?: ApiOptions["tableFiles"];
 	/** The destinations an emitted event reaches: none unless given. */

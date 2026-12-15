@@ -186,7 +186,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/dashboards/{id}/answers` | `dashboard:read`, and each tile what its question needs | Every insight tile's answer, PostHog's `run_insights` **[built]** |
 | Share links | `GET`, `PATCH /v0/insights/{id}/sharing`, `/v0/dashboards/{id}/sharing`; `POST …/sharing/refresh`, `…/sharing/passwords`; `DELETE …/sharing/passwords/{password}` | the object's scope, read or write, and what its questions need | PostHog's sharing: an unlisted link to an insight or a dashboard, turned on or off, rotated, behind passwords if asked (§5.47) **[built]** |
 | | `GET`, `POST /v0/shared/{token}` | none: the token is the credential | What a link shows, answered from the cache within its rates; a link's password unlocked (§5.47) **[built]** |
-| Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL | PostHog's insight alerts: a saved trend, funnel or SQL insight checked on a schedule, against a threshold or an anomaly detector (§5.29) **[built]** |
+| Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL, `query:read` for a live alert | PostHog's insight alerts: a saved trend, funnel or SQL insight checked on a schedule, against a threshold or an anomaly detector; and live alerts, an event watched as it is stored (§5.29) **[built]** |
+| | `GET /v0/alerts/{id}/live` | `alert:read` and `query:read` | A live alert's last 120 minutes, a minute at a time, provisional (§5.29) **[built]** |
 | | `POST /v0/alerts/{id}/test-delivery` | `alert:write`, and what its question needs | The alert's firing event to its destinations, as a test **[built]** |
 | | `POST /v0/alerts/simulate` | `alert:read`, `insight:read`, and what the question needs | A detector over an insight's history, every point scored **[built]** |
 | | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write`, and `hog_function:write` to make one | The alert's own destinations: a webhook, Microsoft Teams, Discord or email; Slack 501 (§5.29) **[built]** |
@@ -8009,7 +8010,8 @@ limited credential's write:
   longer the agent's to change. The refusal says what to do instead: wait,
   ask less often than in real time, or turn off one of theirs. Each names
   the credential's template, as the policy's refusals do. `GET /v0`'s
-  `writes.alerts` says both to a limited credential.
+  `writes.alerts` says both to a limited credential, and `live`, the
+  most of its live alerts that may be on (below).
 
 Where this deliberately differs from PostHog's:
 - **No users or email**: `subscribed_users` is refused as an unknown field;
@@ -8061,6 +8063,78 @@ Where this deliberately differs from PostHog's:
   no cost.
 - **No execution modes**: an SQL check always runs, as SQL is never cached
   here.
+
+**Live alerts** **[built: the definitions, their API and publishing]**,
+2026-12-15: an alert on one event as it is stored, rather than on an
+insight's answer on a schedule. Insight alerts poll a committed table, so
+the fastest is minutes behind; a live alert is judged where events are
+matched to destinations, after the sink has taken them, and is told
+through the same internal destinations. Plovent's own: PostHog has no
+alert of this kind (its error tracking's spike rule, cymbal's, is the
+nearest).
+- **Made through insight alerts' routes**, with `calculation_interval:
+  "live"` and `live`, `{"event", "filters", "condition"}`: the event's
+  name (never `$exception`, whose issues alert of their own, §5.22);
+  `filters`, a destination's `properties` and `filter_test_accounts`,
+  compiled as a destination's are against the project's actions, cohorts
+  and test-account filters, and refused as a destination's would be, at
+  `live.filters`; and `condition`, one of four:
+  - `{"kind": "count", "window_minutes", "above", "of"}`: at `above` or
+    more in the last 1 to 60 minutes, events, or with `of: "visitors"`
+    visitors, each once (at most 1,000: a minute keeps no more of an
+    alert's visitors, as hashes, never their ids).
+  - `{"kind": "stopped", "window_minutes"}`: none in the last 5 to 60
+    minutes, where the hour's rate over the last 7 days expects 3 or more.
+  - `{"kind": "spike", "min_count", "multiplier"}`: the last 5 minutes at
+    `min_count` or more (50 unless given) and more than `multiplier` (5
+    unless given) times the mean 5 minutes of the hour before.
+  - `{"kind": "first_seen", "property", "property_type"}`: a value of the
+    event's property (or, with `property_type: "person"`, of the person
+    properties stored with it) not seen in the last 90 days, each told in a
+    notice. Refused for a property that names a person — `email`, `$ip`,
+    `distinct_id` and the like, any whose name holds `email`, `phone` or
+    `password`, and any the project tags `personal` or `pii` in its
+    property definitions (§4.6).
+  Besides, insight alerts' `name`, `enabled`, `skip_weekend`,
+  `schedule_restriction` (what it would tell waits for quiet hours' end) and
+  `snoozed_until`; and its own `notify_resolve` (on unless sent: a firing's
+  end is told) and `renotify_interval_minutes` (60 unless sent, 1 to 10,080,
+  or null: how long a firing waits before telling again). An insight
+  alert's fields are refused, but where sent as a live alert's answer has
+  them (null, `evaluation_delay_intervals` 0). 201, as an alert, its insight
+  fields null, `calculation_interval: "live"`, its `live` block (with
+  `first_seen_values`, the values a first-seen alert knows, and `halted`,
+  why it no longer judges, where it does not), `notify_resolve`,
+  `renotify_interval_minutes` and `provisional: true`.
+- **Read, changed and deleted** as any alert, by `GET`, `PATCH` and
+  `DELETE /v0/alerts/{id}`. A change sends `live` whole; a new event,
+  filters or condition starts it over, what it counted forgotten, as
+  enabling it does; a rename, a snooze, quiet hours or how it tells do not.
+  It stays live: another `calculation_interval` is refused. `GET
+  /v0/alerts` lists live alerts beside insight alerts, newest first,
+  searched by name and filtered by `created_by`; never where `insight_id`,
+  `insight_tag` or `has_detector=true` is asked for, as it has neither.
+- **`GET /v0/alerts/{id}/live`** answers its last 120 minutes, a minute
+  at a time by when each event was stored, oldest first, every minute
+  named and an empty one 0, with a count of visitors' `visitors`; its
+  `state`, `condition`, a count's `threshold`, `last_value`,
+  `last_checked_at`, `observing_since`, `first_seen_values`, `halted`, and
+  `provisional: true`. 404 for an insight alert.
+- **Seeing one needs `query:read`** beside `alert:read`, and making or
+  changing one beside `alert:write`: its counts are events counted. Without
+  it, a live alert is not there for the token (404), and is not listed.
+- **Publishing**: each write publishes the project's enabled live alerts,
+  their filters compiled, to the flags object, whose definitions copy the
+  edge reads with destinations' (30 seconds in an isolate). Where that
+  fails, the write stands and the library object's alarm publishes them a
+  minute on, until it succeeds.
+- **Limits**: a project keeps at most 25 live alerts (`LIVE_ALERTS_MAX`, a
+  deployment setting), refused "Your project has reached the limit of 25
+  live alerts." at `calculation_interval`. A limited credential's count
+  toward agents' alerts a day (`alerts_per_day`) with insight alerts', and
+  its enabled live alerts are at most `agent_writes.live_alerts`, 5 unless
+  set (403 `agent_live_alerts`); one a person made is changed or deleted
+  only once a person approves (`agent_not_yours`, §5.45).
 
 ### 5.30 Annotations **[built]**
 
@@ -11803,6 +11877,7 @@ the project's to set, with the user's defaults:
 | `approval_ttl_minutes` | 1440 | How long a change request waits for a person before it expires: 1 to 10080 (a week) |
 | `alerts_per_day` | 10 | Insight alerts limited credentials make a day, those still standing (429 `agent_alert_creates`, §5.29) |
 | `real_time_alerts` | 2 | Limited credentials' own enabled real-time alerts, below `REAL_TIME_ALERTS_MAX` (403 `agent_real_time_alerts`, §5.29) |
+| `live_alerts` | 5 | Limited credentials' own enabled live alerts, below `LIVE_ALERTS_MAX` (403 `agent_live_alerts`, §5.29) |
 | `generated_variants_need_approval` | `true` | Whether a limited credential's launch of variants an agent generated (a Generative Slot's) waits for a person: 403 `agent_generated_review`, a change request where `approvals` is on, with its evidence. The hook slot experiments call (`generatedLaunch`); nothing generates variants yet. A variant in code needs none: its pull request is its approval |
 | `approver_must_differ` | `true` | Whether the credential that asked for a change is refused deciding it (403 `approver_is_requester`): the same token, or one it issued itself up the line (since 2026-11-14: a requester holding `token:write` mints no approver of its own requests), a person signed in to the app as that token or as one up the line (since 2026-11-25: the auth Worker's tokens for approvals and for the app's changes name the token signed in as, `signed_in_as`), or a person deciding in the app what they asked there; and the other way round, the token a person was signed in to the app as when they asked there, a token it issued, or a person signed in as either (since 2026-11-25: the request keeps that token's id, `signed_in_as`, null for one asked any other way; one made before names none and is held as it was). An assistant signed in as a person is another credential than the person's own sign-in, so a person approves what their assistant asked |
 | `approver_other_person` | `false` | Whether the person a request was asked for is refused deciding it too (403 `approver_same_person`): an assistant signed in as a person asks for that person, a token for whoever issued it, up the line (`ADMIN_TOKEN` aside, nobody's person), and a person signed in to the app as a token for that token and whoever issued it too (the request's `signed_in_as`), so another person decides. For a team whose every agent's change a second person sees |

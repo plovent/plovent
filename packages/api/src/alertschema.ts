@@ -248,6 +248,133 @@ export const AlertChange = v.strictObject({
 
 const Instant = describe(v.string(), "ISO 8601");
 
+/** A live alert's condition: one of four kinds (API.md §5.29, "Live alerts"). */
+export const LiveCondition = describe(
+	v.variant("kind", [
+		v.strictObject({
+			kind: v.literal("count"),
+			window_minutes: describe(
+				integer(1, 60),
+				"The window: its last this many minutes, by arrival",
+			),
+			above: describe(
+				integer(1),
+				"Fires at this many in the window or more: events, or visitors (1,000 at most)",
+			),
+			of: v.optional(describe(v.picklist(["events", "visitors"]), "`events` unless given")),
+		}),
+		v.strictObject({
+			kind: v.literal("stopped"),
+			window_minutes: describe(
+				integer(5, 60),
+				"Fires when none arrive in the window, where this hour's rate over the last 7 days expects 3 or more",
+			),
+		}),
+		v.strictObject({
+			kind: v.literal("spike"),
+			min_count: v.optional(
+				describe(integer(1), "The fewest in the last 5 minutes that may spike: 50 unless given"),
+			),
+			multiplier: v.optional(
+				describe(
+					v.pipe(v.number(), v.gtValue(1), v.maxValue(1000)),
+					"How many times the hour before's mean 5 minutes they must be, more than 1: 5 unless given",
+				),
+			),
+		}),
+		v.strictObject({
+			kind: v.literal("first_seen"),
+			property: describe(
+				v.pipe(v.string(), v.maxLength(400)),
+				"The property whose new values it tells, never one that names a person",
+			),
+			property_type: v.optional(describe(v.picklist(["event", "person"]), "`event` unless given")),
+		}),
+	]),
+	"What it watches for: a count over a window, a stop, a spike against the hour before, or a property's value seen for the first time",
+);
+
+const LiveBlock = describe(
+	v.strictObject({
+		event: describe(
+			v.pipe(v.string(), v.maxLength(400)),
+			"The event it watches, never `$exception`",
+		),
+		filters: v.optional(
+			v.strictObject({
+				properties: v.optional(v.array(v.record(v.string(), v.unknown()))),
+				filter_test_accounts: v.optional(v.boolean()),
+			}),
+		),
+		condition: LiveCondition,
+	}),
+	"The event a live alert watches as it is stored, a destination's property filters, and its condition",
+);
+
+const LIVE_FIELDS = {
+	calculation_interval: describe(
+		v.literal("live"),
+		"A live alert: judged as its events are stored",
+	),
+	name: ALERT_FIELDS.name,
+	enabled: ALERT_FIELDS.enabled,
+	live: LiveBlock,
+	skip_weekend: v.optional(
+		v.nullable(describe(v.boolean(), "Nothing told on Saturday and Sunday, in the project's zone")),
+	),
+	schedule_restriction: v.optional(
+		v.nullable(
+			describe(ScheduleRestriction, "Quiet hours: what it would tell inside one waits for its end"),
+		),
+	),
+	snoozed_until: ALERT_FIELDS.snoozed_until,
+	notify_resolve: v.optional(
+		describe(v.boolean(), "Whether a firing's end is told: on unless set"),
+	),
+	renotify_interval_minutes: v.optional(
+		v.nullable(
+			describe(
+				integer(1, 10_080),
+				"How long a firing alert waits before telling again: 60 unless set; null never",
+			),
+		),
+	),
+};
+
+export const LiveAlertRequest = v.strictObject(LIVE_FIELDS);
+
+export const LiveAlertChange = v.strictObject({
+	...LIVE_FIELDS,
+	calculation_interval: v.optional(LIVE_FIELDS.calculation_interval),
+	live: v.optional(LiveBlock),
+});
+
+export const LiveAlertReading = v.object({
+	alert_id: v.string(),
+	state: v.picklist(["Firing", "Not firing", "Errored", "Snoozed"]),
+	condition: v.record(v.string(), v.unknown()),
+	threshold: v.optional(describe(v.number(), "A count's `above`")),
+	last_value: describe(v.nullable(v.number()), "What it was last judged on"),
+	last_checked_at: v.nullable(Instant),
+	observing_since: describe(
+		Instant,
+		"Since when it has counted: made, enabled, or its `live` changed",
+	),
+	first_seen_values: v.optional(describe(v.number(), "A first-seen alert's: the values it knows")),
+	halted: describe(v.nullable(v.string()), "Why it no longer judges, where it does not"),
+	minutes: describe(
+		v.array(
+			v.object({
+				minute: Instant,
+				count: v.number(),
+				visitors: v.optional(describe(v.number(), "A count of visitors': its minute's")),
+			}),
+		),
+		"The last 120 minutes, oldest first, by when each event was stored",
+	),
+	provisional: describe(v.literal(true), "Counted as stored, before the table commits"),
+});
+
 export const AlertDelivery = v.object({
 	channel: v.literal("hog_function"),
 	target: describe(v.string(), "The destination's name, URLs reduced to their host"),
@@ -287,9 +414,9 @@ export const Alert = v.object({
 	id: v.string(),
 	created_by: describe(v.string(), "The token that made it, or `oauth:<id>`"),
 	created_at: Instant,
-	insight: describe(v.number(), "The saved insight's id"),
-	insight_short_id: v.string(),
-	insight_display_name: v.string(),
+	insight: describe(v.nullable(v.number()), "The saved insight's id; null for a live alert"),
+	insight_short_id: v.nullable(v.string()),
+	insight_display_name: v.nullable(v.string()),
 	name: v.string(),
 	threshold: v.nullable(
 		v.object({
@@ -299,7 +426,7 @@ export const Alert = v.object({
 			configuration: v.record(v.string(), v.unknown()),
 		}),
 	),
-	condition: v.record(v.string(), v.unknown()),
+	condition: v.nullable(v.record(v.string(), v.unknown())),
 	state: describe(
 		v.picklist(["Firing", "Not firing", "Errored", "Snoozed"]),
 		"`Firing` notifies on every breached check; recovery is silent",
@@ -319,15 +446,39 @@ export const Alert = v.object({
 		),
 	),
 	checks_total: v.optional(describe(v.number(), "One alert's: how many checks the dates select")),
-	config: v.record(v.string(), v.unknown()),
+	config: v.nullable(v.record(v.string(), v.unknown())),
 	detector_config: v.nullable(v.record(v.string(), v.unknown())),
 	evaluation_delay_intervals: v.number(),
-	calculation_interval: v.string(),
+	calculation_interval: describe(v.string(), "`live` for a live alert"),
 	snoozed_until: v.nullable(Instant),
 	skip_weekend: v.nullable(v.boolean()),
 	schedule_restriction: v.nullable(v.record(v.string(), v.unknown())),
-	last_value: describe(v.nullable(v.number()), "The newest check's value"),
+	last_value: describe(
+		v.nullable(v.number()),
+		"The newest check's value; a live alert's, what it was last judged on",
+	),
 	search_match_type: v.optional(v.picklist(["exact", "similar"])),
+	live: v.optional(
+		describe(
+			v.object({
+				event: v.string(),
+				filters: v.record(v.string(), v.unknown()),
+				condition: v.record(v.string(), v.unknown()),
+				first_seen_values: v.optional(v.number()),
+				halted: v.nullable(v.string()),
+			}),
+			"A live alert's event, filters and condition",
+		),
+	),
+	notify_resolve: v.optional(
+		describe(v.boolean(), "A live alert's: whether its firing's end is told"),
+	),
+	renotify_interval_minutes: v.optional(
+		describe(v.nullable(v.number()), "A live alert's: how long a firing waits to tell again"),
+	),
+	provisional: v.optional(
+		describe(v.literal(true), "A live alert's: counted as stored, before the table commits"),
+	),
 });
 
 export const AlertList = v.object({ alerts: v.array(Alert) });

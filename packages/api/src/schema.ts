@@ -7026,6 +7026,12 @@ const SettingsFields = {
 					"Enabled real-time alerts limited credentials' own may be, below `REAL_TIME_ALERTS_MAX`: 2 unless set. Past it, 403 `agent_real_time_alerts`",
 				),
 			),
+			live_alerts: v.pipe(
+				v.number(),
+				v.description(
+					"Enabled live alerts limited credentials' own may be, below `LIVE_ALERTS_MAX`: 5 unless set. Past it, 403 `agent_live_alerts`",
+				),
+			),
 			stop_experiments: v.pipe(
 				v.boolean(),
 				v.description(
@@ -7397,6 +7403,7 @@ export const AgentWritesChange = v.pipe(
 		real_time_alerts: v.optional(
 			v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10_000)),
 		),
+		live_alerts: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(10_000))),
 		stop_experiments: v.optional(v.boolean()),
 		generated_variants_need_approval: v.optional(v.boolean()),
 		approver_must_differ: v.optional(v.boolean()),
@@ -11107,9 +11114,9 @@ export const Root = v.object({
 				),
 				alerts: v.optional(
 					v.pipe(
-						v.object({ per_day: v.number(), real_time: v.number() }),
+						v.object({ per_day: v.number(), real_time: v.number(), live: v.number() }),
 						v.description(
-							"A limited credential's: how many insight alerts limited credentials may make a day, and how many of theirs may check in real time (§5.29)",
+							"A limited credential's: how many alerts limited credentials may make a day, how many of theirs may check in real time, and how many of their live alerts may be on (§5.29)",
 						),
 					),
 				),

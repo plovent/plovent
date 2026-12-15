@@ -16,6 +16,7 @@ import { DEFINITION_TABLES } from "./definitions.ts";
 import { ENDPOINT_TABLES } from "./endpoints.ts";
 import { INSIGHT_TABLES } from "./insights.ts";
 import { LINK_TABLES } from "./links.ts";
+import { LIVE_TABLES } from "./live.ts";
 import { NOTEBOOK_TABLES } from "./notebooks.ts";
 import { PLAYLIST_TABLES } from "./playlists.ts";
 import { PRINCIPAL_TABLES } from "./principals.ts";
@@ -144,6 +145,8 @@ export const MIGRATIONS: readonly Migration[] = [
 	{ version: 22, name: "links", statements: LINK_TABLES },
 	// AI visibility's prompts: the questions each answer engine is asked daily (API.md §5.72).
 	{ version: 23, name: "ai_visibility_prompts", statements: VISIBILITY_PROMPT_TABLES },
+	// Live alerts: an event watched as it is stored, what it counted, and what it told (API.md §5.29).
+	{ version: 24, name: "live_alerts", statements: LIVE_TABLES },
 ];
 
 /**

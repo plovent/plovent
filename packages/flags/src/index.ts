@@ -149,6 +149,7 @@ export {
 	type HogFunctionWritten,
 	type SettingsWritten,
 	type StoredHogFunctionDoc,
+	type StoredLiveAlertDoc,
 	type Written,
 } from "./store.ts";
 export {

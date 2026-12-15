@@ -8,7 +8,7 @@ import { FormsDO as FormsObject } from "@plovent/api";
 import { type CapturedBatch, type EdgeOptions, ingestCaptured } from "@plovent/edge";
 import type { IngestResult } from "@plovent/ingest";
 import { BatchExportsDO as BatchExportsObject } from "@plovent/batch-exports";
-import { LibraryDO as LibraryObject } from "@plovent/library";
+import { LibraryDO as LibraryObject, type LiveDefinition } from "@plovent/library";
 import { WarehouseDO as WarehouseObject } from "@plovent/warehouse";
 import { AdsDO as AdsObject } from "@plovent/warehouse/ads";
 import { DestinationsDO } from "@plovent/destinations";
@@ -19,6 +19,7 @@ import {
 	type ExperimentPointsHook,
 	type ActivityArchive,
 	FlagsDO as FlagStoreDO,
+	objectFlagStore,
 	r2ActivityArchive,
 	renewEveryOf,
 	type Seeding,
@@ -240,6 +241,17 @@ export class LibraryDO extends placed(LibraryObject)<Env> {
 
 	protected override alertVars(): Env {
 		return varsOf(this.env, projectNamed(this.env, this.ctx.id.name, "library:"));
+	}
+
+	/** Its live alerts handed to the project's flags object, whose definitions copy ingest matches with (§5.29). */
+	protected override async publishLiveAlerts(
+		project: string,
+		definitions: LiveDefinition[],
+		now: number,
+	): Promise<void> {
+		const { FLAGS } = this.env;
+		if (!FLAGS) return;
+		await objectFlagStore(FLAGS, project).putLiveAlerts?.(definitions, now);
 	}
 
 	/** Whether its alarm is running: its heartbeat is then kept once it has run. */

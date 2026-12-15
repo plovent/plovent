@@ -63,6 +63,24 @@ describe("a project's definitions kept in the isolate", () => {
 	});
 });
 
+describe("a project's live alerts in its definitions (API.md §5.29)", () => {
+	it("are carried as the library object published them, and left out where there are none", async () => {
+		const store = new MemoryFlagStore();
+		expect((await definitionsOf(store, projectOf(), 0)).liveAlerts).toBeUndefined();
+		const alert = {
+			id: "01a0",
+			event: "checkout",
+			filters: { bytecode: ["_H", 1, 29] },
+			visitors: false,
+			property: null,
+		};
+		await store.putLiveAlerts?.([alert], 0);
+		expect((await definitionsOf(store, projectOf(), 0)).liveAlerts).toEqual([alert]);
+		await store.putLiveAlerts?.([], 1);
+		expect((await definitionsOf(store, projectOf(), 1)).liveAlerts).toBeUndefined();
+	});
+});
+
 describe("a project's IndexNow key", () => {
 	it("is carried by the local flags feed while the project sets `indexnow`, and never while it is off", async () => {
 		const project = {

@@ -16,7 +16,13 @@ import { exceptionAutocaptureOf } from "./capture.ts";
 import type { StoredTally } from "./behaviour.ts";
 import { checkCohortFilters, withActions } from "./cohorts.ts";
 import { checkConfig } from "./config.ts";
-import type { FlagStore, StoredCohort, StoredFlag, StoredHogFunctionDoc } from "./store.ts";
+import type {
+	FlagStore,
+	StoredCohort,
+	StoredFlag,
+	StoredHogFunctionDoc,
+	StoredLiveAlertDoc,
+} from "./store.ts";
 import type { ListedEvaluations } from "./evaluations.ts";
 import { sdkFeatures } from "./features.ts";
 import { INDEXNOW_KEY } from "./indexnow.ts";
@@ -208,6 +214,12 @@ export interface Definitions {
 	/** The hog functions that run, which ingest matches events to (`@plovent/destinations`). */
 	destinations?: StoredHogFunctionDoc[];
 	/**
+	 * The project's live alerts, which ingest matches stored events to
+	 * (API.md §5.29), as their library object published them; absent where
+	 * it has none, and in a copy from before.
+	 */
+	liveAlerts?: StoredLiveAlertDoc[];
+	/**
 	 * The running AI evaluations, which ingest samples generations for, and
 	 * the provider keys, sealed, and active key the queue's consumer judges
 	 * with (`@plovent/evaluations`).
@@ -325,6 +337,7 @@ async function readDefinitions(
 		earlyAccessFeatures: sdkFeatures(listed.features, listed.flags),
 		webExperiments: sdkWebExperiments(listed.webExperiments, listed.flags),
 		destinations: listed.hogFunctions,
+		...(listed.liveAlerts && listed.liveAlerts.length > 0 ? { liveAlerts: listed.liveAlerts } : {}),
 		...(listed.evaluations ? { evaluations: listed.evaluations } : {}),
 		...(listed.cookielessExperiments
 			? { cookielessExperiments: listed.cookielessExperiments }

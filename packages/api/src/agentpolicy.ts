@@ -43,6 +43,11 @@ export interface AgentWritesSettings {
 	 */
 	real_time_alerts: number;
 	/**
+	 * Enabled live alerts limited credentials made, at most (API.md §5.29):
+	 * below the deployment's `LIVE_ALERTS_MAX`, which is everyone's.
+	 */
+	live_alerts: number;
+	/**
 	 * Whether limited credentials may pause, end or ship a running
 	 * experiment, or narrow whom it reaches, on their own: on unless set.
 	 * Off, each is refused (`agent_no_stop`), a change request where
@@ -86,6 +91,7 @@ export const AGENT_WRITES_DEFAULTS: AgentWritesSettings = {
 	approval_ttl_minutes: 24 * 60,
 	alerts_per_day: 10,
 	real_time_alerts: 2,
+	live_alerts: 5,
 	stop_experiments: true,
 	generated_variants_need_approval: true,
 	approver_must_differ: true,
@@ -147,6 +153,7 @@ export function agentWritesOf(stored: unknown): AgentWritesSettings {
 			10_000,
 			AGENT_WRITES_DEFAULTS.real_time_alerts,
 		),
+		live_alerts: numberIn(kept.live_alerts, 0, 10_000, AGENT_WRITES_DEFAULTS.live_alerts),
 		stop_experiments:
 			typeof kept.stop_experiments === "boolean"
 				? kept.stop_experiments
@@ -197,6 +204,7 @@ export interface Refused {
 		| "agent_share_review"
 		| "agent_alert_creates"
 		| "agent_real_time_alerts"
+		| "agent_live_alerts"
 		| "agent_budget_raise"
 		| "agent_budget_floor"
 		| "agent_suppression_review"
@@ -229,6 +237,7 @@ export const STANDING: ReadonlySet<Refused["code"]> = new Set([
 	"agent_writes_off",
 	"agent_no_limits",
 	"agent_real_time_alerts",
+	"agent_live_alerts",
 ]);
 
 /**
@@ -284,6 +293,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_rate: 22,
 	agent_creates: 23,
 	agent_real_time_alerts: 13,
+	agent_live_alerts: 13,
 	agent_alert_creates: 24,
 };
 
@@ -595,12 +605,13 @@ export function generatedLaunch(
 export const agentAlertCaps = (settings: AgentWritesSettings) => ({
 	per_day: settings.alerts_per_day,
 	real_time: settings.real_time_alerts,
+	live: settings.live_alerts,
 });
 
 /** The words of agents' alert limits, by the code the library object refuses with. */
 export function alertCapRefusal(
 	code: string,
-	caps: { per_day: number; real_time: number },
+	caps: { per_day: number; real_time: number; live?: number },
 	retryAt?: number,
 ): Refused | null {
 	if (code === "agent_alert_creates") {
@@ -617,6 +628,14 @@ export function alertCapRefusal(
 			status: 403,
 			detail: `Limited credentials' alerts check in real time ${caps.real_time} at a time in this project (\`agent_writes.real_time_alerts\`), and that many already do: check this one every 15 minutes or less often, or turn off one of theirs. One with full access can make it real time.`,
 			extra: { real_time_alerts: caps.real_time },
+		};
+	}
+	if (code === "agent_live_alerts") {
+		return {
+			code,
+			status: 403,
+			detail: `Limited credentials' live alerts are ${caps.live ?? 0} at a time in this project (\`agent_writes.live_alerts\`), and that many are on: turn off one of theirs. One with full access can turn this one on.`,
+			extra: { live_alerts: caps.live ?? 0 },
 		};
 	}
 	return null;

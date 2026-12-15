@@ -196,6 +196,15 @@ import {
 	type StoredInsight,
 } from "./insights.ts";
 import { compact, type ReorderLayout, reorder, sortByLayout } from "./layouts.ts";
+import {
+	type LiveAlertChange,
+	LiveAlertBook,
+	type LiveAlertOutcome,
+	type LiveAlertView,
+	type LiveReading,
+	liveSettingsOf,
+	type NewLiveAlert,
+} from "./live.ts";
 import { migrate } from "./migrations.ts";
 import { savepoints, type Sql, type Transact } from "./sql.ts";
 
@@ -354,6 +363,8 @@ export class Library {
 	readonly playlists: Playlists;
 	/** Insight alerts and their checks (API.md §5.29). */
 	readonly alerts: AlertBook;
+	/** Live alerts, what they counted and what they told (API.md §5.29). */
+	readonly live: LiveAlertBook;
 	/** Endpoints, their versions, and what their runs leave (API.md §5.36). */
 	readonly endpoints: Endpoints;
 	/** The project's skills, their versions and files (API.md §5.44). */
@@ -387,6 +398,7 @@ export class Library {
 		this.notebooks = new Notebooks(sql, this.transact);
 		this.playlists = new Playlists(sql, this.transact);
 		this.alerts = new AlertBook(sql, this.transact, this.insights);
+		this.live = new LiveAlertBook(sql, this.transact);
 		this.endpoints = new Endpoints(sql, this.transact, this.insights);
 		this.skills = new Skills(sql, this.transact);
 		this.prompts = new Prompts(sql, this.transact);
@@ -1127,6 +1139,8 @@ export interface LibraryEnv {
 	REAL_TIME_ALERTS_MAX?: string | number;
 	/** The most the project's alert checks read a UTC day, every kind's: 100 GB unless set. */
 	ALERTS_DAILY_BYTES?: string | number;
+	/** The most live alerts a project keeps: 25 unless set. */
+	LIVE_ALERTS_MAX?: string | number;
 	/**
 	 * Each subscription's delivery a Workflow instance (API.md §5.40), which
 	 * the alarm starts when it is due, and the API when one is asked for.
@@ -1559,6 +1573,8 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			// Subscriptions' deliveries (API.md §5.40), on the same alarm.
 			this.work?.subscriptions.nextAlarm(now, this.env.SUBSCRIPTION_DELIVERIES !== undefined) ??
 				null,
+			// Live alerts' upkeep (API.md §5.29), on the same alarm.
+			this.work?.live.nextAlarm(now) ?? null,
 		].filter((at): at is number => at !== null);
 		if (times.length === 0) return;
 		const at = Math.min(...times);
@@ -1651,6 +1667,64 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		now: number,
 	) {
 		return this.of(project).alerts.recordDelivery(checkId, targets, now);
+	}
+
+	// Live alerts (API.md §5.29): what the edge matches is published on every change.
+	/**
+	 * The compiled live alerts handed to where the edge reads them: the flags
+	 * object's definitions copy, in a deployment that has one. Nothing here;
+	 * a failure is the caller's to log, the alarm publishing them again.
+	 */
+	protected async publishLiveAlerts(
+		_project: string,
+		_definitions: ReturnType<LiveAlertBook["definitions"]>,
+		_now: number,
+	): Promise<void> {}
+	/** The live alerts published, or, where that failed, marked to be published by the alarm a minute on. */
+	private async published(project: string, now: number): Promise<void> {
+		const work = this.of(project);
+		try {
+			await this.publishLiveAlerts(project, work.live.definitions(), now);
+			work.live.markPublished(true, now);
+		} catch (error) {
+			console.error(
+				"live alerts not published; the alarm tries again",
+				error instanceof Error ? error.message : "error",
+			);
+			work.live.markPublished(false, now);
+			await this.armAlerts(now);
+		}
+	}
+	private liveSettings() {
+		return liveSettingsOf(this.alertVars());
+	}
+	async createLiveAlert(project: string, input: NewLiveAlert): Promise<LiveAlertOutcome> {
+		const done = this.of(project).live.create(input, this.liveSettings());
+		if ("alert" in done && !input.dry) await this.published(project, input.now);
+		return done;
+	}
+	liveAlert(project: string, id: string) {
+		return this.of(project).live.alert(id);
+	}
+	async updateLiveAlert(
+		project: string,
+		id: string,
+		change: LiveAlertChange,
+	): Promise<LiveAlertOutcome | null> {
+		const done = this.of(project).live.update(id, change, this.liveSettings());
+		if (done && "alert" in done && !change.dry) await this.published(project, change.now);
+		return done;
+	}
+	async deleteLiveAlert(project: string, id: string, now: number): Promise<boolean> {
+		const gone = this.of(project).live.remove(id);
+		if (gone) await this.published(project, now);
+		return gone;
+	}
+	listLiveAlerts(project: string, filter: { created_by?: string }) {
+		return this.of(project).live.list(filter);
+	}
+	liveReading(project: string, id: string, now: number) {
+		return this.of(project).live.reading(id, now);
 	}
 
 	// Subscriptions (API.md §5.40): kept beside what they send, the same alarm their schedule.
@@ -1756,6 +1830,8 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		if (project === undefined) return;
 		const work = this.of(project);
 		const now = Date.now();
+		// Live alerts whose publishing failed, published again (API.md §5.29).
+		if (work.live.unpublished()) await this.published(project, now);
 		const checks = this.env.ALERT_CHECKS;
 		work.alerts.prune(now);
 		for (const started of work.alerts.prepare(now, this.alertSettings(), checks !== undefined)) {
@@ -1878,6 +1954,9 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			this.prototype.recordAlertCheck,
 			this.prototype.recordFailedAlertCheck,
 			this.prototype.alertNotification,
+			this.prototype.liveAlert,
+			this.prototype.listLiveAlerts,
+			this.prototype.liveReading,
 			this.prototype.subscription,
 			this.prototype.listSubscriptions,
 			this.prototype.subscriptionIdsOnInsight,
@@ -2291,6 +2370,19 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			answered<AlertEvent | null>(stub().alertNotification(project, checkId)),
 		recordAlertDelivery: (checkId: string, targets: ActiveAlertDestination[], now: number) =>
 			answered<boolean>(stub().recordAlertDelivery(project, checkId, targets, now)),
+		createLiveAlert: (input: NewLiveAlert) =>
+			answered<LiveAlertOutcome>(stub().createLiveAlert(project, structuredClone(input))),
+		liveAlert: (id: string) => answered<LiveAlertView | null>(stub().liveAlert(project, id)),
+		updateLiveAlert: (id: string, change: LiveAlertChange) =>
+			answered<LiveAlertOutcome | null>(
+				stub().updateLiveAlert(project, id, structuredClone(change)),
+			),
+		deleteLiveAlert: (id: string, now: number) =>
+			answered<boolean>(stub().deleteLiveAlert(project, id, now)),
+		listLiveAlerts: (filter: { created_by?: string } = {}) =>
+			answered<LiveAlertView[]>(stub().listLiveAlerts(project, structuredClone(filter))),
+		liveReading: (id: string, now: number) =>
+			answered<LiveReading | null>(stub().liveReading(project, id, now)),
 		createSubscription: (input: NewSubscription) =>
 			answered<SubscriptionOutcome>(stub().createSubscription(project, structuredClone(input))),
 		subscription: (id: number, includeDeleted = false) =>

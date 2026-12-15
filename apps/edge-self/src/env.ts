@@ -575,6 +575,8 @@ export interface Env {
 	ALERTS_MAX?: string | number;
 	/** The most enabled real-time alerts a project keeps, each checked every 2 minutes: 10 unless set. */
 	REAL_TIME_ALERTS_MAX?: string | number;
+	/** The most live alerts a project keeps, each judged as its events are stored: 25 unless set. */
+	LIVE_ALERTS_MAX?: string | number;
 	/**
 	 * The most a project's alert checks read a UTC day, every kind's, in
 	 * bytes: 100 GB unless set. A check over what is left errs, and is due

@@ -243,6 +243,8 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/alerts/simulate":
 		"a saved question, asked by /v0/query's own `ask()`, then scored: the questions are compared through /v0/query",
 	"/v0/alerts/{id}": "an alert and its checks",
+	"/v0/alerts/{id}/live":
+		"a live alert's minutes, counted in the library object as events are stored (API.md §5.29): reads no property",
 	"/v0/alerts/{id}/test-delivery": "sends an internal event",
 	"/v0/alerts/{id}/destinations": "an alert's own destinations: hog functions, read no event",
 	"/v0/alerts/{id}/destinations/delete": "writes",

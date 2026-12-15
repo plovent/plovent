@@ -285,6 +285,19 @@ import {
 	withAlertsSwept,
 } from "./alerts.ts";
 import {
+	createLiveAlert,
+	deleteLiveAlert,
+	isLiveRequest,
+	LIVE_ALERT_SCOPE,
+	listedLiveAlerts,
+	liveAlertJson,
+	liveReadingAt,
+	readLiveChange,
+	readNewLiveAlert,
+	updateLiveAlert,
+	visibleLiveAlert,
+} from "./livealerts.ts";
+import {
 	createSubscription,
 	listSubscriptions,
 	readNewSubscription,
@@ -2741,19 +2754,41 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		sharing.unlockShared(shareLinkOf(a), a.request, a.id, await readBody(a.request)),
 	// Insight alerts (§5.29): one the token may not ask the question of is not there.
 	listAlerts: {
-		holding: async (a, holds) => json(await listAlerts(libraryOf(a), a.url, holds)),
+		holding: async (a, holds) =>
+			json(
+				await listAlerts(
+					libraryOf(a),
+					a.url,
+					holds,
+					listedLiveAlerts(libraryOf(a), holds, a.now()),
+				),
+			),
 	},
 	createAlert: choosing({
 		read: async (a) => {
-			const request = readNewAlert(await readBody(a.request), a.now());
+			const body = await readBody(a.request);
+			// A live alert counts events as they are stored, and watches no insight (§5.29).
+			if (isLiveRequest(body)) return { live: readNewLiveAlert(body, a.now()) };
+			const request = readNewAlert(body, a.now());
 			return { request, question: await questionOfWrite(libraryOf(a), request.input.insight) };
 		},
 		// Making one asks its question at every check: what the question needs, the token needs.
-		scope: (read) => savedQuestionScope(read.question),
+		scope: (read) => (read.live ? LIVE_ALERT_SCOPE : savedQuestionScope(read.question)),
 		handle: async (a, read) => {
 			const library = libraryOf(a);
 			// A limited credential's alerts are held to agents' own limits too.
 			const caps = await alertCapsOf(a);
+			if (read.live) {
+				const made = await createLiveAlert(
+					library,
+					a.options.flags,
+					read.live,
+					libraryWriterOf(a),
+					caps,
+				);
+				await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+				return json(liveAlertJson(made, a.now()), 201);
+			}
 			// An SQL alert is priced as its check would be now, refused over budget before it is kept.
 			const estimate = pricedAtWrite(read.question)
 				? await alertWriteEstimate(
@@ -2787,18 +2822,39 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		},
 	}),
 	alert: {
-		holding: async (a, holds) => json(await alertAt(libraryOf(a), a.id, a.url, a.now(), holds)),
+		holding: async (a, holds) => {
+			const live = await visibleLiveAlert(libraryOf(a), a.id, holds);
+			if (live) return json(liveAlertJson(live, a.now()));
+			return json(await alertAt(libraryOf(a), a.id, a.url, a.now(), holds));
+		},
+	},
+	liveAlertReading: {
+		holding: async (a, holds) => json(await liveReadingAt(libraryOf(a), a.id, a.now(), holds)),
 	},
 	updateAlert: choosing({
 		read: async (a) => {
-			const change = readAlertChange(await readBody(a.request), a.now());
+			const body = await readBody(a.request);
+			if (await libraryOf(a).liveAlert(a.id)) return { live: readLiveChange(body, a.now()) };
+			const change = readAlertChange(body, a.now());
 			return { change, question: await questionOfWrite(libraryOf(a), change.insight, a.id) };
 		},
-		scope: (read) => savedQuestionScope(read.question),
+		scope: (read) => (read.live ? LIVE_ALERT_SCOPE : savedQuestionScope(read.question)),
 		handle: async (a, read) => {
 			await refuseUnlessAgentMade(a, "alert");
 			const library = libraryOf(a);
 			const caps = await alertCapsOf(a);
+			if (read.live) {
+				const changed = await updateLiveAlert(
+					library,
+					a.options.flags,
+					a.id,
+					read.live,
+					libraryWriterOf(a),
+					caps,
+				);
+				await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+				return json(liveAlertJson(changed, a.now()));
+			}
 			const estimate = pricedAtWrite(read.question)
 				? await alertWriteEstimate(
 						a,
@@ -2820,6 +2876,11 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	deleteAlert: {
 		holding: async (a, holds) => {
 			await refuseUnlessAgentMade(a, "alert");
+			if (await visibleLiveAlert(libraryOf(a), a.id, holds)) {
+				await deleteLiveAlert(libraryOf(a), a.options.flags, a.id, a.now());
+				await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+				return new Response(null, { status: 204 });
+			}
 			const swept = await deleteAlert(libraryOf(a), a.options.flags, a.id, a.now(), holds);
 			if (swept > 0) await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
 			return new Response(null, { status: 204 });
@@ -5992,7 +6053,11 @@ function writesOf(
 						creates_per_day: policy.creates_per_day,
 					},
 					approvals: policy.approvals,
-					alerts: { per_day: policy.alerts_per_day, real_time: policy.real_time_alerts },
+					alerts: {
+						per_day: policy.alerts_per_day,
+						real_time: policy.real_time_alerts,
+						live: policy.live_alerts,
+					},
 					stop_experiments: policy.stop_experiments,
 				}
 			: {}),
@@ -6382,8 +6447,17 @@ async function refuseUnlessAgentMade(
 		);
 	}
 	const view = await library.alert(a.id);
+	if (!view) {
+		// A live alert's maker, as an insight alert's (§5.29).
+		const live = await library.liveAlert(a.id);
+		if (!live || !grants(a.caller.scopes, LIVE_ALERT_SCOPE) || live.alert.agent_made) return;
+		throw new agentWrites.PolicyRefusal(
+			notMadeByAgents(`the alert ${live.alert.name ? quoted(live.alert.name) : live.alert.id}`),
+			a.now(),
+		);
+	}
 	// One the token may not see is the write's to answer, 404, as if it were not there.
-	if (!view || !grants(a.caller.scopes, savedQuestionScope(view.insight.question))) return;
+	if (!grants(a.caller.scopes, savedQuestionScope(view.insight.question))) return;
 	const { alert } = view;
 	if (alert.agent_made) return;
 	throw new agentWrites.PolicyRefusal(

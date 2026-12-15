@@ -161,6 +161,9 @@ export function objectFlagStore(
 		getHogFunction: async (id) => (await stub().getHogFunction(id)) as StoredHogFunctionDoc | null,
 		putHogFunction: async (fn, ifUpdatedAt) =>
 			(await stub().putHogFunction(structuredClone(fn), ifUpdatedAt)) as HogFunctionWritten,
+		putLiveAlerts: async (alerts, now) => {
+			await stub().putLiveAlerts(structuredClone([...alerts]), now);
+		},
 		evaluationDocs: async (kind) => (await stub().evaluationDocs(kind)) as EvaluationDoc[],
 		evaluationDoc: async (kind, id) =>
 			(await stub().evaluationDoc(kind, id)) as EvaluationDoc | null,

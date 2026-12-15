@@ -542,6 +542,8 @@ export interface Listed {
 	webExperiments: StoredWebExperiment[];
 	/** The project's hog functions that run: enabled, not deleted. */
 	hogFunctions: StoredHogFunctionDoc[];
+	/** The project's live alerts as their library object published them (`putLiveAlerts`). */
+	liveAlerts?: StoredLiveAlertDoc[];
 	/** The project's running AI evaluations, its provider keys and its active key (`evaluations.ts`). */
 	evaluations?: ListedEvaluations;
 	/**
@@ -580,6 +582,22 @@ export interface StoredHogFunctionDoc {
 }
 
 export type HogFunctionWritten = { fn: StoredHogFunctionDoc } | { refused: Refusal };
+
+/**
+ * A live alert as the edge matches stored events to it (API.md §5.29):
+ * `@plovent/alerts`' `LiveDefinition`, kept as its library object published
+ * it, and copied with the definitions ingest reads.
+ */
+export interface StoredLiveAlertDoc {
+	id: string;
+	event: string;
+	/** A destination's filters, compiled: what a stored event is matched with. */
+	filters: Record<string, unknown>;
+	/** Whether a match carries its visitor: a count of visitors'. */
+	visitors: boolean;
+	/** The property whose value a match carries: a first-seen alert's. */
+	property: { name: string; type: "event" | "person" } | null;
+}
 
 export type SettingsWritten = { settings: Record<string, unknown> } | { refused: Refusal };
 
@@ -872,6 +890,12 @@ export interface FlagStore {
 	 * is given and the one kept was changed after it.
 	 */
 	putHogFunction(fn: StoredHogFunctionDoc, ifUpdatedAt?: number): Promise<HogFunctionWritten>;
+	/**
+	 * The project's live alerts kept whole, as their library object publishes
+	 * them on every change (API.md §5.29): what ingest matches stored events
+	 * to, read with the definitions. Absent where a store keeps none.
+	 */
+	putLiveAlerts?(alerts: readonly StoredLiveAlertDoc[], now: number): Promise<void>;
 	/** AI evaluations' documents of a kind, newest change first (API.md §5.43, `evaluations.ts`). */
 	evaluationDocs(kind: EvaluationDocKind): Promise<EvaluationDoc[]>;
 	evaluationDoc(kind: EvaluationDocKind, id: string): Promise<EvaluationDoc | null>;
@@ -1646,6 +1670,11 @@ CREATE TABLE IF NOT EXISTS hog_functions (
 	doc TEXT NOT NULL,
 	updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS live_alerts (
+	one INTEGER PRIMARY KEY CHECK (one = 1),
+	doc TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS actions (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL,
@@ -2255,6 +2284,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			features: this.liveFeatures(sql),
 			webExperiments: this.liveWebExperiments(sql),
 			hogFunctions: this.hogFunctionDocs(sql).filter((fn) => fn.enabled && !fn.deleted),
+			liveAlerts: this.liveAlertDocs(sql),
 			evaluations: listedEvaluations(evaluationTables(sql)),
 			cookielessExperiments: cookielessTreatments(
 				this.experimentState(sql).experiments(),
@@ -3753,6 +3783,22 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		return { fn };
 	}
 
+	private liveAlertDocs(sql: SqlStorage): StoredLiveAlertDoc[] {
+		const row = sql.exec<{ doc: string }>("SELECT doc FROM live_alerts WHERE one = 1").toArray()[0];
+		return row ? (JSON.parse(row.doc) as StoredLiveAlertDoc[]) : [];
+	}
+
+	async putLiveAlerts(alerts: readonly StoredLiveAlertDoc[], now: number): Promise<void> {
+		const sql = this.sql();
+		sql.exec(
+			`INSERT INTO live_alerts (one, doc, updated_at) VALUES (1, ?, ?)
+			 ON CONFLICT (one) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at`,
+			JSON.stringify(alerts),
+			now,
+		);
+		this.bump(sql);
+	}
+
 	async evaluationDocs(kind: EvaluationDocKind): Promise<EvaluationDoc[]> {
 		return readEvaluationDocs(evaluationTables(this.sql()), kind);
 	}
@@ -3878,6 +3924,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.prototype.listWebExperiments,
 			this.prototype.getWebExperiment,
 			this.prototype.listHogFunctions,
+			this.prototype.putLiveAlerts,
 			this.prototype.getHogFunction,
 			this.prototype.evaluationDocs,
 			this.prototype.evaluationDoc,
@@ -4125,6 +4172,7 @@ export class MemoryFlagStore implements FlagStore {
 			hogFunctions: structuredClone(
 				[...this.hogFunctions.values()].filter((fn) => fn.enabled && !fn.deleted),
 			),
+			liveAlerts: structuredClone(this.liveAlertDocs),
 			evaluations: this.evaluationStore.listed(),
 			cookielessExperiments: cookielessTreatments(this.experimentStore.experiments(), this.live()),
 			endedCuts: endedCuts(this.experimentStore.experiments(), this.live()),
@@ -5247,6 +5295,13 @@ export class MemoryFlagStore implements FlagStore {
 		this.hogFunctions.set(fn.id, structuredClone(fn));
 		this.revision++;
 		return { fn: structuredClone(fn) };
+	}
+
+	private liveAlertDocs: StoredLiveAlertDoc[] = [];
+
+	async putLiveAlerts(alerts: readonly StoredLiveAlertDoc[], _now: number): Promise<void> {
+		this.liveAlertDocs = structuredClone([...alerts]);
+		this.revision++;
 	}
 
 	private readonly evaluationStore = new MemoryEvaluationDocs();

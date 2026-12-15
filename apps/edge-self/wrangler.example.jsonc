@@ -744,8 +744,8 @@
     },
     // Insight alerts (API.md §5.29): each check a Workflow instance, started
     // by the project's LibraryDO, whose alarm is the alerts' schedule. The
-    // caps are deployment settings: ALERTS_MAX (200) and
-    // REAL_TIME_ALERTS_MAX (10) in `vars`.
+    // caps are deployment settings: ALERTS_MAX (200),
+    // REAL_TIME_ALERTS_MAX (10) and LIVE_ALERTS_MAX (25) in `vars`.
     {
       "name": "{{name}}-alert-checks",
       "binding": "ALERT_CHECKS",

@@ -462,6 +462,9 @@ const COMPONENTS = {
 	SqlSchema: schema.SqlSchema,
 	AlertRequest: alertSchema.AlertRequest,
 	AlertChange: alertSchema.AlertChange,
+	LiveAlertRequest: alertSchema.LiveAlertRequest,
+	LiveAlertChange: alertSchema.LiveAlertChange,
+	LiveAlertReading: alertSchema.LiveAlertReading,
 	AlertCheck: alertSchema.AlertCheck,
 	Alert: alertSchema.Alert,
 	AlertList: alertSchema.AlertList,
@@ -1444,8 +1447,13 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	createAlert: {
 		summary:
-			"Make an alert on a saved trend or funnel: a threshold, or an anomaly detector, checked at its interval; checked in PostHog's words against the insight. Its owners hear of it through internal destinations (`/v0/hog_functions`). Needs `alert:write` and what the insight's question needs",
-		requestBody: { required: true, ...body("AlertRequest") },
+			"Make an alert on a saved trend or funnel: a threshold, or an anomaly detector, checked at its interval; checked in PostHog's words against the insight. Or a live alert (`calculation_interval: \"live\"`): an event watched as it is stored, for a count over a window, a stop, a spike or a first-seen value, which needs `query:read`. Its owners hear of it through internal destinations (`/v0/hog_functions`). Needs `alert:write` and what the insight's question needs",
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": { schema: { oneOf: [ref("AlertRequest"), ref("LiveAlertRequest")] } },
+			},
+		},
 		responses: { "201": answer("The alert", "Alert"), ...failures(400, 401, 403, 404, 413) },
 	},
 	simulateAlert: {
@@ -1473,10 +1481,24 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		summary:
 			"Change an alert: what it evaluates, which starts it over and checks it now; its schedule; `enabled`; `snoozed_until`, which snoozes it, or with null wakes it. `threshold: {}` removes the threshold",
 		parameters: [ID],
-		requestBody: { required: true, ...body("AlertChange") },
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": { schema: { oneOf: [ref("AlertChange"), ref("LiveAlertChange")] } },
+			},
+		},
 		responses: {
 			"200": answer("The alert, changed", "Alert"),
 			...failures(400, 401, 403, 404, 413),
+		},
+	},
+	liveAlertReading: {
+		summary:
+			"A live alert's last 120 minutes, a minute at a time by when each event was stored, with its state and what it is judged against; provisional. Needs `query:read` beside `alert:read`",
+		parameters: [ID],
+		responses: {
+			"200": answer("Its minutes", "LiveAlertReading"),
+			...failures(401, 403, 404),
 		},
 	},
 	deleteAlert: {

@@ -240,6 +240,8 @@ export interface AgentAlertCaps {
 	per_day: number;
 	/** Enabled real-time alerts limited credentials made, at most. */
 	real_time: number;
+	/** Enabled live alerts limited credentials made, at most: `agent_writes.live_alerts`. */
+	live?: number;
 }
 
 export type AlertOutcome = { alert: AlertView } | { refused: AlertRefusal };
@@ -986,9 +988,13 @@ export class AlertBook {
 		now: number,
 	) {
 		if (!before) {
+			// Live alerts' makes too: a day's alerts are every kind's.
 			const made = this.sql
 				.exec<{ n: number; oldest: number | null }>(
-					"SELECT count(*) AS n, min(created_at) AS oldest FROM alerts WHERE agent_made = 1 AND created_at > ?",
+					`SELECT count(*) AS n, min(created_at) AS oldest FROM (
+						SELECT created_at FROM alerts WHERE agent_made = 1 AND created_at > ?
+						UNION ALL SELECT created_at FROM live_alerts WHERE agent_made = 1 AND created_at > ?)`,
+					now - DAY_MS,
 					now - DAY_MS,
 				)
 				.toArray()[0];
