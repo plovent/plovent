@@ -41,6 +41,7 @@ export const SNIPPET_DOCS = [
 	"packages/browser/README.md",
 	"packages/worker/README.md",
 	"packages/openfeature/README.md",
+	"packages/react-native/README.md",
 	"README.md",
 ];
 
@@ -175,13 +176,19 @@ export function importProblem(found: Import, world: Workspace): string | null {
 		const entry = pkg.exports[subpath];
 		if (entry === undefined)
 			return `\`${spec}\`: \`${subpath}\` is not in ${scope}/${name}'s exports`;
+		const conditions = entry as Record<string, unknown>;
+		// Its source, which may itself be by condition (`react-native`, `browser`): the default one.
+		const source = conditions["@plovent/source"];
 		const target =
 			typeof entry === "string"
 				? entry
-				: ((entry as Record<string, string>)["@plovent/source"] ??
-					(entry as Record<string, string>).types
-						?.replace(/^\.\/dist\//u, "./src/")
-						.replace(/\.d\.ts$/u, ".ts"));
+				: typeof source === "string"
+					? source
+					: typeof source === "object" && source !== null
+						? (source as Record<string, string>).default
+						: (conditions.types as string | undefined)
+								?.replace(/^\.\/dist\//u, "./src/")
+								.replace(/\.d\.ts$/u, ".ts");
 		if (!target) return null;
 		const file = join(pkg.dir, target);
 		if (!existsSync(file)) return `\`${spec}\`: its source, ${target}, is missing`;

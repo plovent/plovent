@@ -8,7 +8,7 @@
  * (`scripts/build-package.mjs`), and one that imports them as a package
  * works in this repository, where pnpm links them, and nowhere else.
  *
- * Two checks, each over the five packages `scripts/release-site-packages.ts`
+ * Two checks, each over the packages `scripts/release-site-packages.ts`
  * publishes:
  * - **imports** (`importProblems`): every module and declaration file in
  *   `dist/`, and each other declaration file the package ships, read by
@@ -177,6 +177,8 @@ export function importProblems(
 		dependencies?: Record<string, string>;
 		peerDependencies?: Record<string, string>;
 		optionalDependencies?: Record<string, string>;
+		/** Optional peers its tarball declares, written in when it is packed (`scripts/package-peers.mjs`). */
+		ploventOptionalPeers?: Record<string, string>;
 	},
 	read: (file: string) => string = (file) => readFileSync(join(dir, file), "utf8"),
 ): string[] {
@@ -185,6 +187,7 @@ export function importProblems(
 		...Object.keys(manifest.dependencies ?? {}),
 		...Object.keys(manifest.peerDependencies ?? {}),
 		...Object.keys(manifest.optionalDependencies ?? {}),
+		...Object.keys(manifest.ploventOptionalPeers ?? {}),
 	]);
 	const shipped = new Set(shippedFiles(dir, manifest));
 	const problems: string[] = [];
@@ -192,10 +195,11 @@ export function importProblems(
 		for (const specifier of specifiersOf(file, read(file))) {
 			if (specifier.startsWith(".") || specifier.startsWith("/")) {
 				const target = relative(dir, resolve(dir, dirname(file), specifier));
-				// A declaration file's `./x.ts` or `./x.js` is `./x.d.ts`; a module's `./x` may be `./x.js`.
+				// A declaration file's `./x.ts`, `./x.tsx` or `./x.js` is `./x.d.ts`; a module's `./x` may be `./x.js`.
 				const candidates = [
 					target,
 					target.replace(/\.([cm]?)[jt]s$/u, ".d.$1ts"),
+					target.replace(/\.[jt]sx$/u, ".d.ts"),
 					`${target}.js`,
 					`${target}.d.ts`,
 				];

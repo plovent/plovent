@@ -97,6 +97,25 @@ export * from "@plovent/worker/slots";
 		}
 	});
 
+	it("takes a .tsx module's declaration, and the optional peers its tarball declares", () => {
+		const dir = packageWith({
+			"dist/index.js": `import { Platform } from "react-native";
+export { Platform };
+`,
+			"dist/index.d.ts": 'export { Provider } from "./react.tsx";\n',
+			"dist/react.d.ts": "export declare function Provider(): null;\n",
+		});
+		try {
+			const named = { ...manifest, ploventOptionalPeers: { "react-native": "*" } };
+			expect(importProblems(dir, named)).toEqual([]);
+			expect(importProblems(dir, manifest)).toEqual([
+				"dist/index.js imports react-native, which is not among @plovent/worker's dependencies or peers",
+			]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("refuses the deployment's own packages, an undeclared one, and a file it does not ship", () => {
 		const dir = packageWith({
 			"dist/index.js": `import { CLICK_ID_KINDS } from "@plovent/flags/portable";

@@ -1,0 +1,180 @@
+---
+title: Expo
+description: Events, screens, the person, feature flags and errors in an Expo app on iOS, Android and the web, with a release build's stacks resolved to your source.
+icon: Smartphone
+---
+
+`@plovent/react-native` is Plovent's client for Expo apps. It captures events, the screens Expo Router shows and the app's life; names the person using the app; reads feature flags; and sends the app's errors, whose Hermes stacks resolve to your files, lines and function names through the source maps each release build uploads. It needs Expo SDK 58 or later, with Hermes, as Expo builds by default.
+
+## Install
+
+```sh
+pnpm add @plovent/react-native
+npx expo install expo-application expo-device expo-localization
+```
+
+The three Expo modules are optional, but install `expo-application` at least: an event names its app, version and build through it, which ties an error to its release and lets a flag target a version. `expo-device` adds the device's maker and model, and `expo-localization` its locale and time zone.
+
+## The client
+
+Made once, when the app starts:
+
+```ts title="plovent.ts"
+import { createPlovent } from "@plovent/react-native";
+
+export const plovent = createPlovent({
+	projectToken: process.env.EXPO_PUBLIC_PLOVENT_TOKEN ?? "",
+	apiHost: process.env.EXPO_PUBLIC_PLOVENT_HOST ?? "",
+});
+```
+
+The project token (`phc_…`) and your deployment's address are in the app's bundle, as a website's are in its pages; keep them in `.env` as `EXPO_PUBLIC_` variables, or write them in.
+
+It answers at once. What it keeps on the device is read first, and what the app asks of it until then waits, in order, each event with the time it was captured; `await plovent.ready()` says when.
+
+## Screens
+
+Give the client to the app in its root layout:
+
+```tsx title="app/_layout.tsx"
+import { PloventProvider } from "@plovent/react-native";
+import { Stack } from "expo-router";
+import { plovent } from "../plovent";
+
+export default function Layout() {
+	return (
+		<PloventProvider client={plovent}>
+			<Stack />
+		</PloventProvider>
+	);
+}
+```
+
+Under Expo Router, the provider captures a `$screen` each time the app shows a screen, named by its path, and every event after it carries that name as `$screen_name`. With `screens={false}` it leaves them to you: `plovent.screen("Checkout")`.
+
+## Events and the person
+
+In a component, `usePlovent()` gives the client:
+
+```ts
+import { usePlovent } from "@plovent/react-native";
+
+const plovent = usePlovent();
+plovent.capture("Checkout started", { items: 3 });
+
+// On sign-in:
+await plovent.identify(user.id, { email: user.email, plan: user.plan });
+// On sign-out:
+plovent.reset();
+```
+
+Until `identify`, the person is anonymous: their events are counted under an id kept on the device, and no person profile is made for them. `group(type, key, properties)` puts them in a company or team.
+
+Each event also says the app's name, id, version and build (`$app_name`, `$app_namespace`, `$app_version`, `$app_build`), the device, its OS and version, the screen's size, and `$lib: plovent-react-native`. `appProperties` adds to them.
+
+The app's life is captured too: `Application Installed` the first time it runs, `Application Updated` when its build changes, `Application Opened` at launch and each time it comes back, with the link it was opened by, and `Application Backgrounded`. `captureAppLifecycleEvents: false` captures none of them.
+
+**Offline**, events wait on the device, and are sent when the app is back online or next starts, each with the time it was captured. A batch the app sends twice, because the answer never reached it, is stored once.
+
+## Feature flags
+
+Hooks render again when the flags load or change:
+
+```tsx
+import {
+	useFeatureFlag,
+	useFeatureFlagEnabled,
+	useFeatureFlagPayload,
+} from "@plovent/react-native";
+
+function Checkout() {
+	const variant = useFeatureFlag("new-checkout"); // "test", "control", … or undefined until loaded
+	const darkMode = useFeatureFlagEnabled("dark-mode");
+	const copy = useFeatureFlagPayload("checkout-copy");
+	// …
+}
+```
+
+The client reads them too: `getFeatureFlag(key)`, `isFeatureEnabled(key)`, `getFeatureFlagPayload(key)`, `getFeatureFlags()`, `onFeatureFlags(callback)` and `reloadFeatureFlags()`. Reading a flag reports it as shown, once a value, which is what an [experiment](/docs/experiments) counts.
+
+- **Targeting a release.** The app's version and build, its id, its OS and version and the device type go with each request as person properties, so a rule on `$app_version` shows a change only to the versions that have it.
+- **When they are asked for:** at launch, on `identify`, `group` and `reset`, and when the app comes back to flags older than five minutes (`flags: { refreshIntervalMs }`). The last ones are kept, so an app launched offline starts from them.
+- `flags: { bootstrap: { featureFlags } }` gives values to start from, and `flags: false` asks for none.
+
+## Errors
+
+Errors are sent as `$exception` events, and grouped into issues in [error tracking](/docs/errors). Those nothing caught, through React Native's global handler, and promises rejected with no handler are captured as the project's error tracking settings say: on unless you turn them off. Send one you caught yourself:
+
+```ts
+try {
+	await pay(order);
+} catch (error) {
+	plovent.captureException(error, { order: order.id });
+}
+```
+
+An error that ends the app is written to the device before the app closes, marked `$exception_level: "fatal"`, and sent when it next starts. `errors: { capture: true }` captures what nothing caught whatever the project says, and `errors: false` sends none. Crashes in native code are not captured.
+
+## Source maps
+
+A release build runs Hermes bytecode, whose stacks name addresses, not lines. Each release build records its bundle's id and uploads its source map under it, and the deployment resolves each frame through it.
+
+In `metro.config.js`:
+
+```js title="metro.config.js"
+const { getPloventExpoConfig } = require("@plovent/react-native/metro");
+
+module.exports = getPloventExpoConfig(__dirname);
+```
+
+It is Expo's `getDefaultConfig`, with each native release bundle recording its id as it starts. And in `app.json`:
+
+```json title="app.json"
+{
+	"expo": {
+		"plugins": ["@plovent/react-native"]
+	}
+}
+```
+
+After `expo prebuild`, which EAS Build runs, each release build uploads its map: on iOS from Xcode's "Bundle React Native code and images" phase, on Android after each release bundle task. The release is named from the app's id, version and build, as each event names it, so an issue says which release threw it.
+
+The upload needs your deployment and a token that can write to error tracking, seen by the build alone:
+
+- `PLOVENT_HOST`: your deployment's address.
+- `PLOVENT_API_TOKEN`: a token with `error_tracking:write` ([tokens](/docs/install#tokens)).
+
+Set them in the build's environment, or in `.env`. Expo puts only `EXPO_PUBLIC_` variables in the bundle, so the token stays out of the app. On EAS Build, make them environment variables of the build's environment, the token as a secret. Without a token nothing is uploaded, and a map that can't be uploaded never fails the build.
+
+**EAS Update** exports new bundles without a native build, so upload their maps after it, naming the installed build's version and build number:
+
+```sh
+eas update --platform all --message "Fix checkout"
+pnpm exec plovent-cli hermes upload --directory dist \
+  --release-name com.example.app --release-version 1.4.0 --build 42
+```
+
+## Consent
+
+Where the law asks for consent before an app keeps an id on the device, start with nothing captured and ask:
+
+```ts
+export const plovent = createPlovent({
+	projectToken: process.env.EXPO_PUBLIC_PLOVENT_TOKEN ?? "",
+	apiHost: process.env.EXPO_PUBLIC_PLOVENT_HOST ?? "",
+	optOutByDefault: true,
+});
+
+// Once the person agrees:
+plovent.optIn();
+```
+
+`optOut()` stops capture and keeps the answer on the device; `hasOptedOut()` reads it.
+
+## On the web
+
+On Expo web, the same `createPlovent` gives Plovent's [browser client](/docs/install), so the app's code is the same. It is the client of any website: it captures each page and the visitor leaving it, so the provider leaves Expo Router's paths to it, and it handles [consent](/docs/consent) as a site's does. Its events say `$lib: plovent-browser`, with the browser, OS and page in place of the app and the device. Where Expo renders pages ahead of time (`web.output: "static"`), the client sends nothing while it does.
+
+## From posthog-react-native
+
+An app on posthog-react-native can send to your deployment by changing its `host` ([PostHog's SDKs](/docs/posthog)). `@plovent/react-native` sends the same events, under the same names for the app, the device and its life, so an app that moves keeps its insights. Where they differ: flags are asked for again when the app comes back to old ones, and errors are captured as the project says unless the app sets otherwise, where posthog-react-native captures them only when its options turn them on.

@@ -40,3 +40,7 @@
   `plovent-cli hermes upload` (`@plovent/cli`), the release named from the app's Info.plist or
   its application id, version name and version code. Nothing is uploaded without
   `PLOVENT_API_TOKEN`, and a failed upload never fails the build.
+- **What it installs with.** Expo's modules, AsyncStorage, Expo Router and React Native are the
+  package's optional peers, so a strict install (pnpm's, Yarn's Plug'n'Play) lets it reach the
+  app's copy of each the app has. Its declarations need nothing but React's: the types it takes
+  from `@plovent/browser`'s core are built into `dist/core.d.ts`.

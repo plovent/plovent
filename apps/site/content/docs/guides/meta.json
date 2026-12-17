@@ -18,6 +18,8 @@
     "nuxt",
     "sveltekit",
     "react-router",
-    "vercel-flags"
+    "vercel-flags",
+    "---Apps---",
+    "expo"
   ]
 }

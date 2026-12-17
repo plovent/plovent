@@ -127,9 +127,10 @@ This is everything the install makes, all of it in your account and under your n
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/astro-dark.svg"><img src="docs/images/astro-light.svg" alt="" height="18"></picture> Astro | `pnpm astro add @plovent/astro`                                         | [packages/astro](packages/astro/README.md) |
 | Any other Vite site | `pnpm add -D @plovent/vite`, then add `plovent()` to `vite.config.ts`    | [packages/vite](packages/vite/README.md)   |
 | Anything else       | One script tag from `@plovent/browser`                                  | [packages/browser](packages/browser/README.md) |
+| An Expo app         | `pnpm add @plovent/react-native`, then `getPloventExpoConfig` in `metro.config.js` and the config plugin in `app.json` | [packages/react-native](packages/react-native/README.md) |
 | Flags in Cloudflare Flagship or OpenFeature | `pnpm add @plovent/openfeature`                 | [packages/openfeature](packages/openfeature/README.md) |
 
-Each one needs two values: your deployment's URL (`PLOVENT_HOST`) and the project's public token (`PLOVENT_PROJECT_TOKEN`).
+Each one needs two values: your deployment's URL (`PLOVENT_HOST`) and the project's public token (`PLOVENT_PROJECT_TOKEN`); an Expo app gives them to `createPlovent` as `apiHost` and `projectToken`.
 
 There are complete example sites in [`examples/tanstack-start`](examples/tanstack-start) and [`examples/astro`](examples/astro). Copy from them. The full guides are at [plovent.com/docs](https://plovent.com/docs).
 

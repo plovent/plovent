@@ -19,6 +19,7 @@ client?.getExtension(ErrorsExtension)?.captureException(error, { step: "import" 
 ```
 
 - **Source maps.** A production build with the Vite plugin or the Astro integration uploads the client's source maps and deletes them from what it deploys, so stacks resolve to your source and the maps are never served. It also pins the release, from git, so each error says which release threw it. The upload needs `PLOVENT_API_TOKEN`: see [tokens](/docs/install#tokens).
+- **An Expo app** with `@plovent/react-native` captures what nothing caught as the browser does, and each release build uploads its Hermes source maps, so a stack from the app resolves to its source too: [the Expo guide](/docs/guides/expo#errors).
 - **The script tag** uploads no source maps. The deployment then fetches a script's map from its URL, but only from hosts the project names as its own (its `source_map_hosts` setting, or the hosts its site is served on).
 - **Automatic capture is a project setting**, `autocapture_exceptions_opt_in`, on until you set it false.
 - **Before a visitor consents**, errors are captured without cookies, as every event is.

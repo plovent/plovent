@@ -42,18 +42,22 @@ import "virtual:plovent/client";`),
 			problem(`import { ploventRequest } from "@plovent/vite/tanstack-start";
 import { plovent, release } from "virtual:plovent/client";
 import { ErrorsExtension } from "@plovent/browser/errors";
-import PrivacyNotice from "@plovent/astro/components/PrivacyNotice.astro";`),
-		).toEqual([null, null, null, null]);
+import PrivacyNotice from "@plovent/astro/components/PrivacyNotice.astro";
+import { createPlovent, useFeatureFlag } from "@plovent/react-native";`),
+		).toEqual([null, null, null, null, null]);
 		expect(
 			problem(`import { ploventMiddleware } from "@plovent/vite/tanstack-start";
 import { plovent } from "@plovent/vite/astro";
 import { flags } from "virtual:plovent/flags";
-import { release } from "@plovent/nowhere";`),
+import { release } from "@plovent/nowhere";
+import { createPostHog } from "@plovent/react-native";`),
 		).toEqual([
 			"`@plovent/vite/tanstack-start` exports no `ploventMiddleware`",
 			"`@plovent/vite/astro`: `./astro` is not in @plovent/vite's exports",
 			"`virtual:plovent/flags` is no module the plugin serves (packages/vite/client.d.ts)",
 			"`@plovent/nowhere` is no package of the repository",
+			// Its source by condition: the default one, the device's.
+			"`@plovent/react-native` exports no `createPostHog`",
 		]);
 	});
 

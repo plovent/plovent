@@ -50,16 +50,17 @@ Nothing here needs a Cloudflare account. To run a deployment of your own, see
 
 ## Releasing the site packages
 
-`@plovent/browser`, `@plovent/worker`, `@plovent/vite`, `@plovent/astro` and
-`@plovent/openfeature` are published to npm under the `plovent` organisation
+`@plovent/browser`, `@plovent/cli`, `@plovent/worker`, `@plovent/vite`,
+`@plovent/astro`, `@plovent/react-native` and `@plovent/openfeature` are
+published to npm under the `plovent` organisation
 by `pnpm release:sites` (`scripts/release-site-packages.ts`). It packs each
 one, checks the tarball and publishes it, each after the ones it depends on;
 `--dry-run` does everything but the upload.
 
-- The first four name each other by exact version, so a release moves them
+- The others name each other by exact version, so a release moves them
   together, and `@plovent/openfeature` with them. Bump each `version` and add
   to each `CHANGELOG.md` first. A version npm already has is left alone.
 - To try an unreleased change in a site outside this repository,
-  `pnpm pack:sites` packs the five into `.tarballs/`. The site then points
+  `pnpm pack:sites` packs the seven into `.tarballs/`. The site then points
   pnpm's `overrides` in its `pnpm-workspace.yaml` at them, as
   `"@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz`.

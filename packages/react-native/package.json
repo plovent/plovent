@@ -81,8 +81,8 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "prepack": "node scripts/build.mjs && node ../../scripts/package-notices.mjs copy",
-    "postpack": "node ../../scripts/package-notices.mjs remove",
+    "prepack": "node scripts/build.mjs && node ../../scripts/package-notices.mjs copy && node ../../scripts/package-peers.mjs add",
+    "postpack": "node ../../scripts/package-notices.mjs remove && node ../../scripts/package-peers.mjs remove",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -101,5 +101,14 @@
   },
   "peerDependencies": {
     "react": ">=18.0.0"
+  },
+  "ploventOptionalPeers": {
+    "@react-native-async-storage/async-storage": "*",
+    "expo-application": "*",
+    "expo-device": "*",
+    "expo-file-system": "*",
+    "expo-localization": "*",
+    "expo-router": "*",
+    "react-native": "*"
   }
 }
