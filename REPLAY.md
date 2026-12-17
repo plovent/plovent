@@ -23,7 +23,7 @@ its code and tests at the commits below, and every departure is written down.
 | PostHog's recordings API, `posthog/session_recordings/` and the Node `recording-api` | the same commit | Listing, metadata, playback, deletion and retention |
 | PostHog's remote config, `posthog/models/remote_config.py` | the same commit | The `sessionRecording` block |
 | posthog-js, `packages/browser` | 1.435.6 (`c7bf8ca`); main `80b9e5f` changes nothing here | What the browser sends, how it loads the recorder, how it reads answers |
-| posthog-ios 3.87.0, posthog-android 3.71.4, posthog-flutter 5.50.13 | their releases | What mobile sends |
+| posthog-ios 3.87.0, posthog-android 3.71.4, posthog-flutter 5.50.13 | their releases; the golden `/s/` requests unchanged at posthog-ios 4.5.10 and posthog-android 4.3.12 | What mobile sends |
 | PostHog's player, `common/replay-shared/src/` (`snapshot-processing/`, `segmenter.ts`) | master `7010e51`, 2026-10-16 | How the player reads a recording's events, which window it shows, and what skipping inactivity skips |
 
 Nothing under PostHog's `ee/` is read.

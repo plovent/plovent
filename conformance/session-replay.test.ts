@@ -15,8 +15,10 @@
  * 9269f84085fe32c3192c3c460e1bc72355d0a95f
  * (`PostHogTests/Resources/session-replay-request.json`) and posthog-android
  * at 9812772bd9bfd782b5e0040dfed9674f25da3b02
- * (`posthog-android/src/test/resources/json/snapshots/session-replay-request.json`).
- * Their placeholders — versions, uuids, times — are filled in here.
+ * (`posthog-android/src/test/resources/json/snapshots/session-replay-request.json`),
+ * the same at posthog-ios 4.5.10 and posthog-android 4.3.12, which still send
+ * them to `/s/`. Their placeholders — versions, uuids, times — are filled in
+ * here.
  */
 
 import { readFileSync } from "node:fs";
@@ -252,7 +254,7 @@ describe.each([
 	{
 		name: "posthog-ios's golden request",
 		sdk: "posthog-ios",
-		version: "3.87.0",
+		version: "4.5.10",
 		file: "posthog-ios-9269f84.session-replay-request.json",
 		at: 1704164645000,
 		source: undefined,
@@ -263,7 +265,7 @@ describe.each([
 		// reads that as web, as PostHog's does.
 		name: "posthog-android's golden request",
 		sdk: "posthog-android",
-		version: "3.71.4",
+		version: "4.3.12",
 		file: "posthog-android-9812772.session-replay-request.json",
 		at: 1700000000123,
 		source: undefined,
@@ -274,7 +276,7 @@ describe.each([
 		// (`PostHogReplayIntegration.kt`): a wireframe, as mobile.
 		name: "posthog-android's golden request, with its replay integration's source",
 		sdk: "posthog-android",
-		version: "3.71.4",
+		version: "4.3.12",
 		file: "posthog-android-9812772.session-replay-request.json",
 		at: 1700000000123,
 		source: "mobile",
