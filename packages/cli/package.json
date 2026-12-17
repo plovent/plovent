@@ -1,6 +1,6 @@
 {
   "name": "@plovent/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Plovent's command line: uploads a React Native app's Hermes source maps and makes its release, so its errors resolve to their source. Also the release and source map uploads @plovent/vite makes.",
   "keywords": [
     "analytics",

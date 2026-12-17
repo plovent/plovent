@@ -1,5 +1,11 @@
 # @plovent/cli
 
+## 0.1.1
+
+- **No change to the commands.** Released through Plovent's release workflow, so its releases
+  publish by npm's trusted publishing, as the other packages' do; 0.1.0 was published from a
+  terminal, as npm can't name a trusted publisher for a package it doesn't have yet.
+
 ## 0.1.0
 
 - **First release.** `plovent-cli hermes upload` sends a React Native app's composed Hermes
