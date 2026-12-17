@@ -15,6 +15,7 @@
  */
 
 import { gunzipSync, strFromU8, strToU8 } from "fflate";
+import { transformEventToWeb } from "./mobile/index.ts";
 
 /** A recorded rrweb event, as far as reading one needs. */
 export interface RecordedEvent {
@@ -152,8 +153,12 @@ export function chunkMutation(event: RecordedEvent): RecordedEvent[] {
 	return chunks;
 }
 
-/** One recorded event as the Replayer takes it: inflated, checked, and split where it is large. */
+/**
+ * One recorded event as the Replayer takes it: inflated, a mobile app's
+ * turned into rrweb's (`mobile/`, as PostHog's `coerceToEventWithTime`),
+ * checked, and split where it is large.
+ */
 export function readEvent(raw: unknown): RecordedEvent[] {
-	const event = decompressEvent(raw);
+	const event: unknown = transformEventToWeb(decompressEvent(raw));
 	return playable(event) ? chunkMutation(event) : [];
 }

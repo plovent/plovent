@@ -19,6 +19,7 @@
 
 import { type eventWithTime, Replayer } from "rrweb";
 import { framedBlocks, type Line, readBlock, yieldToPage } from "./blocks.ts";
+import { ScreenshotFrames } from "./mobile/frames.ts";
 import { REPLAYER_CONFIG } from "./player.ts";
 import {
 	type Measured,
@@ -65,6 +66,7 @@ function routeOf(query: Record<string, string>): string {
  */
 async function load(): Promise<Line[]> {
 	const lines: Line[] = [];
+	const frames = new ScreenshotFrames();
 	let done = 0;
 	for (let from = 0; from < blocks.length; from += BATCH) {
 		const to = Math.min(blocks.length, from + BATCH) - 1;
@@ -74,7 +76,7 @@ async function load(): Promise<Line[]> {
 		);
 		if (!response.ok || !response.body) throw new Error(`the server answered ${response.status}`);
 		for await (const bytes of framedBlocks(response.body)) {
-			lines.push(...(await readBlock(bytes)));
+			lines.push(...(await readBlock(bytes, frames)));
 			done++;
 			await yieldToPage();
 		}

@@ -21364,14 +21364,20 @@ approval pages (`apps/auth/src/recordings.ts`; REPLAY.md §5).
   first, 50 a page by cursor, from the last 24 hours, 7 days (the default)
   or 30 days: the recordings question (§5.8), each with its start, length,
   first page, console errors, and its player.
+- **A mobile app's recording** plays as a web page's: its wireframes and
+  screenshots turned into rrweb's events by PostHog's mobile transformer,
+  ported (`apps/auth/player/mobile/`), and its screenshots framed as
+  PostHog's player frames them: an Android update gets a full snapshot of its
+  own, and a frame of the same image becomes a change of its `src`.
 - **Not yet:** canvases show as first drawn, as replaying them would run
-  scripts in the frame; a mobile recording, whose wireframes need PostHog's
-  transformer, is not offered. Firefox is unchecked.
+  scripts in the frame. Firefox is unchecked.
 - **Checked:** in workerd on D1, sign-in, cap, project, HTML, CSP, the token
   and what is passed on (`apps/auth/src/recordings.test.ts`); the blocks and
   events of posthog-js's Chrome recording and of `@plovent/browser`'s
   compression, read back through Plovent's own storage, and PostHog's
-  decompression tests (`apps/auth/player/*.test.ts`); the token at the API,
+  decompression tests (`apps/auth/player/*.test.ts`); PostHog's mobile
+  transformer tests, against its own snapshots, and its tests of framing
+  screenshots (`apps/auth/player/mobile/*.test.ts`); the token at the API,
   with a real key pair (`apps/edge-self/src/recordings-page.test.ts`); and the
   pages in Chromium and WebKit under `wrangler dev`, signing in, playing,
   seeking by controls, keys and timeline, two windows, skipping, the long

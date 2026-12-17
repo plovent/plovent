@@ -144,6 +144,15 @@
   ],
   "overrides": [
     {
+      // PostHog's mobile transformer, ported as it is, `any` where it reads
+      // what an SDK sent (apps/auth/player/mobile/*): rewriting it would only
+      // make the port harder to compare with its source.
+      "files": ["apps/auth/player/mobile/**"],
+      "rules": {
+        "typescript/no-explicit-any": "off"
+      }
+    },
+    {
       // Most of this package is ported from posthog-js and @posthog/browser,
       // whose code asserts non-null, uses `any` where it knows better than the
       // compiler, concatenates strings, aliases `this`, and whose tests reach

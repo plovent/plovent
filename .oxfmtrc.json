@@ -27,6 +27,7 @@
     "packages/cookieless/src/relay-asns.json",
     "packages/destinations/src/fixtures",
     "packages/evaluations/src/fixtures",
+    "apps/auth/player/mobile/fixtures",
     "packages/hog/src/vm",
     "packages/query/src/channel-definitions.json",
     "packages/ai-costs/src/providers/llm-costs.json",

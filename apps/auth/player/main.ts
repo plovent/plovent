@@ -7,6 +7,7 @@
  */
 
 import { framedBlocks, readBlock, yieldToPage } from "./blocks.ts";
+import { ScreenshotFrames } from "./mobile/frames.ts";
 import { Player } from "./player.ts";
 import { clock, entriesOf, tracesUrlOf } from "./entries.ts";
 import { Timeline } from "./timeline.ts";
@@ -223,6 +224,7 @@ document.addEventListener("keydown", (event) => {
 
 /** Every block, a batch a request, each handed to the player as it arrives. */
 async function load(): Promise<void> {
+	const frames = new ScreenshotFrames();
 	let done = 0;
 	for (let from = 0; from < blocks.length; from += BATCH) {
 		const to = Math.min(blocks.length, from + BATCH) - 1;
@@ -232,7 +234,7 @@ async function load(): Promise<void> {
 		);
 		if (!response.ok || !response.body) throw new Error(await detailOf(response));
 		for await (const bytes of framedBlocks(response.body)) {
-			player.add(await readBlock(bytes));
+			player.add(await readBlock(bytes, frames));
 			done++;
 			// Everything before the next block's first event has arrived.
 			player.loaded(blocks[done]?.[0] ?? end, done === blocks.length);

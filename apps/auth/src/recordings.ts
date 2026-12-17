@@ -434,13 +434,10 @@ async function recordingPage(
 		summaryAnswer.status === 200
 			? (((await summaryAnswer.json()) as { recording?: Summary }).recording ?? null)
 			: null;
-	if (asked.still) return stillPage(id, project, blocks, asked, summary);
+	if (asked.still) return stillPage(id, project, blocks, asked);
 	const heading = `${crumbs}<h1>Recording <code>${escape(id)}</code></h1><p class="lead">${summary ? factsOf(summary) : "Its summary is not in yet: a recording is listed within minutes of its first block, and plays from its blocks meanwhile."}</p>`;
-	if (summary?.snapshot_source === "mobile" || blocks.length === 0) {
-		return view(
-			"Recording",
-			`${heading}<p>${blocks.length === 0 ? "It has nothing to play yet." : "It was recorded by a mobile app, which this player cannot show yet: it plays recordings of web pages."}</p>${signedIn}`,
-		);
+	if (blocks.length === 0) {
+		return view("Recording", `${heading}<p>It has nothing to play yet.</p>${signedIn}`);
 	}
 	const start = blocks.reduce((first, [from]) => Math.min(first, from), Number.POSITIVE_INFINITY);
 	const end = blocks.reduce((last, [, to]) => Math.max(last, to), start);
@@ -485,12 +482,11 @@ function stillPage(
 	project: string | null,
 	blocks: Array<[number, number]>,
 	asked: Asked,
-	summary: Summary | null,
 ): Response {
-	if (summary?.snapshot_source === "mobile" || blocks.length === 0) {
+	if (blocks.length === 0) {
 		return view(
 			"Recording",
-			`<div class="still"><p class="stage-note">${blocks.length === 0 ? "This recording has nothing to show yet." : "This recording is of a mobile app, which cannot be shown as a page."}</p></div>`,
+			`<div class="still"><p class="stage-note">This recording has nothing to show yet.</p></div>`,
 		);
 	}
 	return view(

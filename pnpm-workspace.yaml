@@ -96,6 +96,8 @@ catalog:
   "rolldown-plugin-dts": 0.30.2
   # The recording player's Replayer (apps/auth): the recorder's own release, as `@rrweb/record`'s.
   "rrweb": 2.2.2
+  # Its event types, which a mobile recording's events are turned into (apps/auth/player/mobile).
+  "@rrweb/types": 2.2.2
   "semver": 7.8.6
   "tailwindcss": 4.3.5
   "tldts": 7.6.3

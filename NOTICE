@@ -598,6 +598,28 @@ PostHog's session replay — https://github.com/PostHog/posthog
       COMMON_REPLAYER_CONFIG, with its placeholder image, from
       mobile/transformer/shared.ts
 
+  And its mobile transformer, from commit
+  904f80264e6788cdaf4514fd225b71e59b402632, each file credited at its top:
+
+    apps/auth/player/mobile/index.ts, mobile-types.ts, transformer/
+      common/replay-shared/src/mobile/ (index.ts, mobile.types.ts,
+      transformer/colors.ts, data-uri.ts, screen-chrome.ts, shared.ts,
+      transformers.ts, types.ts, wireframeStyle.ts), with the changes each
+      file states
+    apps/auth/player/mobile/support.ts
+      common/replay-shared/src/telemetry.ts and utils.ts (isObject)
+    apps/auth/player/mobile/frames.ts
+      the mobile steps of snapshot-processing/process-all-snapshots.ts, and
+      patch-meta-event.ts's extractDimensionsFromMobileSnapshot
+    apps/auth/player/mobile/transform.test.ts, __snapshots__/, fixtures/
+      frontend/src/scenes/session-recordings/mobile-replay/transform.test.ts,
+      its snapshots (keys in Vitest's form) and its
+      increment-with-child-duplication.json fixture
+    apps/auth/player/mobile/frames.test.ts
+      the synthetic full snapshot and screenshot frame cases of
+      frontend/src/scenes/session-recordings/player/snapshot-processing/
+      process-all-snapshots.test.ts
+
 PostHog's error tracking — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
   PostHog Inc.; its text is packages/error-tracking/LICENSES/posthog. Ported

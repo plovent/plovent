@@ -221,8 +221,11 @@ and `test_session_recording_snapshots_api_blob_v2.py`.
   last, and skipping inactivity jumps over more than 5 s without activity in
   any, both as PostHog's player decides them (`segmenter.ts`). The recorded
   page is rebuilt in an iframe sandboxed `allow-same-origin` alone, so none
-  of its scripts run; canvases show as first drawn, and a mobile recording
-  is not offered.
+  of its scripts run; canvases show as first drawn. A mobile app's recording
+  plays the same way: its wireframes and screenshots become rrweb's events
+  through PostHog's mobile transformer (`apps/auth/player/mobile/`, ported
+  at commit 904f80264e6788cdaf4514fd225b71e59b402632), and its screenshots
+  are framed as PostHog's player frames them (`mobile/frames.ts`).
 - **`ongoing`** is a block arriving in the last 5 minutes, as in PostHog.
   Pipelines' five-minute roll keeps a session's latest rows from the table
   until they commit, and with the two equal a session still recording reads

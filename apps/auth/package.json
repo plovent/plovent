@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",
+    "@rrweb/types": "catalog:",
     "esbuild": "catalog:",
     "fflate": "catalog:",
     "rrweb": "catalog:",

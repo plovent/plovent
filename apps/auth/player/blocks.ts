@@ -12,6 +12,7 @@
  */
 
 import { type RecordedEvent, readEvent } from "./events.ts";
+import { ScreenshotFrames } from "./mobile/frames.ts";
 
 /** A line of a block: the window it was recorded in, and what was recorded. */
 export interface Line {
@@ -106,10 +107,14 @@ const SLICE_MS = 50;
 
 /**
  * A block's lines, each event inflated and checked (`events.ts`), in time
- * order, as PostHog's player sorts a source's: a line that does not parse is
- * passed over, as its player passes it over.
+ * order, as PostHog's player sorts a source's, and a mobile app's screenshots
+ * framed (`mobile/frames.ts`; one `frames` for all of a recording's blocks):
+ * a line that does not parse is passed over, as its player passes it over.
  */
-export async function readBlock(bytes: Uint8Array): Promise<Line[]> {
+export async function readBlock(
+	bytes: Uint8Array,
+	frames: ScreenshotFrames = new ScreenshotFrames(),
+): Promise<Line[]> {
 	const text = new TextDecoder().decode(await gunzip(bytes));
 	const lines: Line[] = [];
 	let deadline = performance.now() + SLICE_MS;
@@ -134,5 +139,5 @@ export async function readBlock(bytes: Uint8Array): Promise<Line[]> {
 		}
 	}
 	// Stable: lines of the same time keep the order they were recorded in.
-	return lines.sort((a, b) => a.event.timestamp - b.event.timestamp);
+	return frames.block(lines.sort((a, b) => a.event.timestamp - b.event.timestamp));
 }

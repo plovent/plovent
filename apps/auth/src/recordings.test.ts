@@ -381,11 +381,11 @@ describe("the player", () => {
 		expect((await received()).map(({ project }) => project)).toEqual([null, null]);
 	});
 
-	it("does not offer a phone's recording to a player of web pages", async () => {
+	it("plays a phone's recording, as it plays a web page's", async () => {
 		const { go } = await signedIn([SCOPE]);
 		const html = await (await go(`/recordings/${MOBILE}?project=shop`)).text();
-		expect(html).toContain("recorded by a mobile app");
-		expect(html).not.toContain("recordings.js");
+		expect(html).toContain(`src="/assets/recordings.js"`);
+		expect(html).toContain(`id="recording" data-session="${MOBILE}"`);
 	});
 
 	it("answers 404 for a recording that is not there, and for a link that names none", async () => {
@@ -454,10 +454,9 @@ describe("a moment of a recording", () => {
 		expect(page.headers.get("x-frame-options")).toBe("SAMEORIGIN");
 		expect(await page.text()).toContain("You cannot watch recordings here");
 		const { go } = await signedIn([SCOPE]);
+		// A phone's recording is shown as a web page's is.
 		const mobile = await go(`/recordings/${MOBILE}?project=shop&still=1`);
-		const html = await mobile.text();
-		expect(html).toContain("mobile app, which cannot be shown as a page");
-		expect(html).not.toContain("still.js");
+		expect(await mobile.text()).toContain("still.js");
 		const signedOut = await browser()(`/recordings/${KNOWN}?project=shop&still=1`);
 		expect(signedOut.status).toBe(302);
 		expect(signedOut.headers.get("x-frame-options")).toBeNull();

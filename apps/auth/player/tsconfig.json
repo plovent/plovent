@@ -7,6 +7,6 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": []
   },
-  "include": ["*.ts"],
-  "exclude": ["*.test.ts"]
+  "include": ["*.ts", "mobile/**/*.ts"],
+  "exclude": ["*.test.ts", "mobile/**/*.test.ts"]
 }
