@@ -6,7 +6,19 @@
 
 import { AppState, Dimensions, Linking, Platform } from "react-native";
 import type { Host } from "./client.ts";
+import type { ErrorUtilsLike, HermesLike } from "./errors.ts";
 import { optionalModules } from "./optional.ts";
+
+/** React Native's error handler and Hermes's own, on the global object where the app has them. */
+interface NativeGlobals {
+	ErrorUtils?: ErrorUtilsLike;
+	HermesInternal?: HermesLike;
+}
+
+const globalsOf = (scope: NativeGlobals): Pick<Host, "errorUtils" | "hermes"> => ({
+	...(scope.ErrorUtils ? { errorUtils: scope.ErrorUtils } : {}),
+	...(scope.HermesInternal ? { hermes: scope.HermesInternal } : {}),
+});
 
 export function nativeHost(): Host {
 	return {
@@ -17,5 +29,6 @@ export function nativeHost(): Host {
 		dimensions: () => Dimensions.get(Platform.OS === "ios" ? "window" : "screen"),
 		initialUrl: () => Linking.getInitialURL(),
 		modules: optionalModules(),
+		...globalsOf(globalThis as NativeGlobals),
 	};
 }

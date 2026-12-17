@@ -14,6 +14,7 @@ export type {
 	PloventFlagsOptions,
 	PloventOptions,
 } from "./client.ts";
+export type { ErrorCaptureConfig, PloventErrorsOptions } from "./errors.ts";
 export type { StorageKind } from "./storage.ts";
 export {
 	PloventProvider,

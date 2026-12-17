@@ -30,6 +30,13 @@ import {
 	type PostHog,
 	version,
 } from "./core.ts";
+import {
+	type DeviceErrors,
+	deviceErrors,
+	type ErrorUtilsLike,
+	type HermesLike,
+	type PloventErrorsOptions,
+} from "./errors.ts";
 import { type AppStateLike, trackLifecycle } from "./lifecycle.ts";
 import { persistedDelivery } from "./queue.ts";
 import {
@@ -100,6 +107,8 @@ export interface PloventOptions {
 	flushAt?: number;
 	/** How long an event waits for its batch, in milliseconds: 3000 unless set. */
 	flushInterval?: number;
+	/** Errors as `$exception` events, nothing caught as the project says unless set: on unless false. */
+	errors?: false | PloventErrorsOptions;
 	/** Feature flags from `/flags`: on unless false. */
 	flags?: false | PloventFlagsOptions;
 	/** Says on the console what the client does. */
@@ -116,6 +125,10 @@ export interface Host {
 	modules: StoreModules & AppModules;
 	/** A fetch for the core's requests; the global one unless given. */
 	fetch?: typeof fetch;
+	/** React Native's global error handler, where there is one. */
+	errorUtils?: ErrorUtilsLike;
+	/** Hermes's own, where the app runs on it. */
+	hermes?: HermesLike;
 }
 
 export interface Plovent {
@@ -145,6 +158,8 @@ export interface Plovent {
 	flush(): Promise<void>;
 	/** Sends what is queued, within `timeoutMs`, and stops. */
 	shutdown(timeoutMs?: number): Promise<void>;
+	/** Sends an error the app caught as an `$exception`, with properties of its own. */
+	captureException(error: unknown, properties?: Record<string, unknown>): void;
 	/** A flag's value, and `$feature_flag_called` the first time; undefined until loaded. */
 	getFeatureFlag(key: string): FlagValue | undefined;
 	/** Whether a flag is on: any value but false and null; undefined until loaded. */
@@ -170,6 +185,7 @@ export interface Plovent {
 interface Started {
 	core: PostHog;
 	featureFlags: FeatureFlags | undefined;
+	errors: DeviceErrors | undefined;
 	store: DeviceStore;
 	queue: DeviceStore;
 	lifecycle: Disposable | undefined;
@@ -262,6 +278,14 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 			persistedDelivery(queue),
 		);
 		const featureFlags = options.flags === false ? undefined : flags({ ...options.flags });
+		const errors =
+			options.errors === false
+				? undefined
+				: deviceErrors(options.errors ?? {}, {
+						errorUtils: host.errorUtils,
+						hermes: host.hermes,
+						persist: () => queue.persist(),
+					});
 		// What a flag may target of the app, as posthog-react-native sends it.
 		const forFlags = Object.fromEntries(
 			FLAG_APP_PROPERTIES.flatMap((key) =>
@@ -282,7 +306,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 				...(options.optOutByDefault ? { optOutByDefault: true } : {}),
 				...(options.debug ? { debug: true } : {}),
 			},
-			featureFlags ? [analytics, featureFlags] : [analytics],
+			[analytics, ...(featureFlags ? [featureFlags] : []), ...(errors ? [errors] : [])],
 		);
 		core.registerDynamicEventProperties(() => {
 			let size: { width: number; height: number } | undefined;
@@ -332,7 +356,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 		} catch (error) {
 			warn("The app's state could not be followed.", error);
 		}
-		return { core, featureFlags, store, queue, lifecycle };
+		return { core, featureFlags, errors, store, queue, lifecycle };
 	};
 
 	const starting = start().then((value) => {
@@ -397,6 +421,14 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 				await core.shutdown(timeoutMs);
 				await Promise.all([store.persist(), queue.persist()]);
 			}),
+		captureException(error, properties) {
+			// Its time and the stack it was caught on, not those of when it runs.
+			const caught = {
+				at: new Date(),
+				syntheticException: new Error("Plovent syntheticException"),
+			};
+			run(({ errors }) => errors?.captureException(error, properties, caught));
+		},
 		getFeatureFlag: (key) => started?.featureFlags?.getFeatureFlagValue(key),
 		isFeatureEnabled: (key) => started?.featureFlags?.isFeatureEnabled(key),
 		getFeatureFlagPayload: (key) => started?.featureFlags?.getFeatureFlagPayload(key),

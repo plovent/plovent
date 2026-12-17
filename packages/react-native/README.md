@@ -77,6 +77,27 @@ or through the client: `getFeatureFlag(key)`, `isFeatureEnabled(key)`,
 and `reloadFeatureFlags()`. Reading a flag reports it as shown
 (`$feature_flag_called`), once a value, as experiments count exposures.
 
+Errors are sent as `$exception` events. Those nothing caught (React Native's
+global handler) and promises rejected with no handler (on Hermes) are
+captured as the project's error tracking settings say, or always with
+`errors: { capture: true }`, or each as `capture: { uncaughtExceptions,
+unhandledRejections, console }` says; `errors: false` sends none. An error
+the app caught it sends itself:
+
+```ts
+try {
+	await pay(order);
+} catch (error) {
+	plovent.captureException(error, { order: order.id });
+}
+```
+
+An error that ends the app is written to the device first, marked
+`$exception_level: "fatal"`, and sent when the app next starts. On Hermes,
+each frame carries the chunk id its bundle recorded, which the deployment
+resolves through the source map uploaded under it (below) to the app's own
+files, lines and function names.
+
 The client answers at once. What it keeps is read from the device first,
 and what the app asks of it until then waits, in order, each event with the
 time it was captured; `await plovent.ready()` says when it is read.
@@ -105,6 +126,8 @@ time it was captured; `await plovent.ready()` says when it is read.
   release (`$app_version`). `flags: { bootstrap: { featureFlags } }` gives
   values to start from, `flagKeys` and `evaluationContexts` ask for fewer,
   and `flags: false` asks for none.
+- **Errors:** the project's suppression rules leave out what they match,
+  and past ten of one type, one more every ten seconds is sent.
 
 ## Metro
 
@@ -181,7 +204,13 @@ differs: the app's life is captured unless turned off, where
 posthog-react-native captures it only when turned on; each event says
 the runtime's time zone where `expo-localization` is not installed; and
 flags older than five minutes are asked for again when the app comes back,
-where posthog-react-native asks again only when told to.
+where posthog-react-native asks again only when told to; and errors are
+captured as the project's settings say unless set, where
+posthog-react-native captures them only when its options turn them on and
+the project's settings agree. An error ending the app is written to the
+device before React Native's own handler has it, as posthog-react-native
+writes it; native crashes, which posthog-react-native reports through its
+native SDKs, are not captured.
 
 The chunk id is recorded as posthog-react-native's Metro config records it,
 through Expo's `unstable_beforeAssetSerializationPlugins`, under Plovent's own

@@ -21,6 +21,13 @@
   change; `getFeatureFlag`, `isFeatureEnabled`, `getFeatureFlagPayload`, `getFeatureFlags`,
   `onFeatureFlags` and `reloadFeatureFlags` are on the client. Its requests name it in their
   User-Agent, `plovent-react-native/<version>`, which `/flags` reads as a client's.
+- **Errors.** `$exception` events for errors nothing caught (React Native's global handler) and
+  promises rejected with no handler (Hermes's tracker), as the project's error tracking settings
+  say unless `errors.capture` is set, `console.error` where asked, and `captureException(error)`.
+  Each is made by `@plovent/browser`'s coercers and stack parsers, under the project's suppression
+  rules and rate limit; on Hermes its frames say `platform: "hermes"` with the chunk id the bundle
+  recorded. An error that ends the app is marked fatal and written to the device before React
+  Native's handler has it, and sent at the next launch.
 - **Hermes source maps from a release build.** `getPloventExpoConfig` (`@plovent/react-native/metro`)
   is Expo's Metro config with each native release bundle recording its chunk id, Expo's debug
   id, in `_ploventChunkIds`, which a Hermes frame is resolved by. The config plugin

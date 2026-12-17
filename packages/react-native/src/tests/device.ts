@@ -90,6 +90,8 @@ export function fakeDeployment() {
 		online: true,
 		attempts: 0,
 		flags: {} as Record<string, ServedFlag>,
+		/** What `/array/<token>/config` says besides its compression. */
+		config: {} as Record<string, unknown>,
 		userAgents: new Set<string | null>(),
 	};
 	const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -121,7 +123,7 @@ export function fakeDeployment() {
 			});
 		}
 		if (url.pathname.startsWith("/array/")) {
-			return Response.json({ supportedCompression: [] });
+			return Response.json({ supportedCompression: [], ...state.config });
 		}
 		if (url.pathname === "/i/v1/b") {
 			state.attempts++;
@@ -147,5 +149,39 @@ export function fakeHost(overrides: Partial<Host> = {}): Host & {
 		modules: {},
 		...overrides,
 		appState: (overrides.appState as ReturnType<typeof fakeAppState>) ?? fakeAppState(),
+	};
+}
+
+/** React Native's `ErrorUtils`, with the handler it starts with: React Native's own, which ends the app on a fatal error. */
+export function fakeErrorUtils() {
+	const ended: unknown[] = [];
+	let handler: ((error: unknown, isFatal?: boolean) => void) | undefined = (error) =>
+		void ended.push(error);
+	return {
+		ended,
+		getGlobalHandler: () => handler,
+		setGlobalHandler: (next: (error: unknown, isFatal?: boolean) => void) => {
+			handler = next;
+		},
+		/** What React Native does with an error nothing caught. */
+		throw: (error: unknown, isFatal: boolean) => handler?.(error, isFatal),
+	};
+}
+
+/** `HermesInternal`'s promise rejection tracker. */
+export function fakeHermes() {
+	let onUnhandled: ((id: number, error: unknown) => void) | undefined;
+	return {
+		hasPromise: () => true,
+		enablePromiseRejectionTracker: (options: {
+			onUnhandled: (id: number, error: unknown) => void;
+		}) => {
+			onUnhandled = options.onUnhandled;
+		},
+		/** A promise rejected with no handler. */
+		reject: (error: unknown) => onUnhandled?.(1, error),
+		get tracking() {
+			return onUnhandled !== undefined;
+		},
 	};
 }
