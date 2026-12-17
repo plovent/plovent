@@ -43,7 +43,7 @@ fi
 pnpm install --frozen-lockfile --prefer-offline --silent
 # The site-facing packages' dist/: their dependents, apps/site among them, typecheck
 # against its declarations, as a site that installs them does.
-pnpm --filter=@plovent/browser --filter=@plovent/worker --filter=@plovent/vite --filter=@plovent/astro --filter=@plovent/openfeature run build
+pnpm --filter=@plovent/browser --filter=@plovent/cli --filter=@plovent/worker --filter=@plovent/vite --filter=@plovent/astro --filter=@plovent/react-native --filter=@plovent/openfeature run build
 # What they import, a site has: none of the deployment's own packages, nor the Workers' types
 # (scripts/check-packages.ts).
 if [ "$part" != tests ]; then

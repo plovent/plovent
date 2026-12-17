@@ -319,15 +319,20 @@ export function typeProblems(names: readonly (typeof ORDER)[number][] = ORDER): 
 	}
 }
 
+/** The script that builds a package's `dist/`: its own (the browser's bundles, React Native's core), else the repository's. */
+const buildScriptOf = (dir: string): string =>
+	existsSync(join(dir, "scripts", "build.mjs"))
+		? join(dir, "scripts", "build.mjs")
+		: join(ROOT, "scripts", "build-package.mjs");
+
 /** Builds each package's `dist/`, in the order they are published: each needs the declarations of those before it. */
 export function buildPackages(names: readonly (typeof ORDER)[number][] = ORDER): void {
 	for (const name of names) {
 		const dir = packageDir(name);
-		const script =
-			name === "browser"
-				? join(dir, "scripts", "build.mjs")
-				: join(ROOT, "scripts", "build-package.mjs");
-		execFileSync(process.execPath, [script], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
+		execFileSync(process.execPath, [buildScriptOf(dir)], {
+			cwd: dir,
+			stdio: ["ignore", "ignore", "inherit"],
+		});
 	}
 }
 
@@ -360,11 +365,7 @@ export function ensurePackagesBuilt(): void {
 		const newest = Math.max(
 			...sources.map(newestUnder),
 			statSync(join(dir, "package.json")).mtimeMs,
-			statSync(
-				name === "browser"
-					? join(dir, "scripts", "build.mjs")
-					: join(ROOT, "scripts", "build-package.mjs"),
-			).mtimeMs,
+			statSync(buildScriptOf(dir)).mtimeMs,
 		);
 		return newest > built;
 	});

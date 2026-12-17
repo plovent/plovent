@@ -100,7 +100,7 @@
     "react-dom": "catalog:"
   },
   "peerDependencies": {
-    "react": ">=18.0.0"
+    "react": "^19.0.0"
   },
   "ploventOptionalPeers": {
     "@react-native-async-storage/async-storage": "*",
