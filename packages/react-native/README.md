@@ -24,7 +24,7 @@ import { createPlovent } from "@plovent/react-native";
 
 export const plovent = createPlovent({
 	projectToken: "phc_…",
-	apiHost: "https://plovent.example.com",
+	apiHost: "https://plovent.example.com/posthog",
 });
 ```
 

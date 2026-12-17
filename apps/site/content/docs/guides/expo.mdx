@@ -28,7 +28,7 @@ export const plovent = createPlovent({
 });
 ```
 
-The project token (`phc_…`) and your deployment's address are in the app's bundle, as a website's are in its pages; keep them in `.env` as `EXPO_PUBLIC_` variables, or write them in.
+`apiHost` is your deployment's URL with `/posthog`, such as `https://plovent.example.com/posthog`, as for a site. The project token (`phc_…`) and that address are in the app's bundle, as a website's are in its pages; keep them in `.env` as `EXPO_PUBLIC_` variables, or write them in.
 
 It answers at once. What it keeps on the device is read first, and what the app asks of it until then waits, in order, each event with the time it was captured; `await plovent.ready()` says when.
 
@@ -141,7 +141,7 @@ After `expo prebuild`, which EAS Build runs, each release build uploads its map:
 
 The upload needs your deployment and a token that can write to error tracking, seen by the build alone:
 
-- `PLOVENT_HOST`: your deployment's address.
+- `PLOVENT_HOST`: your deployment's URL, without `/posthog`.
 - `PLOVENT_API_TOKEN`: a token with `error_tracking:write` ([tokens](/docs/install#tokens)).
 
 Set them in the build's environment, or in `.env`. Expo puts only `EXPO_PUBLIC_` variables in the bundle, so the token stays out of the app. On EAS Build, make them environment variables of the build's environment, the token as a secret. Without a token nothing is uploaded, and a map that can't be uploaded never fails the build.

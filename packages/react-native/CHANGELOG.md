@@ -11,6 +11,8 @@
   full and keeps its events for later; only a first launch offline is counted on its own. Where it
   says they must be asked, what it said before is taken away, and nothing else on the device is
   touched.
+- **`apiHost` is the deployment's URL with `/posthog`,** as the README and the option's
+  description now say: they gave the bare address, where nothing answers the client.
 
 ## 0.1.0
 

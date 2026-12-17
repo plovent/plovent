@@ -40,7 +40,7 @@ export interface CaptureOptions {
 export interface PloventOptions {
 	/** The project's token, `phc_…`. */
 	projectToken: string;
-	/** The deployment's address, such as `https://plovent.example.com`. */
+	/** The deployment's address with `/posthog`, such as `https://plovent.example.com/posthog`. */
 	apiHost: string;
 	/** Where `/flags` is asked, where it is another address. */
 	flagsHost?: string;
