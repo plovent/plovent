@@ -90,8 +90,8 @@ export function fakeDeployment() {
 		online: true,
 		attempts: 0,
 		flags: {} as Record<string, ServedFlag>,
-		/** What `/array/<token>/config` says besides its compression. */
-		config: {} as Record<string, unknown>,
+		/** What `/array/<token>/config` says besides its compression: a deployment says whether to ask. */
+		config: { consent: { required: false, country: "US" } } as Record<string, unknown>,
 		/** How many times `/array/<token>/config` was asked. */
 		configRequests: 0,
 		userAgents: new Set<string | null>(),

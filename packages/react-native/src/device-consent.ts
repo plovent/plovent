@@ -17,7 +17,9 @@
  *
  * `"auto"` asks the deployment, as a site's client does, whether this
  * person must be asked, by their country (remote config's `consent`);
- * until it says, and where it cannot be reached, as where they must.
+ * until it says, as where they must. Where it said they need not be, the
+ * device keeps that, so a launch that cannot reach it counts in full, its
+ * events kept for later; a first launch that cannot reach it counts alone.
  */
 
 import { ADVERTISING_SUFFIX, type RemoteConfig, remoteConsentOf } from "./core.ts";
@@ -27,6 +29,13 @@ export const answerKeys = (projectToken: string): [string, string] => {
 	const key = `__ph_opt_in_out_${projectToken}`;
 	return [key, `${key}${ADVERTISING_SUFFIX}`];
 };
+
+/**
+ * Where `"auto"` keeps that the deployment said the person need not be
+ * asked (`0`): a store of its own, so that taking it away where they must
+ * be asked touches nothing else the device keeps.
+ */
+export const VERDICT = { store: "consent", key: "required" } as const;
 
 /** The answer as kept: posthog-js's `1` or `0`, and what reads as either. */
 export function answerOf(value: string | null): "granted" | "denied" | undefined {

@@ -14,7 +14,7 @@
 import { createPostHog, version as browserVersion } from "@plovent/browser";
 import { errors as browserErrors, type ErrorsOptions } from "@plovent/browser/errors";
 import { flags } from "@plovent/browser/flags";
-import { fromBrowser, UNKNOWN_CONSENT } from "./consent.ts";
+import { consentSettingOf, fromBrowser, UNKNOWN_CONSENT } from "./consent.ts";
 import type { ErrorCaptureConfig } from "./errors.ts";
 import { facade } from "./facade.ts";
 import type { Plovent, PloventOptions } from "./types.ts";
@@ -67,6 +67,7 @@ export function createPloventWeb(
 	scope: { window?: unknown } = globalThis,
 ): Plovent {
 	if (scope.window === undefined) return inert();
+	const consent = consentSettingOf(options);
 	const warn = (message: string, error?: unknown) => {
 		if (options.debug)
 			console.warn(`[Plovent] ${message}`, ...(error === undefined ? [] : [error]));
@@ -94,7 +95,7 @@ export function createPloventWeb(
 				...(options.flagsHost === undefined ? {} : { flagsHost: options.flagsHost }),
 				...(options.storage === "memory" ? { storage: false as const } : {}),
 				...(options.personProfiles ? { personProfiles: options.personProfiles } : {}),
-				...(options.consent ? { consent: options.consent } : {}),
+				...(consent ? { consent } : {}),
 				...(options.optOutByDefault ? { optOutByDefault: true } : {}),
 				...(options.debug ? { debug: true } : {}),
 				extensions: [...(featureFlags ? [featureFlags] : []), ...(errors ? [errors] : [])],

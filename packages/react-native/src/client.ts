@@ -19,7 +19,7 @@
  */
 
 import { type AppModules, appProperties, type PlatformLike } from "./app.ts";
-import type { PloventConsent } from "./consent.ts";
+import { consentSettingOf, type PloventConsent } from "./consent.ts";
 import {
 	createAnalyticsExtension,
 	createPostHogCore,
@@ -34,6 +34,7 @@ import {
 	answerOf,
 	deploymentConsent,
 	loadRemoteConfig,
+	VERDICT,
 	withoutDevice,
 } from "./device-consent.ts";
 import { deviceErrors, type ErrorUtilsLike, type HermesLike } from "./errors.ts";
@@ -127,7 +128,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 	const refreshAfter =
 		options.flags === false ? 0 : (options.flags?.refreshIntervalMs ?? 5 * 60_000);
 
-	const setting = options.consent;
+	const setting = consentSettingOf(options);
 	const events = options.captureAppLifecycleEvents !== false;
 	const appVersion = typeof app.$app_version === "string" ? app.$app_version : undefined;
 	const appBuild = typeof app.$app_build === "string" ? app.$app_build : undefined;
@@ -152,9 +153,12 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 				read,
 			});
 		// Where the app asks first, the queue is read only once the answer is.
-		const [store, early] = await Promise.all([
+		const [store, early, verdicts] = await Promise.all([
 			DeviceStore.open(backend, storeName(options.projectToken, "state"), { onError }),
 			setting ? undefined : openQueue(true),
+			setting === "auto"
+				? DeviceStore.open(backend, storeName(options.projectToken, VERDICT.store), { onError })
+				: undefined,
 		]);
 
 		// Consent (device-consent.ts): what the person answered, and whether they must.
@@ -172,6 +176,8 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 			);
 			const said = deploymentConsent(remoteConfig);
 			if (said) ({ required, country } = said);
+			// Unheard: as the deployment said last, where it said no one need ask.
+			else if (verdicts?.getItem(VERDICT.key) === "0") required = false;
 		}
 		let mode: "full" | "launch" | "off" =
 			!setting || answer === "granted" || (answer === undefined && required === false)
@@ -181,6 +187,12 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 					: "launch";
 		// Nothing kept before is read, and nothing but the answer written.
 		if (mode !== "full") store.hold(keys, { forget: true });
+		const remember = (must: boolean | undefined) => {
+			if (!verdicts || must === undefined) return;
+			if (must) verdicts.removeItem(VERDICT.key);
+			else verdicts.setItem(VERDICT.key, "0");
+		};
+		if (remoteConfig) remember(required);
 		const queue = early ?? (await openQueue(mode === "full"));
 		if (mode !== "full") queue.hold([]);
 
@@ -237,7 +249,8 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 		featureFlags?.onFeatureFlags(() => {
 			flagsAt = Date.now();
 		});
-		const keep = () => Promise.all([store.persist(), queue.persist()]);
+		const keep = () =>
+			Promise.all([store.persist(), queue.persist(), ...(verdicts ? [verdicts.persist()] : [])]);
 		const capture = (event: string, properties?: Record<string, unknown>) =>
 			core.capture(event, properties);
 
@@ -267,6 +280,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 			// Heard again, where the launch did not wait for it: what to say of asking, not how to count.
 			void core.getRemoteConfig().then((config) => {
 				const said = deploymentConsent(config);
+				if (said) remember(said.required);
 				if (!said || (said.required === required && said.country === country)) return;
 				if (setting === "auto") required = said.required;
 				country = said.country;

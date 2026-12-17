@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Consent is `"auto"` unless set,** as `@plovent/vite`'s and `@plovent/astro`'s is: a person
+  the deployment says must be asked, by their country, is counted a launch at a time until they say
+  yes. `consent: false` leaves consent to the app, as before, and so does `optOutByDefault` where
+  `consent` is unset, since an app that sets it asks the person itself.
+- **A launch that can't reach the deployment counts as it said last.** Where it said the person
+  need not be asked, the device keeps that (a store of its own), so a launch offline counts in
+  full and keeps its events for later; only a first launch offline is counted on its own. Where it
+  says they must be asked, what it said before is taken away, and nothing else on the device is
+  touched.
+
+## 0.1.0
+
 - **The client.** `createPlovent({ projectToken, apiHost })` is `@plovent/browser`'s core, built
   into this package from its source, on a device: events say `$lib: plovent-react-native`, with
   the app's name, id, version and build, the device and its OS (`expo-application`,

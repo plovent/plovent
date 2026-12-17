@@ -63,21 +63,25 @@ export interface PloventOptions {
 	personProfiles?: "identified_only" | "always";
 	/**
 	 * Whether the app asks the person before it keeps anything on their
-	 * device: `"auto"` where the deployment says their country requires it,
-	 * `"required"` everywhere, `"none"` nowhere. Off unless set. Until they
-	 * answer, where they must, each launch is counted under an id held in
-	 * memory for it alone, nothing is written to the device, and events leave
-	 * out the device's model, OS version, locale, time zone and screen. On a
-	 * yes (`optIn()`) what the launch holds is kept, and they are one person
-	 * from then on; on a no (`optOut()`) nothing more is captured, and the
-	 * device keeps the answer alone. `getConsent().ask` says when to ask. On
-	 * the web, the browser client's `consent`, which counts a visitor who has
-	 * not answered without cookies. `optOutByDefault` is not needed with it.
+	 * device: `"auto"`, the default, where the deployment says their country
+	 * requires it; `"required"` everywhere; `"none"` nowhere; `false` leaves
+	 * consent to the app, and so does `optOutByDefault` where this is unset.
+	 * Until they answer, where they must, each launch is counted under an id
+	 * held in memory for it alone, nothing is written to the device, and
+	 * events leave out the device's model, OS version, locale, time zone and
+	 * screen. On a yes (`optIn()`) what the launch holds is kept, and they are
+	 * one person from then on; on a no (`optOut()`) nothing more is captured,
+	 * and the device keeps the answer alone. `getConsent().ask` says when to
+	 * ask. On the web, the browser client's `consent`, which counts a visitor
+	 * who has not answered without cookies.
 	 */
-	consent?: ConsentSetting;
+	consent?: ConsentSetting | false;
 	/** How long `consent: "auto"` waits at launch to hear whether to ask: 3 seconds unless set. */
 	consentTimeoutMs?: number;
-	/** Captures nothing until `optIn()`. Not needed with `consent`, which overrides it. */
+	/**
+	 * Captures nothing until `optIn()`, the app asking the person itself:
+	 * `consent` is then off unless set, and where it is set, overrides it.
+	 */
 	optOutByDefault?: boolean;
 	/** Events a batch: 20 unless set, at most 100. */
 	flushAt?: number;

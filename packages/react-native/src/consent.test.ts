@@ -16,6 +16,7 @@ const OPTIONS = { projectToken: "phc_test", apiHost: "https://plovent.example.co
 const STATE = storeName("phc_test", "state");
 const QUEUE = storeName("phc_test", "queue");
 const ANSWER = "__ph_opt_in_out_phc_test";
+const VERDICTS = storeName("phc_test", "consent");
 
 const modules = {
 	application: {
@@ -42,16 +43,15 @@ const settle = async (client: Plovent) => {
 	await client.flush();
 };
 
-/** A deployment and a device's files, and a launch of the app on them. */
+/** A deployment, which places the person in Germany, and a device's files, and a launch of the app on them. */
 const device = () => {
 	const deployment = fakeDeployment();
+	deployment.state.config = { consent: { required: true, country: "DE" } };
 	const fileSystem = fakeFileSystem();
+	const host = () => fakeHost({ fetch: deployment.fetch, modules: { ...modules, fileSystem } });
 	const launch = (options: Partial<Parameters<typeof createPloventWith>[0]> = {}) =>
-		createPloventWith(
-			{ ...OPTIONS, consent: "required", ...options },
-			fakeHost({ fetch: deployment.fetch, modules: { ...modules, fileSystem } }),
-		);
-	return { deployment, files: fileSystem.files, launch };
+		createPloventWith({ ...OPTIONS, consent: "required", ...options }, host());
+	return { deployment, files: fileSystem.files, launch, host };
 };
 
 const named = (deployment: ReturnType<typeof fakeDeployment>) =>
@@ -74,10 +74,11 @@ describe("consent on a device", () => {
 		);
 		first.capture("Browsed", { shelf: "new" });
 		await settle(first);
+		await expect.poll(() => first.getConsent().country).toBe("DE");
 		expect(first.getConsent()).toEqual({
 			choice: "pending",
 			required: true,
-			country: undefined,
+			country: "DE",
 			ask: true,
 			mode: "launch",
 		});
@@ -123,12 +124,14 @@ describe("consent on a device", () => {
 		first.onConsent((consent) => heard.push(consent));
 		first.capture("Before");
 		await first.ready();
+		await expect.poll(() => first.getConsent().country).toBe("DE");
 		const id = first.distinctId;
 		first.optIn();
 		first.capture("After");
 		await first.flush();
 		expect(heard).toEqual([
-			{ choice: "granted", required: true, country: undefined, ask: false, mode: "full" },
+			{ choice: "pending", required: true, country: "DE", ask: true, mode: "launch" },
+			{ choice: "granted", required: true, country: "DE", ask: false, mode: "full" },
 		]);
 		expect(first.getConsent().mode).toBe("full");
 		expect(named(deployment)).toEqual([
@@ -204,8 +207,9 @@ describe("consent on a device", () => {
 
 	it("reads nothing kept before the app asked, and leaves it be", async () => {
 		const { deployment, files, launch } = device();
+		// An earlier version of the app, which left consent to itself.
 		const before = createPloventWith(
-			{ ...OPTIONS, captureAppLifecycleEvents: false },
+			{ ...OPTIONS, consent: false, captureAppLifecycleEvents: false },
 			fakeHost({
 				fetch: deployment.fetch,
 				modules: {
@@ -283,6 +287,66 @@ describe("consent on a device", () => {
 		expect([...files.keys()]).toEqual([]);
 	});
 
+	it("asks as `auto` unless set, and leaves consent to the app beside `optOutByDefault`", async () => {
+		const strict = device();
+		const unset = createPloventWith(
+			{ ...OPTIONS, captureAppLifecycleEvents: false },
+			strict.host(),
+		);
+		await settle(unset);
+		expect(unset.getConsent()).toMatchObject({ required: true, country: "DE", mode: "launch" });
+		await unset.shutdown();
+		expect([...strict.files.keys()]).toEqual([]);
+
+		const own = device();
+		const optedOut = createPloventWith(
+			{ ...OPTIONS, optOutByDefault: true, captureAppLifecycleEvents: false },
+			own.host(),
+		);
+		optedOut.capture("Hidden");
+		await settle(optedOut);
+		expect(optedOut.getConsent()).toMatchObject({ choice: "denied", required: false, mode: "off" });
+		optedOut.optIn();
+		optedOut.capture("Shown");
+		await optedOut.shutdown();
+		expect(named(own.deployment)).toEqual(["Shown"]);
+	});
+
+	it("with `auto`, counts a launch that cannot reach the deployment as it said last", async () => {
+		const { deployment, files, launch } = device();
+		deployment.state.config = { consent: { required: false, country: "US" } };
+		const heard = launch({ consent: "auto", captureAppLifecycleEvents: false });
+		await settle(heard);
+		const id = heard.distinctId;
+		await heard.shutdown();
+		expect(JSON.parse(files.get(VERDICTS) ?? "{}")).toEqual({ required: "0" });
+
+		deployment.state.online = false;
+		const offline = launch({
+			consent: "auto",
+			consentTimeoutMs: 50,
+			captureAppLifecycleEvents: false,
+		});
+		offline.capture("Offline");
+		await offline.ready();
+		expect(offline.getConsent()).toMatchObject({ required: false, ask: false, mode: "full" });
+		expect(offline.distinctId).toBe(id);
+		await offline.shutdown(50);
+
+		// Placed where they must be asked now: the next launch counts alone, until a yes.
+		deployment.state.online = true;
+		deployment.state.config = { consent: { required: true, country: "DE" } };
+		const strict = launch({ consent: "auto", captureAppLifecycleEvents: false });
+		await settle(strict);
+		expect(strict.getConsent()).toMatchObject({ required: true, ask: true, mode: "launch" });
+		// What the offline launch kept is neither read nor sent, nor taken away.
+		expect(named(deployment)).toEqual([]);
+		const kept = files.get(STATE);
+		await strict.shutdown();
+		expect(JSON.parse(files.get(VERDICTS) ?? "{}")).toEqual({});
+		expect(files.get(STATE)).toBe(kept);
+	});
+
 	it("with `none`, counts in full and keeps the answer to a no", async () => {
 		const { deployment, files, launch } = device();
 		const client = launch({ consent: "none", captureAppLifecycleEvents: false });
@@ -296,9 +360,9 @@ describe("consent on a device", () => {
 		expect(named(deployment)).toEqual(["Browsed"]);
 	});
 
-	it("says nothing of consent without it, but the answer", async () => {
+	it("says nothing of consent with it off, but the answer", async () => {
 		const client = createPloventWith(
-			{ ...OPTIONS, captureAppLifecycleEvents: false },
+			{ ...OPTIONS, consent: false, captureAppLifecycleEvents: false },
 			fakeHost({ fetch: fakeDeployment().fetch, modules: { fileSystem: fakeFileSystem() } }),
 		);
 		expect(client.getConsent()).toMatchObject({ choice: "pending", mode: "waiting" });

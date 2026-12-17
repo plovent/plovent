@@ -99,6 +99,10 @@ describe("the client", () => {
 		const deployment = fakeDeployment();
 		const fileSystem = fakeFileSystem();
 		const host = () => fakeHost({ fetch: deployment.fetch, modules: { fileSystem } });
+		// Heard once that no one need be asked, which a launch offline goes by.
+		const heard = createPloventWith({ ...OPTIONS, captureAppLifecycleEvents: false }, host());
+		await settle(heard);
+		await heard.shutdown();
 		deployment.state.online = false;
 		const first = createPloventWith({ ...OPTIONS, captureAppLifecycleEvents: false }, host());
 		first.capture("Offline one");
@@ -132,7 +136,8 @@ describe("the client", () => {
 		second.optIn();
 		second.capture("Shown");
 		await second.flush();
-		expect(deployment.events.map((event) => event.event)).toEqual(["Shown"]);
+		// The yes recorded, as with consent it is.
+		expect(deployment.events.map((event) => event.event)).toEqual(["$opt_in", "Shown"]);
 	});
 
 	it("captures the app's life: installed, opened, backgrounded and back, then updated", async () => {

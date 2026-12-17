@@ -10,6 +10,20 @@ import type { ConsentStatus } from "./core.ts";
 /** Whether the app asks first: where the deployment says by country, everywhere, or nowhere. */
 export type ConsentSetting = "auto" | "required" | "none";
 
+/**
+ * The consent a client handles, from its options: `"auto"` unless set, as
+ * `@plovent/vite`'s and `@plovent/astro`'s; none where `consent` is `false`,
+ * or unset beside `optOutByDefault`, whose app asks the person itself.
+ */
+export function consentSettingOf(options: {
+	consent?: ConsentSetting | false | undefined;
+	optOutByDefault?: boolean | undefined;
+}): ConsentSetting | undefined {
+	if (options.consent === false) return undefined;
+	if (options.consent === undefined && options.optOutByDefault) return undefined;
+	return options.consent ?? "auto";
+}
+
 /** The person's consent, as the client sees it now. */
 export interface PloventConsent {
 	/** Their answer: `granted`, `denied`, or `pending` while they have given none. */

@@ -59,6 +59,10 @@
  *   - The app's life (`captureAppLifecycleEvents`), feature flags and error
  *     autocapture are off, or each client's first events would be its own
  *     and not the contract's. Explicit captures use the same transport.
+ *   - @plovent/react-native's consent is off (`consent: false`), as
+ *     posthog-react-native has none: PostHog's mock says nothing of it, and
+ *     under the default, `"auto"`, a launch that does not hear counts alone,
+ *     away from the kept identity above.
  *   - Each client sends to its own path prefix, /g/<n>, and anything that
  *     arrives after it was discarded is dropped, as in ../chrome/adapter.js.
  *   - Init parameters a client has no way to express are refused with a 400
@@ -284,6 +288,7 @@ const clients = {
                 projectToken: apiKey,
                 apiHost: host,
                 storage: 'async-storage',
+                consent: false,
                 captureAppLifecycleEvents: false,
                 flags: false,
                 errors: false,

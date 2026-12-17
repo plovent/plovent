@@ -156,19 +156,7 @@ pnpm exec plovent-cli hermes upload --directory dist \
 
 ## Consent
 
-Where the law asks for consent before an app keeps an id on the device, set `consent`, and the client asks first:
-
-```ts title="plovent.ts"
-import { createPlovent } from "@plovent/react-native";
-
-export const plovent = createPlovent({
-	projectToken: process.env.EXPO_PUBLIC_PLOVENT_TOKEN ?? "",
-	apiHost: process.env.EXPO_PUBLIC_PLOVENT_HOST ?? "",
-	consent: "auto",
-});
-```
-
-With `"auto"`, the people to ask are those your deployment says must be asked, by their country, as on a website. `"required"` asks everyone, and `"none"` no one.
+Where the law asks for consent before an app keeps an id on the device, the client asks first. By default (`consent: "auto"`), the people to ask are those your deployment says must be asked, by their country, as on a website. `consent: "required"` asks everyone, `"none"` no one, and `false` leaves consent to your app.
 
 Until a person who must be asked says yes:
 
@@ -198,8 +186,8 @@ export function ConsentPrompt() {
 
 On a yes, what the launch holds is kept, its id among it, so the launch's events and every one after are the same person's. On a no, nothing more is captured, and the device keeps the answer alone. Either way the answer is kept, so the person isn't asked again; `getConsent()` reads it, with `required`, their `country` and how they're counted (`mode`: `full`, `launch` or `off`).
 
-- **A launch with no answer waits to hear** from your deployment whether to ask, three seconds at most (`consentTimeoutMs`); what the app captures meanwhile waits with it. Where the deployment can't be reached, the launch is counted on its own.
-- **Without `consent`**, the client keeps its id from the first launch, as posthog-react-native does: `optOut()` stops capture, and `optOutByDefault: true` captures nothing until `optIn()`.
+- **A launch with no answer waits to hear** from your deployment whether to ask, three seconds at most (`consentTimeoutMs`); what the app captures meanwhile waits with it. Where the deployment can't be reached, the launch goes by what it said last: someone it said need not be asked is counted in full, and their events are kept until the app is back online. A first launch that can't reach it is counted on its own.
+- **With `consent: false`**, the client keeps its id from the first launch, as posthog-react-native does: `optOut()` stops capture, and `optOutByDefault: true` captures nothing until `optIn()`. Setting `optOutByDefault` alone turns `consent` off too, since an app that sets it asks the person itself.
 - **Apple's App Review Guidelines** (5.1.1(ii)) ask an app that collects usage data to get the person's consent, even where the data is anonymous. If you read that as asking everyone, use `consent: "required"`.
 
 ## The App Store

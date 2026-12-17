@@ -216,6 +216,10 @@ async function deployment() {
 		sink,
 		meter: new NoopMeter(),
 		clock: { now: () => Date.now() },
+		// Where Cloudflare placed the device, as edge-self's deps say for each request: the US,
+		// where no one need be asked, so the client's default consent (`"auto"`) counts in full.
+		// Remote config reads it from the request (`cf-ipcountry`, below).
+		geo: { country: "US", region: null, city: null },
 		dedupe,
 		exceptions: exceptionProcessor({
 			issues: () => issues,
@@ -229,6 +233,8 @@ async function deployment() {
 		const path = new URL(request.url).pathname;
 		if (path.startsWith("/posthog/")) {
 			userAgents.push(request.headers.get("user-agent") ?? "");
+			// What Cloudflare adds: the device's country, the same as `geo`'s.
+			request.headers.set("cf-ipcountry", "US");
 			return handleRequest(request, { deps, flags: () => port });
 		}
 		const response = await handleApi(

@@ -1,6 +1,6 @@
 # @plovent/cli
 
-## Unreleased
+## 0.1.0
 
 - **First release.** `plovent-cli hermes upload` sends a React Native app's composed Hermes
   source maps, every one under `--directory` (as `expo export` and `eas update` leave them) or
