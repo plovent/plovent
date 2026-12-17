@@ -3,6 +3,7 @@
  * web (index.ts, index.web.ts).
  */
 
+import type { ConsentSetting, PloventConsent } from "./consent.ts";
 import type { PloventErrorsOptions } from "./errors.ts";
 import type { StorageKind } from "./storage.ts";
 
@@ -60,7 +61,23 @@ export interface PloventOptions {
 		| ((found: Readonly<Record<string, unknown>>) => Record<string, unknown>);
 	/** posthog-js's `person_profiles`: `"identified_only"` (the default) or `"always"`. */
 	personProfiles?: "identified_only" | "always";
-	/** Captures nothing until `optIn()`. */
+	/**
+	 * Whether the app asks the person before it keeps anything on their
+	 * device: `"auto"` where the deployment says their country requires it,
+	 * `"required"` everywhere, `"none"` nowhere. Off unless set. Until they
+	 * answer, where they must, each launch is counted under an id held in
+	 * memory for it alone, nothing is written to the device, and events leave
+	 * out the device's model, OS version, locale, time zone and screen. On a
+	 * yes (`optIn()`) what the launch holds is kept, and they are one person
+	 * from then on; on a no (`optOut()`) nothing more is captured, and the
+	 * device keeps the answer alone. `getConsent().ask` says when to ask. On
+	 * the web, the browser client's `consent`, which counts a visitor who has
+	 * not answered without cookies. `optOutByDefault` is not needed with it.
+	 */
+	consent?: ConsentSetting;
+	/** How long `consent: "auto"` waits at launch to hear whether to ask: 3 seconds unless set. */
+	consentTimeoutMs?: number;
+	/** Captures nothing until `optIn()`. Not needed with `consent`, which overrides it. */
 	optOutByDefault?: boolean;
 	/** Events a batch: 20 unless set, at most 100. */
 	flushAt?: number;
@@ -91,12 +108,22 @@ export interface Plovent {
 	group(type: string, key: string, properties?: Record<string, unknown>): Promise<void>;
 	/** Forgets the person: a new anonymous one from here, with a new session. */
 	reset(): void;
-	/** Captures again after an opt-out, and from the start where opted out by default. */
+	/**
+	 * The person says yes: captures again after an opt-out, and from the start
+	 * where opted out by default. With `consent`, what the launch holds is kept.
+	 */
 	optIn(): void;
-	/** Captures nothing more, and keeps the answer. */
+	/**
+	 * The person says no: captures nothing more, and keeps the answer. With
+	 * `consent`, the device keeps the answer alone.
+	 */
 	optOut(): void;
 	/** Whether the person opted out; false until `ready()`. */
 	hasOptedOut(): boolean;
+	/** The person's consent now: their answer, whether to ask them, how they are counted. */
+	getConsent(): PloventConsent;
+	/** Hears each change of `getConsent()`, from when the client is ready. */
+	onConsent(listener: (consent: PloventConsent) => void): () => void;
 	/** Sends what is queued. */
 	flush(): Promise<void>;
 	/** Sends what is queued, within `timeoutMs`, and stops. */

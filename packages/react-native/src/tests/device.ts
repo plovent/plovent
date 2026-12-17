@@ -92,6 +92,8 @@ export function fakeDeployment() {
 		flags: {} as Record<string, ServedFlag>,
 		/** What `/array/<token>/config` says besides its compression. */
 		config: {} as Record<string, unknown>,
+		/** How many times `/array/<token>/config` was asked. */
+		configRequests: 0,
 		userAgents: new Set<string | null>(),
 	};
 	const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -123,6 +125,7 @@ export function fakeDeployment() {
 			});
 		}
 		if (url.pathname.startsWith("/array/")) {
+			state.configRequests++;
 			return Response.json({ supportedCompression: [], ...state.config });
 		}
 		if (url.pathname === "/i/v1/b") {

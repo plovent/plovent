@@ -156,20 +156,91 @@ pnpm exec plovent-cli hermes upload --directory dist \
 
 ## Consent
 
-Where the law asks for consent before an app keeps an id on the device, start with nothing captured and ask:
+Where the law asks for consent before an app keeps an id on the device, set `consent`, and the client asks first:
 
-```ts
+```ts title="plovent.ts"
+import { createPlovent } from "@plovent/react-native";
+
 export const plovent = createPlovent({
 	projectToken: process.env.EXPO_PUBLIC_PLOVENT_TOKEN ?? "",
 	apiHost: process.env.EXPO_PUBLIC_PLOVENT_HOST ?? "",
-	optOutByDefault: true,
+	consent: "auto",
 });
-
-// Once the person agrees:
-plovent.optIn();
 ```
 
-`optOut()` stops capture and keeps the answer on the device; `hasOptedOut()` reads it.
+With `"auto"`, the people to ask are those your deployment says must be asked, by their country, as on a website. `"required"` asks everyone, and `"none"` no one.
+
+Until a person who must be asked says yes:
+
+- **Each launch is counted on its own.** The client makes an id for the launch and holds it in memory, and writes nothing to the device. Every launch looks like someone new, so you count sessions, not people.
+- **Events leave out what the app reads of the device:** its model, OS version, locale, time zone and screen size. They keep the app's name, version and build, and the OS's name.
+- **Installs and updates wait for the yes.** With nothing kept, a launch can't tell an install from a return.
+
+`useConsent()` says when to ask; the app asks with a screen of its own:
+
+```tsx title="components/consent-prompt.tsx"
+import { useConsent, usePlovent } from "@plovent/react-native";
+import { Button, Text, View } from "react-native";
+
+export function ConsentPrompt() {
+	const plovent = usePlovent();
+	const { ask } = useConsent();
+	if (!ask) return null;
+	return (
+		<View>
+			<Text>May we measure how you use the app, to make it better?</Text>
+			<Button title="Allow" onPress={() => plovent.optIn()} />
+			<Button title="No thanks" onPress={() => plovent.optOut()} />
+		</View>
+	);
+}
+```
+
+On a yes, what the launch holds is kept, its id among it, so the launch's events and every one after are the same person's. On a no, nothing more is captured, and the device keeps the answer alone. Either way the answer is kept, so the person isn't asked again; `getConsent()` reads it, with `required`, their `country` and how they're counted (`mode`: `full`, `launch` or `off`).
+
+- **A launch with no answer waits to hear** from your deployment whether to ask, three seconds at most (`consentTimeoutMs`); what the app captures meanwhile waits with it. Where the deployment can't be reached, the launch is counted on its own.
+- **Without `consent`**, the client keeps its id from the first launch, as posthog-react-native does: `optOut()` stops capture, and `optOutByDefault: true` captures nothing until `optIn()`.
+- **Apple's App Review Guidelines** (5.1.1(ii)) ask an app that collects usage data to get the person's consent, even where the data is anonymous. If you read that as asking everyone, use `consent: "required"`.
+
+## The App Store
+
+- **No tracking prompt.** Apple's App Tracking Transparency covers data linked with other companies' data for advertising, or shared with data brokers. Events go to your own deployment, and nowhere else, so the app doesn't call it or need `NSUserTrackingUsageDescription`. The id the client keeps is random, never derived from the device.
+- **The privacy manifest.** The package is JavaScript, in the app's own bundle, so it brings no manifest of its own. The Expo modules it uses each ship one for the APIs they call, and Expo's build merges those. What the app collects is for the app's own manifest to say, under `ios.privacyManifests` in `app.json`:
+
+```json title="app.json"
+{
+	"expo": {
+		"ios": {
+			"privacyManifests": {
+				"NSPrivacyCollectedDataTypes": [
+					{
+						"NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeProductInteraction",
+						"NSPrivacyCollectedDataTypeLinked": true,
+						"NSPrivacyCollectedDataTypeTracking": false,
+						"NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAnalytics"]
+					},
+					{
+						"NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
+						"NSPrivacyCollectedDataTypeLinked": true,
+						"NSPrivacyCollectedDataTypeTracking": false,
+						"NSPrivacyCollectedDataTypePurposes": [
+							"NSPrivacyCollectedDataTypePurposeAppFunctionality"
+						]
+					}
+				]
+			}
+		}
+	}
+}
+```
+
+- **The App Privacy answers** in App Store Connect, for what the client sends, none of it used for tracking:
+  - Identifiers: Device ID, for the id the client keeps, and User ID once the app calls `identify`.
+  - Usage Data: Product Interaction, for screens and the app's launches, and Other Usage Data for events of your own.
+  - Diagnostics: Crash Data, and Other Diagnostic Data for errors the app catches.
+  - Location: Coarse Location, as the deployment places each event by its address.
+
+  Data is linked to the person once the app identifies them, and `identify` joins their earlier events to them, so answer that it is linked. Add whatever else your own events carry. These are a starting point, not legal advice: the answers are yours.
 
 ## On the web
 

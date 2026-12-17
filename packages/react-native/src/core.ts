@@ -24,11 +24,17 @@ export type {
 } from "@plovent/browser/src/types.ts";
 export { createAnalyticsExtension } from "@plovent/browser/src/analytics-buffer.ts";
 export { createAnalyticsDelivery } from "@plovent/browser/src/analytics-delivery.ts";
+export {
+	ADVERTISING_SUFFIX,
+	type ConsentStatus,
+	remoteConsentOf,
+} from "@plovent/browser/src/consent.ts";
 export type {
 	Client,
 	DeepReadonly,
 	RemoteConfigResult,
 } from "@plovent/browser/src/common/index.ts";
+export type { RemoteConfig } from "@plovent/browser/src/common/remote-config.ts";
 export { BucketedRateLimiter } from "@plovent/browser/src/common/bucketed-rate-limiter.ts";
 export {
 	ErrorCoercer,

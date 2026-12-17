@@ -3,8 +3,9 @@
  * which captures the pages it is shown, their leaves and what a browser
  * says, keeps what it keeps in the browser's cookie and local storage, and
  * sends its events as `plovent-browser`, as it does on any site, with its
- * flags and errors. It answers as the device's client does (facade.ts), so
- * an app's code is the same on both.
+ * flags and errors, and its consent: with `consent`, a visitor who has not
+ * answered is counted without cookies, as on any site. It answers as the
+ * device's client does (facade.ts), so an app's code is the same on both.
  *
  * Where there is no window, as when Expo renders the app's pages ahead of
  * time or a test runs in Node, it is a client that sends nothing.
@@ -13,6 +14,7 @@
 import { createPostHog, version as browserVersion } from "@plovent/browser";
 import { errors as browserErrors, type ErrorsOptions } from "@plovent/browser/errors";
 import { flags } from "@plovent/browser/flags";
+import { fromBrowser, UNKNOWN_CONSENT } from "./consent.ts";
 import type { ErrorCaptureConfig } from "./errors.ts";
 import { facade } from "./facade.ts";
 import type { Plovent, PloventOptions } from "./types.ts";
@@ -42,6 +44,8 @@ const inert = (): Plovent => ({
 	optIn: () => {},
 	optOut: () => {},
 	hasOptedOut: () => false,
+	getConsent: () => UNKNOWN_CONSENT,
+	onConsent: () => () => {},
 	flush: async () => {},
 	shutdown: async () => {},
 	captureException: () => {},
@@ -90,6 +94,7 @@ export function createPloventWeb(
 				...(options.flagsHost === undefined ? {} : { flagsHost: options.flagsHost }),
 				...(options.storage === "memory" ? { storage: false as const } : {}),
 				...(options.personProfiles ? { personProfiles: options.personProfiles } : {}),
+				...(options.consent ? { consent: options.consent } : {}),
 				...(options.optOutByDefault ? { optOutByDefault: true } : {}),
 				...(options.debug ? { debug: true } : {}),
 				extensions: [...(featureFlags ? [featureFlags] : []), ...(errors ? [errors] : [])],
@@ -108,6 +113,10 @@ export function createPloventWeb(
 				setScreen: (name) => {
 					screenName = name;
 				},
+				optIn: () => core.optIn(),
+				optOut: () => core.optOut(),
+				consent: () => fromBrowser(core.getConsent()),
+				onConsent: (listener) => core.onConsent((status) => listener(fromBrowser(status))),
 			};
 		},
 		{ library: LIBRARY, capturesPages: true, warn },

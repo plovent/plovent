@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 /**
  * The provider and hooks: the client given to the app's components, Expo
- * Router's screens captured as the path changes, and flags read again as
- * they change.
+ * Router's screens captured as the path changes, and flags and consent
+ * read again as they change.
  */
 
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FlagValue, JsonType, Plovent } from "./client.ts";
+import { type PloventConsent, UNKNOWN_CONSENT } from "./consent.ts";
 import {
 	PloventProvider,
+	useConsent,
 	useFeatureFlag,
 	useFeatureFlagEnabled,
 	useFeatureFlagPayload,
@@ -138,5 +140,51 @@ describe("the flag hooks", () => {
 		unmount = undefined;
 		expect(listeners.size).toBe(0);
 		expect(read.every((key) => key === "checkout")).toBe(true);
+	});
+});
+
+describe("useConsent", () => {
+	it("reads the consent, again once the client is ready and each time it changes", async () => {
+		let consent: PloventConsent = UNKNOWN_CONSENT;
+		const listeners = new Set<(next: PloventConsent) => void>();
+		let ready: () => void = () => {};
+		const client = {
+			ready: () => new Promise<void>((resolve) => (ready = resolve)),
+			getConsent: () => consent,
+			onConsent(listener: (next: PloventConsent) => void) {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+			capturesPages: false,
+		} as unknown as Plovent;
+		const seen: PloventConsent[] = [];
+		const Reads = () => {
+			seen.push(useConsent());
+			return null;
+		};
+		render(
+			<PloventProvider client={client} screens={false}>
+				<Reads />
+			</PloventProvider>,
+		);
+		expect(seen.at(-1)).toEqual(UNKNOWN_CONSENT);
+		const asking: PloventConsent = {
+			choice: "pending",
+			required: true,
+			country: "DE",
+			ask: true,
+			mode: "launch",
+		};
+		consent = asking;
+		await act(async () => ready());
+		expect(seen.at(-1)).toEqual(asking);
+		const granted: PloventConsent = { ...asking, choice: "granted", ask: false, mode: "full" };
+		act(() => {
+			for (const listener of listeners) listener(granted);
+		});
+		expect(seen.at(-1)).toEqual(granted);
+		act(() => unmount?.());
+		unmount = undefined;
+		expect(listeners.size).toBe(0);
 	});
 });

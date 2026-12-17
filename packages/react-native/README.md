@@ -118,6 +118,20 @@ time it was captured; `await plovent.ready()` says when it is read.
   have), else AsyncStorage, else memory, where nothing outlives the app;
   `storage` chooses one. Events not yet sent are kept too, and sent when the
   app next starts; the app going to the background sends what is queued.
+- **Consent:** with `consent`, the app asks before it keeps anything on the
+  device: `"auto"` asks those the deployment says must be asked, by their
+  country, `"required"` everyone, `"none"` no one. Until a person who must
+  be asked says yes, each launch is counted under an id made for it and
+  held in memory, nothing is written to the device, events leave out the
+  device's model, OS version, locale, time zone and screen size, and
+  installs and updates wait for the yes. `useConsent()` (and
+  `getConsent()`, `onConsent()`) says when to `ask`; on `optIn()` what the
+  launch holds is kept, its id among it, and on `optOut()` nothing more is
+  captured and the device keeps the answer alone. A launch with no answer
+  waits up to three seconds (`consentTimeoutMs`) to hear from the
+  deployment, and is counted on its own where it can't. A device can't be
+  counted by the web's daily hash, which every install's identical user
+  agent would make one person of everyone behind an address.
 - **Flags:** asked for at launch, on `identify` and `reset`, and when the
   app comes back to flags older than `flags.refreshIntervalMs` (5 minutes);
   the last ones are kept, so an app launched offline starts from them.

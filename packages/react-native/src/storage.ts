@@ -11,6 +11,11 @@
  * which Expo apps have, and which the system never clears), else
  * AsyncStorage (`@react-native-async-storage/async-storage`), else memory,
  * where nothing outlives the app's process.
+ *
+ * A store can be held (`hold`), where the person has not agreed to the app
+ * keeping anything on their device: it is served from memory as before, but
+ * only the keys it is held to are written, their answer, until it is let go
+ * (`release`).
  */
 
 import type { StorageLike } from "./core.ts";
@@ -133,6 +138,8 @@ export class DeviceStore implements StorageLike {
 	private _timer: ReturnType<typeof setTimeout> | undefined;
 	private _writing: Promise<void> = Promise.resolve();
 	private _changed = false;
+	/** While held, the only keys written. */
+	private _held: ReadonlySet<string> | undefined;
 
 	private constructor(
 		private readonly _backend: StoreBackend,
@@ -143,11 +150,14 @@ export class DeviceStore implements StorageLike {
 		this.kind = _backend.kind;
 	}
 
-	/** Reads the store; one that cannot be read or parsed starts empty, and says so. */
+	/**
+	 * Reads the store; one that cannot be read or parsed starts empty, and
+	 * says so. With `read: false`, it starts empty without reading.
+	 */
 	static async open(
 		backend: StoreBackend,
 		name: string,
-		options: { interval?: number; onError?: (error: unknown) => void } = {},
+		options: { interval?: number; onError?: (error: unknown) => void; read?: boolean } = {},
 	): Promise<DeviceStore> {
 		const store = new DeviceStore(
 			backend,
@@ -155,6 +165,7 @@ export class DeviceStore implements StorageLike {
 			options.interval ?? 100,
 			options.onError ?? (() => {}),
 		);
+		if (options.read === false) return store;
 		try {
 			const contents = await backend.read(name);
 			if (contents !== null) {
@@ -178,17 +189,46 @@ export class DeviceStore implements StorageLike {
 
 	setItem(key: string, value: string): void {
 		this._values.set(key, value);
-		this._schedule();
+		this._schedule(key);
 	}
 
 	removeItem(key: string): void {
-		if (this._values.delete(key)) this._schedule();
+		if (this._values.delete(key)) this._schedule(key);
 	}
 
 	/** Keeps the value a function gives, read when the store is next written. */
 	setLater(key: string, value: () => string | null): void {
 		this._values.set(key, value);
-		this._schedule();
+		this._schedule(key);
+	}
+
+	/**
+	 * From here on, writes only `keys`, and only when one of them changes: the
+	 * rest stays in memory. `forget` drops the rest from memory too, unwritten;
+	 * `erase` writes the store once now with only `keys`, which takes the rest
+	 * off the device.
+	 */
+	hold(keys: readonly string[], options: { forget?: boolean; erase?: boolean } = {}): void {
+		const held = new Set(keys);
+		this._held = held;
+		if (options.forget) {
+			// A map goes on past a key deleted as it is read.
+			for (const key of this._values.keys()) if (!held.has(key)) this._values.delete(key);
+		}
+		if (options.erase) this._schedule();
+	}
+
+	/** Whether the store is held (`hold`). */
+	get held(): boolean {
+		return this._held !== undefined;
+	}
+
+	/** Writes all of it again, and at once. */
+	release(): Promise<void> {
+		if (this._held === undefined) return this._writing;
+		this._held = undefined;
+		this._changed = true;
+		return this.persist();
 	}
 
 	/** Writes what changed now, after any write under way. */
@@ -204,6 +244,7 @@ export class DeviceStore implements StorageLike {
 		this._changed = false;
 		const contents: Record<string, string> = {};
 		for (const key of this._values.keys()) {
+			if (this._held && !this._held.has(key)) continue;
 			const value = this.getItem(key);
 			if (value !== null) contents[key] = value;
 		}
@@ -214,7 +255,9 @@ export class DeviceStore implements StorageLike {
 		return this._writing;
 	}
 
-	private _schedule(): void {
+	/** Marks the store to be written, unless held and `key` is not one it writes. */
+	private _schedule(key?: string): void {
+		if (key !== undefined && this._held && !this._held.has(key)) return;
 		this._changed = true;
 		if (this._timer !== undefined || this.kind === "memory") return;
 		this._timer = setTimeout(() => {

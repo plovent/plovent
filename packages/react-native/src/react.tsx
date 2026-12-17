@@ -2,13 +2,16 @@
  * The client in React: `PloventProvider` gives it to the app's components,
  * `usePlovent()` takes it, and `useFeatureFlag(key)`,
  * `useFeatureFlagEnabled(key)` and `useFeatureFlagPayload(key)` read a flag
- * and render again when the flags change, as posthog-react-native's hooks do. In an app routed by Expo Router, the provider
+ * and render again when the flags change, as posthog-react-native's hooks do,
+ * and `useConsent()` reads the person's consent, to ask them where the app
+ * must (`ask`), and renders again when it changes. In an app routed by Expo Router, the provider
  * also captures each screen the app shows, as `$screen` named by its path
  * (`usePathname()`, route groups left out), as PostHog's Expo Router
  * guide has the app do by hand; `screens={false}` leaves that to the app.
  */
 
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import type { PloventConsent } from "./consent.ts";
 import type { FlagValue, JsonType, Plovent } from "./types.ts";
 
 declare const require: (id: string) => unknown;
@@ -106,4 +109,23 @@ export function useFeatureFlagEnabled(key: string): boolean | undefined {
 /** A flag's payload. */
 export function useFeatureFlagPayload(key: string): JsonType | undefined {
 	return useFlagRead(key, readPayload);
+}
+
+/** The person's consent, made again when it changes: `ask` says when to ask them. */
+export function useConsent(): PloventConsent {
+	const client = usePlovent();
+	const [consent, setConsent] = useState(() => client.getConsent());
+	useEffect(() => {
+		let live = true;
+		setConsent(client.getConsent());
+		void client.ready().then(() => {
+			if (live) setConsent(client.getConsent());
+		});
+		const stop = client.onConsent(setConsent);
+		return () => {
+			live = false;
+			stop();
+		};
+	}, [client]);
+	return consent;
 }

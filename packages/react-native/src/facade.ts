@@ -6,6 +6,7 @@
  * (web.ts), each of which starts its own.
  */
 
+import { type PloventConsent, UNKNOWN_CONSENT } from "./consent.ts";
 import type { FeatureFlags, PostHog } from "./core.ts";
 import type { Caught } from "./errors.ts";
 import type { FlagValue, Plovent } from "./types.ts";
@@ -27,6 +28,14 @@ export interface Running {
 	readonly storage: Plovent["storage"];
 	/** Names the screen on the events after it; undefined forgets it. */
 	setScreen: (name: string | undefined) => void;
+	/** The person says yes. */
+	optIn: () => void;
+	/** The person says no. */
+	optOut: () => void;
+	/** Their consent now. */
+	consent: () => PloventConsent;
+	/** Hears each change of `consent()`. */
+	onConsent: (listener: (consent: PloventConsent) => void) => { dispose(): void };
 }
 
 export interface FacadeSettings {
@@ -91,10 +100,23 @@ export function facade(start: () => Promise<Running>, settings: FacadeSettings):
 			});
 		},
 		optIn() {
-			run(({ core }) => core.optIn());
+			run((running) => running.optIn());
 		},
 		optOut() {
-			run(({ core }) => core.optOut());
+			run((running) => running.optOut());
+		},
+		getConsent: () => started?.consent() ?? UNKNOWN_CONSENT,
+		onConsent(listener) {
+			let subscription: { dispose(): void } | undefined;
+			let removed = false;
+			run((running) => {
+				if (removed) return;
+				subscription = running.onConsent(listener);
+			});
+			return () => {
+				removed = true;
+				subscription?.dispose();
+			};
 		},
 		hasOptedOut: () => started?.core.hasOptedOut() ?? false,
 		flush: () =>

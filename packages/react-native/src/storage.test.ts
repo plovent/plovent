@@ -33,6 +33,42 @@ describe("a store", () => {
 		expect(again.getItem("queue")).toBe("[]");
 	});
 
+	it("while held, writes only the keys it is held to, and all of it once let go", async () => {
+		const fs = fakeFileSystem(new Map([["state.json", '{"id":"old","answer":"1"}']]));
+		const store = await DeviceStore.open(fileBackend(fs), "state.json", { interval: 5 });
+		store.hold(["answer"], { forget: true });
+		expect(store.held).toBe(true);
+		expect(store.getItem("id")).toBeNull();
+		expect(store.getItem("answer")).toBe("1");
+		store.setItem("id", "new");
+		await store.persist();
+		// Nothing it may write changed: the file is as it was.
+		expect(fs.files.get("state.json")).toBe('{"id":"old","answer":"1"}');
+		store.setItem("answer", "0");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(JSON.parse(fs.files.get("state.json") ?? "null")).toEqual({ answer: "0" });
+		await store.release();
+		expect(store.held).toBe(false);
+		expect(JSON.parse(fs.files.get("state.json") ?? "null")).toEqual({ id: "new", answer: "0" });
+	});
+
+	it("takes all but the keys it is held to off the device when told to erase", async () => {
+		const fs = fakeFileSystem();
+		const store = await DeviceStore.open(fileBackend(fs), "queue.json");
+		store.setItem("queue", "[1]");
+		await store.persist();
+		store.hold([], { erase: true });
+		await store.persist();
+		expect(JSON.parse(fs.files.get("queue.json") ?? "null")).toEqual({});
+		expect(store.getItem("queue")).toBe("[1]");
+	});
+
+	it("starts empty without reading where told not to read", async () => {
+		const fs = fakeFileSystem(new Map([["queue.json", '{"queue":"[1]"}']]));
+		const store = await DeviceStore.open(fileBackend(fs), "queue.json", { read: false });
+		expect(store.getItem("queue")).toBeNull();
+	});
+
 	it("reads the copy beside a file cut off between writing it and moving it over", async () => {
 		const fs = fakeFileSystem(
 			new Map([

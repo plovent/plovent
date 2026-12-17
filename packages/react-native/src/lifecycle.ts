@@ -12,6 +12,10 @@
  *
  * Whether captured or not, the app going to the background writes what the
  * client keeps and sends what is queued, as the app may not run again.
+ *
+ * Before the person agrees, where the app asks first, nothing of the builds
+ * before is kept, so a launch is not an install: `Application Installed` or
+ * `Updated` is captured when they agree, and launches are opened as ever.
  */
 
 import type { Disposable } from "./core.ts";
@@ -31,6 +35,12 @@ export interface LifecycleOptions {
 	build: string | undefined;
 	/** Whether to capture the events; the background's writes and sends happen either way. */
 	events: boolean;
+	/**
+	 * Whether to compare the build with the last one kept: false where the
+	 * person has not agreed to the app keeping anything, and nothing is known
+	 * of the builds before. `recordBuild` does it once they agree.
+	 */
+	builds?: boolean;
 	initialUrl: () => Promise<string | null | undefined>;
 	/** Runs when the app goes to the background. */
 	onBackground: () => void;
@@ -42,29 +52,39 @@ export interface LifecycleOptions {
 const INSTALLED_BUILD = "installed_build";
 const INSTALLED_VERSION = "installed_version";
 
-export async function trackLifecycle(options: LifecycleOptions): Promise<Disposable> {
-	const { capture, store, appState, version, build, events } = options;
-	if (events) {
-		if (store.kind === "memory") {
-			options.warn(
-				"With nothing kept on the device, Application Installed and Application Updated are not captured.",
-			);
-		} else if (build) {
-			const previousBuild = store.getItem(INSTALLED_BUILD);
-			const previousVersion = store.getItem(INSTALLED_VERSION);
-			if (previousBuild === null) {
-				capture("Application Installed");
-			} else if (previousBuild !== build) {
-				capture("Application Updated", {
-					...(previousVersion === null ? {} : { previous_version: previousVersion }),
-					previous_build: previousBuild,
-				});
-			}
-			store.setItem(INSTALLED_BUILD, build);
-			if (version) store.setItem(INSTALLED_VERSION, version);
-			else store.removeItem(INSTALLED_VERSION);
-		}
+/**
+ * `Application Installed` where no build was kept, `Application Updated`
+ * where another was, and the build kept for next time.
+ */
+export function recordBuild(
+	options: Pick<LifecycleOptions, "capture" | "store" | "version" | "build" | "warn">,
+): void {
+	const { capture, store, version, build } = options;
+	if (store.kind === "memory") {
+		options.warn(
+			"With nothing kept on the device, Application Installed and Application Updated are not captured.",
+		);
+		return;
 	}
+	if (!build) return;
+	const previousBuild = store.getItem(INSTALLED_BUILD);
+	const previousVersion = store.getItem(INSTALLED_VERSION);
+	if (previousBuild === null) {
+		capture("Application Installed");
+	} else if (previousBuild !== build) {
+		capture("Application Updated", {
+			...(previousVersion === null ? {} : { previous_version: previousVersion }),
+			previous_build: previousBuild,
+		});
+	}
+	store.setItem(INSTALLED_BUILD, build);
+	if (version) store.setItem(INSTALLED_VERSION, version);
+	else store.removeItem(INSTALLED_VERSION);
+}
+
+export async function trackLifecycle(options: LifecycleOptions): Promise<Disposable> {
+	const { capture, appState, events } = options;
+	if (events && options.builds !== false) recordBuild(options);
 	let url: string | null | undefined;
 	if (events) {
 		try {

@@ -14,6 +14,14 @@
   `Opened` and `Backgrounded` are captured unless `captureAppLifecycleEvents: false`, and the app
   going to the background sends what is queued. `PloventProvider` gives the client to
   `usePlovent()`, and captures Expo Router's screens by their path.
+- **Consent.** `consent: "auto" | "required" | "none"` asks before the app keeps anything on the
+  device, where the deployment says by country, everywhere, or nowhere. Until a person who must be
+  asked says yes, each launch is counted under an id held in memory for it alone, nothing is written
+  to the device, events and flag requests leave out the device's model, OS version, locale, time
+  zone and screen size, and `Application Installed` and `Updated` wait for the yes. `optIn()` keeps
+  what the launch holds, its id among it, and records `$opt_in`; `optOut()` captures nothing more
+  and leaves the device the answer alone. `getConsent()`, `onConsent()` and `useConsent()` say
+  whether to ask. On the web, the browser client's `consent`.
 - **Feature flags.** The browser client's flags, kept on the device and asked for at launch, on
   `identify` and `reset`, and when the app comes back to flags older than five minutes, with the
   app's version, build, id, OS and device type as person properties a flag can target.

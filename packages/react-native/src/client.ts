@@ -14,21 +14,31 @@
  * Each request names the client in
  * its User-Agent, `plovent-react-native/<version>`, as posthog-react-native
  * names itself, by which `/flags` knows an app's request for a client's
- * flags.
+ * flags. Where the app asks first (`consent`), a launch before the person's
+ * yes is counted under an id of its own, and nothing is kept (device-consent.ts).
  */
 
 import { type AppModules, appProperties, type PlatformLike } from "./app.ts";
+import type { PloventConsent } from "./consent.ts";
 import {
 	createAnalyticsExtension,
 	createPostHogCore,
 	type Disposable,
 	flags,
 	LIBRARY_NAME,
+	type RemoteConfig,
 	version,
 } from "./core.ts";
+import {
+	answerKeys,
+	answerOf,
+	deploymentConsent,
+	loadRemoteConfig,
+	withoutDevice,
+} from "./device-consent.ts";
 import { deviceErrors, type ErrorUtilsLike, type HermesLike } from "./errors.ts";
 import { facade, type Running } from "./facade.ts";
-import { type AppStateLike, trackLifecycle } from "./lifecycle.ts";
+import { type AppStateLike, recordBuild, trackLifecycle } from "./lifecycle.ts";
 import { persistedDelivery } from "./queue.ts";
 import { chooseBackend, DeviceStore, type StoreModules, storeName } from "./storage.ts";
 import type { Plovent, PloventOptions } from "./types.ts";
@@ -117,17 +127,63 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 	const refreshAfter =
 		options.flags === false ? 0 : (options.flags?.refreshIntervalMs ?? 5 * 60_000);
 
+	const setting = options.consent;
+	const events = options.captureAppLifecycleEvents !== false;
+	const appVersion = typeof app.$app_version === "string" ? app.$app_version : undefined;
+	const appBuild = typeof app.$app_build === "string" ? app.$app_build : undefined;
+	/** What a flag may target of the app, as posthog-react-native sends it; the device's only once kept. */
+	const flagProperties = (full: boolean) => {
+		const from = full ? app : withoutDevice(app);
+		return Object.fromEntries(
+			FLAG_APP_PROPERTIES.flatMap((key) =>
+				from[key] === undefined || from[key] === null ? [] : [[key, from[key]]],
+			),
+		);
+	};
+
 	const start = async (): Promise<Running> => {
 		const backend = chooseBackend(options.storage, host.modules);
 		const onError = (error: unknown) =>
 			warn("What the client keeps could not be read or written.", error);
-		const [store, queue] = await Promise.all([
-			DeviceStore.open(backend, storeName(options.projectToken, "state"), { onError }),
+		const openQueue = (read: boolean) =>
 			DeviceStore.open(backend, storeName(options.projectToken, "queue"), {
 				interval: 1000,
 				onError,
-			}),
+				read,
+			});
+		// Where the app asks first, the queue is read only once the answer is.
+		const [store, early] = await Promise.all([
+			DeviceStore.open(backend, storeName(options.projectToken, "state"), { onError }),
+			setting ? undefined : openQueue(true),
 		]);
+
+		// Consent (device-consent.ts): what the person answered, and whether they must.
+		const keys = answerKeys(options.projectToken);
+		const answer = setting ? answerOf(store.getItem(keys[0])) : undefined;
+		let required = setting === "required" ? true : setting === "none" ? false : undefined;
+		let country: string | null | undefined;
+		let remoteConfig: RemoteConfig | undefined;
+		if (setting === "auto" && answer === undefined) {
+			remoteConfig = await loadRemoteConfig(
+				named,
+				options.apiHost,
+				options.projectToken,
+				options.consentTimeoutMs ?? 3000,
+			);
+			const said = deploymentConsent(remoteConfig);
+			if (said) ({ required, country } = said);
+		}
+		let mode: "full" | "launch" | "off" =
+			!setting || answer === "granted" || (answer === undefined && required === false)
+				? "full"
+				: answer === "denied"
+					? "off"
+					: "launch";
+		// Nothing kept before is read, and nothing but the answer written.
+		if (mode !== "full") store.hold(keys, { forget: true });
+		const queue = early ?? (await openQueue(mode === "full"));
+		if (mode !== "full") queue.hold([]);
+
 		const analytics = createAnalyticsExtension(
 			{
 				...(options.flushAt === undefined ? {} : { flushAt: options.flushAt }),
@@ -145,12 +201,6 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 						hermes: host.hermes,
 						persist: () => queue.persist(),
 					});
-		// What a flag may target of the app, as posthog-react-native sends it.
-		const forFlags = Object.fromEntries(
-			FLAG_APP_PROPERTIES.flatMap((key) =>
-				app[key] === undefined || app[key] === null ? [] : [[key, app[key]]],
-			),
-		);
 		const core = await createPostHogCore(
 			{
 				projectToken: options.projectToken,
@@ -160,14 +210,17 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 				navigator: false,
 				capturePageview: false,
 				fetch: named,
-				initialPersonProperties: forFlags,
+				initialPersonProperties: flagProperties(mode === "full"),
+				...(remoteConfig ? { remoteConfig } : {}),
 				...(options.personProfiles ? { personProfiles: options.personProfiles } : {}),
-				...(options.optOutByDefault ? { optOutByDefault: true } : {}),
+				...(options.optOutByDefault && !setting ? { optOutByDefault: true } : {}),
 				...(options.debug ? { debug: true } : {}),
 			},
 			[analytics, ...(featureFlags ? [featureFlags] : []), ...(errors ? [errors] : [])],
 		);
 		core.registerDynamicEventProperties(() => {
+			const screen = screenName === undefined ? {} : { $screen_name: screenName };
+			if (mode !== "full") return { ...withoutDevice(app), ...screen };
 			let size: { width: number; height: number } | undefined;
 			try {
 				size = host.dimensions();
@@ -177,7 +230,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 			return {
 				...app,
 				...(size ? { $screen_width: size.width, $screen_height: size.height } : {}),
-				...(screenName === undefined ? {} : { $screen_name: screenName }),
+				...screen,
 			};
 		});
 		let flagsAt: number | undefined;
@@ -185,15 +238,52 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 			flagsAt = Date.now();
 		});
 		const keep = () => Promise.all([store.persist(), queue.persist()]);
+		const capture = (event: string, properties?: Record<string, unknown>) =>
+			core.capture(event, properties);
+
+		const listeners = new Set<(consent: PloventConsent) => void>();
+		const consent = (): PloventConsent => {
+			const choice = core.getConsent().choice;
+			const must = setting ? required : false;
+			return Object.freeze({
+				choice,
+				required: must,
+				country,
+				ask: choice === "pending" && must === true,
+				mode: setting ? mode : choice === "denied" ? "off" : "full",
+			});
+		};
+		const changed = () => {
+			const now = consent();
+			for (const listener of listeners) {
+				try {
+					listener(now);
+				} catch (error) {
+					warn("A consent listener failed.", error);
+				}
+			}
+		};
+		if (setting) {
+			// Heard again, where the launch did not wait for it: what to say of asking, not how to count.
+			void core.getRemoteConfig().then((config) => {
+				const said = deploymentConsent(config);
+				if (!said || (said.required === required && said.country === country)) return;
+				if (setting === "auto") required = said.required;
+				country = said.country;
+				changed();
+			});
+		}
+
 		let lifecycle: Disposable | undefined;
 		try {
 			lifecycle = await trackLifecycle({
-				capture: (event, properties) => core.capture(event, properties),
+				capture,
 				store,
 				appState: host.appState,
-				version: typeof app.$app_version === "string" ? app.$app_version : undefined,
-				build: typeof app.$app_build === "string" ? app.$app_build : undefined,
-				events: options.captureAppLifecycleEvents !== false,
+				version: appVersion,
+				build: appBuild,
+				events,
+				builds: mode === "full",
 				initialUrl: host.initialUrl,
 				onBackground: () => {
 					void core.flush().finally(() => void keep());
@@ -225,6 +315,38 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 			storage: store.kind,
 			setScreen: (name) => {
 				screenName = name;
+			},
+			optIn() {
+				const before = core.getConsent().choice;
+				core.optIn();
+				if (!setting) return changed();
+				const kept = mode !== "full";
+				mode = "full";
+				// The yes recorded, as posthog-js's `opt_in_capturing` records it.
+				if (before !== "granted") capture("$opt_in");
+				if (kept) {
+					// What the launch holds is kept from here: its id, its session, its queue.
+					featureFlags?.setPersonPropertiesForFlags(flagProperties(true), true);
+					if (events) recordBuild({ capture, store, version: appVersion, build: appBuild, warn });
+					void Promise.all([store.release(), queue.release()]);
+				}
+				changed();
+			},
+			optOut() {
+				core.optOut();
+				if (setting) {
+					// The device keeps the answer alone: what was kept is taken off it.
+					mode = "off";
+					store.hold(keys, { erase: true });
+					queue.hold([], { erase: true });
+					void keep();
+				}
+				changed();
+			},
+			consent,
+			onConsent(listener) {
+				listeners.add(listener);
+				return { dispose: () => void listeners.delete(listener) };
 			},
 		};
 	};

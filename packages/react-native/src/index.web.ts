@@ -16,11 +16,13 @@ export type {
 	PloventFlagsOptions,
 	PloventOptions,
 } from "./types.ts";
+export type { ConsentSetting, PloventConsent } from "./consent.ts";
 export type { ErrorCaptureConfig, PloventErrorsOptions } from "./errors.ts";
 export type { StorageKind } from "./storage.ts";
 export {
 	PloventProvider,
 	type PloventProviderProps,
+	useConsent,
 	useFeatureFlag,
 	useFeatureFlagEnabled,
 	useFeatureFlagPayload,

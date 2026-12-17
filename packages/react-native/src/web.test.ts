@@ -59,6 +59,39 @@ describe("the web client", () => {
 		await client.shutdown(50);
 	});
 
+	it("handles consent as the browser client does: cookieless until a yes", async () => {
+		const deployment = fakeDeployment();
+		vi.stubGlobal("fetch", deployment.fetch);
+		const client = createPloventWeb({
+			...OPTIONS,
+			consent: "required",
+			flags: false,
+			errors: false,
+		});
+		const heard: string[] = [];
+		client.onConsent((consent) => heard.push(consent.mode));
+		client.capture("Browsed");
+		await client.ready();
+		expect(client.getConsent()).toMatchObject({
+			choice: "pending",
+			required: true,
+			ask: true,
+			mode: "cookieless",
+		});
+		client.optIn();
+		client.capture("Bought");
+		await client.flush();
+		expect(client.getConsent()).toMatchObject({ choice: "granted", ask: false, mode: "full" });
+		expect(heard.at(-1)).toBe("full");
+		// posthog-js's cookieless visitor, counted by the deployment's hash, until the yes.
+		const browsed = deployment.events.find((event) => event.event === "Browsed");
+		expect(browsed?.distinct_id).toBe("$posthog_cookieless");
+		const bought = deployment.events.find((event) => event.event === "Bought");
+		expect(bought?.distinct_id).toBe(client.distinctId);
+		expect(bought?.distinct_id).not.toBe("$posthog_cookieless");
+		await client.shutdown(50);
+	});
+
 	it("sends nothing where there is no window, as when Expo renders pages ahead of time", async () => {
 		const deployment = fakeDeployment();
 		vi.stubGlobal("fetch", deployment.fetch);
