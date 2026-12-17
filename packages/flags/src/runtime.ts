@@ -4,6 +4,8 @@
  * User-Agent, then headers only a browser sends. Unknown leaves out every
  * flag that is for only one (`detect_evaluation_runtime_from_request` in
  * `rust/feature-flags/src/handler/flags.rs`, and `utils/user_agent.rs`).
+ * Plovent's own SDKs name themselves as PostHog's do, `plovent-<name>/<version>`:
+ * `plovent-react-native/0.1.0` is a client, as `posthog-react-native/5.4.2` is.
  */
 
 export type Runtime = "all" | "client" | "server";
@@ -30,10 +32,15 @@ const CLIENT_SDKS = new Set(["js", "android", "ios", "react-native", "flutter", 
 
 function fromUserAgent(ua: string | null): Runtime | null {
 	if (!ua) return null;
-	if (ua.startsWith("posthog-")) {
-		const rest = ua.slice("posthog-".length);
+	const prefix = ua.startsWith("posthog-")
+		? "posthog-"
+		: ua.startsWith("plovent-")
+			? "plovent-"
+			: null;
+	if (prefix) {
+		const rest = ua.slice(prefix.length);
 		// posthog-ruby's old form: `posthog-ruby3.1.0`.
-		if (/^ruby\d/.test(rest)) return "server";
+		if (prefix === "posthog-" && /^ruby\d/.test(rest)) return "server";
 		const slash = rest.indexOf("/");
 		const name = slash < 0 ? "" : rest.slice(0, slash);
 		const version = slash < 0 ? "" : (rest.slice(slash + 1).split(/\s+/)[0] ?? "");

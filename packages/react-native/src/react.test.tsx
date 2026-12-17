@@ -1,14 +1,21 @@
 // @vitest-environment jsdom
 /**
- * The provider and hook: the client given to the app's components, and
- * Expo Router's screens captured as the path changes.
+ * The provider and hooks: the client given to the app's components, Expo
+ * Router's screens captured as the path changes, and flags read again as
+ * they change.
  */
 
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Plovent } from "./client.ts";
-import { PloventProvider, usePlovent } from "./react.tsx";
+import type { FlagValue, JsonType, Plovent } from "./client.ts";
+import {
+	PloventProvider,
+	useFeatureFlag,
+	useFeatureFlagEnabled,
+	useFeatureFlagPayload,
+	usePlovent,
+} from "./react.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -75,5 +82,53 @@ describe("PloventProvider", () => {
 		act(() => unmount?.());
 		render(<PloventProvider client={quiet.client} router={router} screens={false} />);
 		expect(quiet.screens).toEqual([]);
+	});
+});
+
+describe("the flag hooks", () => {
+	it("read a flag, and again each time the flags change", () => {
+		let flags: Record<string, FlagValue> = {};
+		const payloads: Record<string, JsonType> = { checkout: { colour: "orange" } };
+		const listeners = new Set<(all: Record<string, FlagValue>) => void>();
+		const read: string[] = [];
+		const client = {
+			getFeatureFlag: (key: string) => (read.push(key), flags[key]),
+			isFeatureEnabled: (key: string) =>
+				key in flags ? flags[key] !== false && flags[key] !== null : undefined,
+			getFeatureFlagPayload: (key: string) => (key in flags ? payloads[key] : undefined),
+			onFeatureFlags(callback: (all: Record<string, FlagValue>) => void) {
+				listeners.add(callback);
+				return () => listeners.delete(callback);
+			},
+		} as unknown as Plovent;
+		const change = (next: Record<string, FlagValue>) =>
+			act(() => {
+				flags = next;
+				for (const listener of listeners) listener(flags);
+			});
+		const seen: Array<[unknown, unknown, unknown]> = [];
+		const Reads = () => {
+			seen.push([
+				useFeatureFlag("checkout"),
+				useFeatureFlagEnabled("checkout"),
+				useFeatureFlagPayload("checkout"),
+			]);
+			return null;
+		};
+		render(
+			<PloventProvider client={client} screens={false}>
+				<Reads />
+			</PloventProvider>,
+		);
+		expect(seen.at(-1)).toEqual([undefined, undefined, undefined]);
+		change({ checkout: "test" });
+		expect(seen.at(-1)).toEqual(["test", true, { colour: "orange" }]);
+		change({ checkout: false });
+		expect(seen.at(-1)).toEqual([false, false, { colour: "orange" }]);
+		expect(listeners.size).toBe(3);
+		act(() => unmount?.());
+		unmount = undefined;
+		expect(listeners.size).toBe(0);
+		expect(read.every((key) => key === "checkout")).toBe(true);
 	});
 });

@@ -6,9 +6,23 @@
 import { createPloventWith, type Plovent, type PloventOptions } from "./client.ts";
 import { nativeHost } from "./native.ts";
 
-export type { Plovent, PloventOptions } from "./client.ts";
+export type {
+	CaptureOptions,
+	FlagValue,
+	JsonType,
+	Plovent,
+	PloventFlagsOptions,
+	PloventOptions,
+} from "./client.ts";
 export type { StorageKind } from "./storage.ts";
-export { PloventProvider, type PloventProviderProps, usePlovent } from "./react.tsx";
+export {
+	PloventProvider,
+	type PloventProviderProps,
+	useFeatureFlag,
+	useFeatureFlagEnabled,
+	useFeatureFlagPayload,
+	usePlovent,
+} from "./react.tsx";
 
 /** The app's client, made once at its start. */
 export function createPlovent(options: PloventOptions): Plovent {

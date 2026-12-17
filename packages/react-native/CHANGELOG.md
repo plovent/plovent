@@ -14,6 +14,13 @@
   `Opened` and `Backgrounded` are captured unless `captureAppLifecycleEvents: false`, and the app
   going to the background sends what is queued. `PloventProvider` gives the client to
   `usePlovent()`, and captures Expo Router's screens by their path.
+- **Feature flags.** The browser client's flags, kept on the device and asked for at launch, on
+  `identify` and `reset`, and when the app comes back to flags older than five minutes, with the
+  app's version, build, id, OS and device type as person properties a flag can target.
+  `useFeatureFlag`, `useFeatureFlagEnabled` and `useFeatureFlagPayload` render again when they
+  change; `getFeatureFlag`, `isFeatureEnabled`, `getFeatureFlagPayload`, `getFeatureFlags`,
+  `onFeatureFlags` and `reloadFeatureFlags` are on the client. Its requests name it in their
+  User-Agent, `plovent-react-native/<version>`, which `/flags` reads as a client's.
 - **Hermes source maps from a release build.** `getPloventExpoConfig` (`@plovent/react-native/metro`)
   is Expo's Metro config with each native release bundle recording its chunk id, Expo's debug
   id, in `_ploventChunkIds`, which a Hermes frame is resolved by. The config plugin

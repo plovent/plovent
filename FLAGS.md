@@ -203,7 +203,9 @@ Beyond the records:
 - the ones `flag_keys` names, and every flag those depend on;
 - only flags whose `evaluation_runtime` is `all` or matches the caller. The
   caller is detected as PostHog does, from `evaluation_runtime`, then the
-  User-Agent, then browser-only headers;
+  User-Agent, then browser-only headers; Plovent's own SDKs' User-Agents
+  are read as PostHog's are (`plovent-react-native/…` is a client, as
+  `posthog-react-native/…` is);
 - only flags sharing a tag with `evaluation_contexts`, when the request names
   any;
 - only surveys' targeting flags, whose keys start `survey-targeting-`, when

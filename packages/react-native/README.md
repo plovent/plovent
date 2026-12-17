@@ -59,6 +59,24 @@ plovent.reset(); // on sign-out
 `group(type, key, properties)`, `optOut()`, `optIn()` and `hasOptedOut()`
 are there too, and `flush()` and `shutdown()`.
 
+Feature flags read through hooks, which render again when the flags load or
+change:
+
+```tsx
+import { useFeatureFlag, useFeatureFlagEnabled } from "@plovent/react-native";
+
+function Checkout() {
+	const variant = useFeatureFlag("new-checkout"); // "test", "control", … or undefined until loaded
+	const darkMode = useFeatureFlagEnabled("dark-mode");
+	// …
+}
+```
+
+or through the client: `getFeatureFlag(key)`, `isFeatureEnabled(key)`,
+`getFeatureFlagPayload(key)`, `getFeatureFlags()`, `onFeatureFlags(callback)`
+and `reloadFeatureFlags()`. Reading a flag reports it as shown
+(`$feature_flag_called`), once a value, as experiments count exposures.
+
 The client answers at once. What it keeps is read from the device first,
 and what the app asks of it until then waits, in order, each event with the
 time it was captured; `await plovent.ready()` says when it is read.
@@ -79,6 +97,14 @@ time it was captured; `await plovent.ready()` says when it is read.
   have), else AsyncStorage, else memory, where nothing outlives the app;
   `storage` chooses one. Events not yet sent are kept too, and sent when the
   app next starts; the app going to the background sends what is queued.
+- **Flags:** asked for at launch, on `identify` and `reset`, and when the
+  app comes back to flags older than `flags.refreshIntervalMs` (5 minutes);
+  the last ones are kept, so an app launched offline starts from them.
+  They are evaluated with the app's version, build and id, its OS and
+  version and the device type as person properties, so a flag can target a
+  release (`$app_version`). `flags: { bootstrap: { featureFlags } }` gives
+  values to start from, `flagKeys` and `evaluationContexts` ask for fewer,
+  and `flags: false` asks for none.
 
 ## Metro
 
@@ -152,8 +178,10 @@ build's release, so name the build's version and build number.
 Events are sent over Capture V1, as posthog-react-native 5.x sends them,
 with its names for the app, the device and the app's life. Where it
 differs: the app's life is captured unless turned off, where
-posthog-react-native captures it only when turned on, and each event says
-the runtime's time zone where `expo-localization` is not installed.
+posthog-react-native captures it only when turned on; each event says
+the runtime's time zone where `expo-localization` is not installed; and
+flags older than five minutes are asked for again when the app comes back,
+where posthog-react-native asks again only when told to.
 
 The chunk id is recorded as posthog-react-native's Metro config records it,
 through Expo's `unstable_beforeAssetSerializationPlugins`, under Plovent's own

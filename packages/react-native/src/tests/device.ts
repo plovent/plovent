@@ -76,15 +76,50 @@ export interface CapturedEvent {
 	sdk: string | null;
 }
 
-/** The deployment's `/i/v1/b` and `/array/<token>/config`, answered from memory. */
+/** A flag as the stand-in serves it: its value, and its payload. */
+export interface ServedFlag {
+	value: unknown;
+	payload?: unknown;
+}
+
+/** The deployment's `/i/v1/b`, `/flags` and `/array/<token>/config`, answered from memory. */
 export function fakeDeployment() {
 	const events: CapturedEvent[] = [];
-	const state = { online: true, attempts: 0 };
+	const flagRequests: Array<{ userAgent: string | null; body: Record<string, unknown> }> = [];
+	const state = {
+		online: true,
+		attempts: 0,
+		flags: {} as Record<string, ServedFlag>,
+		userAgents: new Set<string | null>(),
+	};
 	const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(
 			typeof input === "string" ? input : input instanceof URL ? input : input.url,
 		);
 		if (!state.online) throw new TypeError("Network request failed");
+		state.userAgents.add(new Headers(init?.headers).get("User-Agent"));
+		if (url.pathname === "/flags/") {
+			const body = JSON.parse(await new Response(init?.body).text()) as Record<string, unknown>;
+			flagRequests.push({ userAgent: new Headers(init?.headers).get("User-Agent"), body });
+			return Response.json({
+				errorsWhileComputingFlags: false,
+				flags: Object.fromEntries(
+					Object.entries(state.flags).map(([key, { value, payload }], at) => [
+						key,
+						{
+							key,
+							value,
+							metadata: {
+								id: at + 1,
+								version: 1,
+								config_version: 1,
+								...(payload === undefined ? {} : { payload }),
+							},
+						},
+					]),
+				),
+			});
+		}
 		if (url.pathname.startsWith("/array/")) {
 			return Response.json({ supportedCompression: [] });
 		}
@@ -99,7 +134,7 @@ export function fakeDeployment() {
 		}
 		return new Response("not found", { status: 404 });
 	}) as typeof globalThis.fetch;
-	return { fetch, events, state };
+	return { fetch, events, flagRequests, state };
 }
 
 export function fakeHost(overrides: Partial<Host> = {}): Host & {

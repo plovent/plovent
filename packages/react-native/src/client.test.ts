@@ -3,8 +3,8 @@
  * it keeps, and what outlives the app.
  */
 
-import { describe, expect, it } from "vitest";
-import { createPloventWith, type Plovent } from "./client.ts";
+import { describe, expect, it, vi } from "vitest";
+import { createPloventWith, type Plovent, withoutDotSegments } from "./client.ts";
 import { fakeAppState, fakeDeployment, fakeFileSystem, fakeHost } from "./tests/device.ts";
 
 const OPTIONS = { projectToken: "phc_test", apiHost: "https://plovent.example.com" };
@@ -188,5 +188,131 @@ describe("the client", () => {
 		await settle(client);
 		expect(client.storage).toBe("memory");
 		expect(deployment.events.map((event) => event.event)).toEqual(["Application Opened"]);
+	});
+
+	it("reads flags from `/flags`, as a client, and keeps them for the next launch", async () => {
+		const deployment = fakeDeployment();
+		deployment.state.flags = {
+			"new-checkout": { value: "test", payload: { colour: "orange" } },
+			"dark-mode": { value: true },
+		};
+		const fileSystem = fakeFileSystem();
+		const host = fakeHost({ fetch: deployment.fetch, modules: { fileSystem } });
+		const first = createPloventWith({ ...OPTIONS, captureAppLifecycleEvents: false }, host);
+		const heard: Array<Record<string, unknown>> = [];
+		first.onFeatureFlags((flags) => heard.push(flags));
+		expect(first.getFeatureFlag("dark-mode")).toBeUndefined();
+		await first.ready();
+		await expect.poll(() => heard.length).toBeGreaterThan(0);
+		expect(heard.at(-1)).toEqual({ "new-checkout": "test", "dark-mode": true });
+		expect(first.getFeatureFlags()).toEqual({ "new-checkout": "test", "dark-mode": true });
+		expect(first.isFeatureEnabled("dark-mode")).toBe(true);
+		expect(first.getFeatureFlagPayload("new-checkout")).toEqual({ colour: "orange" });
+		expect(first.getFeatureFlag("new-checkout")).toBe("test");
+		expect(first.getFeatureFlag("missing")).toBeUndefined();
+		await first.flush();
+
+		// Asked as the app it is, which `/flags` reads as a client (`plovent-react-native/<version>`).
+		const [request] = deployment.flagRequests;
+		expect(request?.userAgent).toBe(`plovent-react-native/${first.library.version}`);
+		expect(request?.body).toMatchObject({ token: "phc_test", distinct_id: first.distinctId });
+		expect([...deployment.state.userAgents]).toEqual([request?.userAgent]);
+		const called = deployment.events.filter((event) => event.event === "$feature_flag_called");
+		// Each flag read once, a missing one too, as posthog-js reports it.
+		expect(called.map((event) => event.properties.$feature_flag)).toEqual([
+			"dark-mode",
+			"new-checkout",
+			"missing",
+		]);
+		expect(called[1]?.properties.$feature_flag_response).toBe("test");
+		await first.shutdown();
+
+		// Offline at the next launch, the flags it kept answer.
+		deployment.state.online = false;
+		const second = createPloventWith({ ...OPTIONS, captureAppLifecycleEvents: false }, host);
+		await second.ready();
+		expect(second.getFeatureFlag("new-checkout")).toBe("test");
+		expect(second.isFeatureEnabled("dark-mode")).toBe(true);
+		await second.shutdown(50);
+	});
+
+	it("asks for no flags when told not to", async () => {
+		const deployment = fakeDeployment();
+		deployment.state.flags = { "dark-mode": { value: true } };
+		const client = createPloventWith(
+			{ ...OPTIONS, captureAppLifecycleEvents: false, flags: false },
+			fakeHost({ fetch: deployment.fetch }),
+		);
+		await settle(client);
+		expect(deployment.flagRequests).toEqual([]);
+		expect(client.getFeatureFlag("dark-mode")).toBeUndefined();
+		expect(client.getFeatureFlags()).toEqual({});
+		await client.reloadFeatureFlags();
+	});
+
+	it("starts from bootstrapped flags until `/flags` answers", async () => {
+		const deployment = fakeDeployment();
+		deployment.state.online = false;
+		const client = createPloventWith(
+			{
+				...OPTIONS,
+				captureAppLifecycleEvents: false,
+				flags: { bootstrap: { featureFlags: { "dark-mode": true } } },
+			},
+			fakeHost({ fetch: deployment.fetch }),
+		);
+		await client.ready();
+		expect(client.isFeatureEnabled("dark-mode")).toBe(true);
+		await client.shutdown(50);
+	});
+
+	it("asks for flags with the app's properties, and again when the app comes back to old ones", async () => {
+		const deployment = fakeDeployment();
+		deployment.state.flags = { "dark-mode": { value: true } };
+		const appState = fakeAppState("active");
+		const client = createPloventWith(
+			{ ...OPTIONS, captureAppLifecycleEvents: false, flags: { refreshIntervalMs: 60_000 } },
+			fakeHost({ fetch: deployment.fetch, appState, modules: { application } }),
+		);
+		await client.ready();
+		await expect.poll(() => client.getFeatureFlags()).toEqual({ "dark-mode": true });
+		expect(deployment.flagRequests[0]?.body.person_properties).toMatchObject({
+			$app_version: "1.4.0",
+			$app_build: "42",
+			$app_namespace: "com.example.probe",
+			$os_name: "iOS",
+			$os_version: "19.2",
+			$device_type: "Mobile",
+			$lib: "plovent-react-native",
+		});
+		const asked = deployment.flagRequests.length;
+		appState.set("background");
+		appState.set("active");
+		expect(deployment.flagRequests.length).toBe(asked);
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+		try {
+			deployment.state.flags = { "dark-mode": { value: false } };
+			appState.set("background");
+			appState.set("active");
+			await expect.poll(() => client.getFeatureFlags()).toEqual({ "dark-mode": false });
+		} finally {
+			clock.mockRestore();
+		}
+		await client.shutdown(50);
+	});
+
+	it("sends no `./` in a path, which React Native's own URL leaves there", () => {
+		expect(withoutDotSegments("https://h.example/./i/v1/b?token=a./b")).toBe(
+			"https://h.example/i/v1/b?token=a./b",
+		);
+		expect(withoutDotSegments("https://h.example/ingest/./flags/?v=3")).toBe(
+			"https://h.example/ingest/flags/?v=3",
+		);
+		expect(withoutDotSegments("https://h.example/a/.well-known/./x")).toBe(
+			"https://h.example/a/.well-known/x",
+		);
+		expect(withoutDotSegments("https://h.example/.")).toBe("https://h.example");
+		expect(withoutDotSegments("https://h.example/i/v1/b")).toBe("https://h.example/i/v1/b");
 	});
 });
