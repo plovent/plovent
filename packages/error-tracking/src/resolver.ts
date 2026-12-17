@@ -22,6 +22,7 @@ import type { FetchContext } from "./fetcher.ts";
 import { fetchSourceMap } from "./fetcher.ts";
 import type {
 	FrameCache,
+	HermesFound,
 	JsResolveError,
 	ResolvedFrame,
 	SourceLocation,
@@ -29,6 +30,7 @@ import type {
 	SymbolRef,
 } from "./frames.ts";
 import { sha512Hex } from "./hash.ts";
+import type { HermesMap } from "./hermesmap.ts";
 import type { ReleaseFound } from "./release.ts";
 import type { SourceMapCache } from "./smcache.ts";
 
@@ -38,6 +40,7 @@ import { SourceMapError } from "./sourcemap.ts";
 import type { ReleaseLookup, SymbolStore } from "./store.ts";
 import {
 	MAX_SYMBOL_SET_BYTES,
+	readHermesMap,
 	readSourceAndMap,
 	SymbolDataError,
 	writeSourceAndMap,
@@ -93,9 +96,14 @@ export const UNRESOLVED_FRAME_TTL_MS = 300_000;
  */
 export const SYMBOL_SET_TTL_MS = 600_000;
 
+/** A set as it is kept parsed: a JavaScript source map's index, or a composed Hermes map. */
+type ParsedSet = SourceMapCache | HermesMap;
+
+const isHermes = (set: ParsedSet): set is HermesMap => "functionMaps" in set;
+
 /** What an isolate keeps, whichever project's: one budget of bytes and of entries for all. */
 interface Kept {
-	sets: Map<string, { cache: SourceMapCache; until: number }>;
+	sets: Map<string, { cache: ParsedSet; until: number }>;
 	setBytes: number;
 	failures: Map<string, { error: JsResolveError; until: number }>;
 	frames: Map<string, { frames: ResolvedFrame[]; until: number }>;
@@ -138,6 +146,17 @@ export class SymbolCaches {
 	}
 
 	set(key: string, now: number): SourceMapCache | undefined {
+		const found = this.parsed(key, now);
+		return found && !isHermes(found) ? found : undefined;
+	}
+
+	/** A composed Hermes map kept under `key`, as `set` keeps a source map's index. */
+	hermesSet(key: string, now: number): HermesMap | undefined {
+		const found = this.parsed(key, now);
+		return found && isHermes(found) ? found : undefined;
+	}
+
+	private parsed(key: string, now: number): ParsedSet | undefined {
 		const at = this.scope + key;
 		const found = this.kept.sets.get(at);
 		if (!found) return undefined;
@@ -151,7 +170,7 @@ export class SymbolCaches {
 		return found.cache;
 	}
 
-	keepSet(key: string, cache: SourceMapCache, now: number) {
+	keepSet(key: string, cache: ParsedSet, now: number) {
 		if (cache.bytes > this.maxSetBytes) return;
 		const at = this.scope + key;
 		// Counted once: each of a batch's frames keeps the set it waited for.
@@ -257,6 +276,9 @@ const missingChunk = (ref: string): JsResolveError => ({
 
 const invalidSourceAndMap: JsResolveError = { kind: "other", message: "Invalid Source and Map" };
 
+/** Why a composed Hermes map did not load, in cymbal's words. */
+type HermesFailure = Extract<HermesFound, { kind: "failed" }>;
+
 /**
  * A failure as it is kept, its URL and its words at most `MAX_VALUE_BYTES`,
  * as the frame that shows it keeps them (`keptFrames`): they name the URL an
@@ -309,10 +331,10 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 	const heldRef = (url: string) => `held:${options.origin ?? ""}\u0000${url}`;
 
 	/** A set's load, as far as the budget waits: past it, let finish after and kept for the next batch. */
-	async function inBudget(
+	async function inBudget<Loaded extends ParsedSet | { kind: string }>(
 		key: string,
-		work: Promise<SourceMapCache | JsResolveError>,
-	): Promise<SourceMapCache | JsResolveError | typeof LATE> {
+		work: Promise<Loaded>,
+	): Promise<Loaded | typeof LATE> {
 		if (!budget) return work;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const result = await Promise.race([
@@ -327,13 +349,66 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 			budget.later(
 				work.then(
 					(cache) => {
-						if (!("kind" in cache)) caches.keepSet(key, cache, now());
+						if (!("kind" in cache)) caches.keepSet(key, cache as ParsedSet, now());
 					},
 					(error: unknown) => console.error("a source map loaded after its batch failed", error),
 				),
 			);
 		}
 		return result;
+	}
+
+	/**
+	 * A React Native set's bytes read and decoded: `HermesMapProvider::parse`,
+	 * its failures in `HermesError`'s words.
+	 */
+	async function parseHermes(bytes: Uint8Array): Promise<HermesMap | HermesFailure> {
+		let text: string;
+		try {
+			text = readHermesMap(bytes);
+		} catch (error) {
+			if (error instanceof SymbolDataError) {
+				return { kind: "failed", message: `Data error: ${error.message}` };
+			}
+			throw error;
+		}
+		const { decodeHermesMap } = await indexer();
+		try {
+			return decodeHermesMap(text);
+		} catch (error) {
+			if (error instanceof SourceMapError) {
+				return { kind: "failed", message: `Invalid map: ${error.message}` };
+			}
+			throw error;
+		}
+	}
+
+	/**
+	 * The composed map uploaded under a chunk id: `ChunkIdFetcher` over the
+	 * Hermes provider. A Hermes frame names its chunk id alone, never a URL,
+	 * so nothing is fetched.
+	 */
+	async function loadHermes(chunkId: string): Promise<HermesMap | HermesFailure> {
+		const missing: HermesFailure = {
+			kind: "failed",
+			message: `No sourcemap uploaded for chunk id: ${chunkId}`,
+		};
+		const row = (await options.store.lookupSymbolSets([chunkId], now()))[chunkId];
+		if (!row?.storage_key || !options.bucket) return missing;
+		idsByRef.set(chunkId, row.id);
+		const object = await options.bucket.get(row.storage_key);
+		if (!object) {
+			// Its bytes are gone: the row goes, and the frame says nothing was uploaded.
+			await options.store.deleteSymbolSet(row.id);
+			return missing;
+		}
+		if (object.size > MAX_SYMBOL_SET_BYTES) {
+			return {
+				kind: "failed",
+				message: `Data error: Data too long, expected ${MAX_SYMBOL_SET_BYTES}, got ${object.size}`,
+			};
+		}
+		return parseHermes(await object.read());
 	}
 
 	/** A set's bytes read and indexed: `Parser::parse`, any index error cymbal's one message. */
@@ -481,8 +556,29 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 	}
 
 	const uploads = new Map<string, Promise<boolean>>();
+	const hermesLoading = new Map<string, Promise<HermesMap | HermesFailure>>();
 	return {
 		symbolSetIdOf: (ref) => idsByRef.get(ref),
+		async hermes(chunkId, offset): Promise<HermesFound> {
+			// Kept apart from a JavaScript set under the same chunk id, which reads its bytes otherwise.
+			const key = `hermes:${chunkId}`;
+			let map = caches.hermesSet(key, now());
+			if (!map) {
+				let pending = hermesLoading.get(key);
+				if (!pending) {
+					pending = loadHermes(chunkId);
+					hermesLoading.set(key, pending);
+				}
+				const loaded = await inBudget(key, pending);
+				if (loaded === LATE) return { kind: "pending", ref: chunkId };
+				if ("kind" in loaded) return loaded;
+				map = loaded;
+				caches.keepSet(key, map, now());
+			}
+			if (offset === undefined) return { kind: "no_offset" };
+			const { locateHermes } = await indexer();
+			return locateHermes(map, chunkId, offset);
+		},
 		uploaded(chunkId) {
 			let known = uploads.get(chunkId);
 			if (!known) {

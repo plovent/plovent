@@ -5560,12 +5560,19 @@ it, before it is stored:
   255.
 - **Its frames** are read for posthog-js and posthog-node (JavaScript),
   Python, Ruby, PHP, Go, Dart, Hermes, Java, Apple, native and custom ones,
-  each with the id cymbal gives it. Hermes, Java, Apple and native frames
-  are left as cymbal leaves them without their symbol files, which are not
-  read here: a Java frame without a ProGuard `map_id` is readable as sent,
-  and the rest are unresolved, with why. A minified JavaScript frame is resolved through its source map
+  each with the id cymbal gives it. Java, Apple and native frames are left
+  as cymbal leaves them without their symbol files, which are not read here:
+  a Java frame without a ProGuard `map_id` is readable as sent, and the
+  rest are unresolved, with why. A minified JavaScript frame is resolved through its source map
   (below): its original file, line and column, and the name of the
-  function it was in. Each raw frame's result is kept, half an hour if
+  function it was in. A React Native frame (`platform: "hermes"`, its
+  bytecode offset as its column on line 1) is resolved through the composed
+  Hermes map uploaded under its chunk id, a `HermesMap` symbol set, as
+  cymbal resolves it: its original file, line and column, the lines around
+  it from the map's own copy of the source, and the function it was in
+  where the map carries Metro's scopes (`x_facebook_sources`); a map with
+  only Hermes's `x_hermes_function_offsets` gives locations alone. A frame
+  under `node_modules` is not the app's. Each raw frame's result is kept, half an hour if
   resolved and five minutes if not, so a map uploaded later resolves the
   next.
 - **Its release**, `$exception_release`, is the release whose id it
@@ -6478,9 +6485,10 @@ Where this deliberately differs from PostHog's:
 - **The Worker is the upload and download URL**, with a secret of its
   own, where PostHog presigns S3's: so the CLI `PUT`s to it, as it does to
   R2, and its form `POST`, AWS's alone, is not taken.
-- **Not read:** Hermes maps, ProGuard mappings, dSYMs and native debug
-  files: those frames stay unresolved, and their names are not demangled,
-  where cymbal demangles Swift, C++ and Rust.
+- **Not read:** ProGuard mappings, dSYMs and native debug files: those
+  frames stay unresolved, and their names are not demangled, where cymbal
+  demangles Swift, C++ and Rust. Hermes maps are read (since 2026-12-17),
+  past 16 MB not, as a script and its map are not.
 - **Windows are Plovent's**: `[from, to)`, their ends floored to five
   minutes as every question's are (§3.4), where PostHog's issue questions
   count an occurrence at `to`, and ask to the second.

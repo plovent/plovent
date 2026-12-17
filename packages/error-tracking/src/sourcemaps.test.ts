@@ -4,7 +4,7 @@
  * symbolic-sourcemapcache 12.17.2's `tests/integration.rs`, and
  * rust-sourcemap 9.3.2's VLQ and header units, with their fixtures in
  * `fixtures/sourcemaps/` (each project's own, byte for byte). The Hermes and
- * Metro cases are not here: those maps are React Native's.
+ * Metro cases are React Native's, in `hermes.test.ts`.
  */
 
 import { readFileSync } from "node:fs";

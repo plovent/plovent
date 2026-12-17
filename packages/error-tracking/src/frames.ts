@@ -728,12 +728,38 @@ export interface SymbolRef {
 	url?: string;
 }
 
+/**
+ * What a composed Hermes map says of a frame's bytecode offset, as
+ * `RawHermesFrame::resolve_impl` finds it: its original position, 1-based,
+ * the function it is in where the map has Metro's scopes, and the lines
+ * around it; that the map read but the frame has no offset; or why not, in
+ * cymbal's words (`HermesError`).
+ */
+export type HermesFound =
+	| {
+			kind: "located";
+			line: number;
+			column: number;
+			file?: string;
+			name?: string;
+			context?: Context;
+	  }
+	| { kind: "no_offset" }
+	| { kind: "failed"; message: string }
+	/** Its map not loaded within the batch's symbolication budget, as a JavaScript frame's. */
+	| { kind: "pending"; ref: string };
+
 /** Finds a frame's position in its source map: chunk id first, then the script's URL. */
 export interface SourceMapResolver {
 	resolve(ref: SymbolRef, line0: number, column: number): Promise<SourceLocation | JsResolveError>;
 	/**
-	 * Whether a symbol set was uploaded under this chunk id: a Hermes map,
-	 * ProGuard mapping, dSYM or debug file, which are not read here.
+	 * A Hermes frame's bytecode offset in the composed map uploaded under its
+	 * chunk id (`hermesmap.ts`); without an offset, whether the map reads.
+	 */
+	hermes?(chunkId: string, offset: number | undefined): Promise<HermesFound>;
+	/**
+	 * Whether a symbol set was uploaded under this chunk id: a ProGuard
+	 * mapping, dSYM or debug file, which are not read here.
 	 */
 	uploaded?(chunkId: string): Promise<boolean>;
 }
@@ -1180,9 +1206,9 @@ export interface FrameCache {
 }
 
 // ---------------------------------------------------------------------------
-// Compiled platforms: Hermes, Java, Apple and native, whose symbol files are
-// not read here, as cymbal resolves them without (`langs/{hermes,java,apple,
-// native}.rs`).
+// Compiled platforms: Hermes, whose composed maps are read (`hermesmap.ts`);
+// and Java, Apple and native, whose symbol files are not read here, as cymbal
+// resolves them without (`langs/{hermes,java,apple,native}.rs`).
 
 /** `parse_hex_address`: an address in hex, `0x` before it or not; undefined where it is none. */
 export function parseHexAddress(text: string): bigint | undefined {
@@ -1320,17 +1346,58 @@ function rawHermes(frame: RawHermesFrame): Json {
 	};
 }
 
-/** A Hermes frame: without its map, a failure on line 1, as `RawHermesFrame::resolve_frame`. */
+/**
+ * A Hermes frame resolved through the composed map uploaded under its chunk
+ * id, as `RawHermesFrame::resolve_frame`: its original file, line, column
+ * and function; without an offset, passed through as unminified; and
+ * failing, on line 1 at its offset, saying why.
+ */
 async function resolveHermes(
 	frame: RawHermesFrame,
 	resolver: SourceMapResolver,
 ): Promise<ResolvedFrame> {
-	const failure =
+	const junk = { raw_frame: rawHermes(frame) };
+	const found: HermesFound =
 		frame.chunk_id === undefined
-			? "No chunk id sent with frame"
-			: (await uploadedUnder(resolver, frame.chunk_id))
-				? "Invalid map: Hermes maps are not read here"
-				: `No sourcemap uploaded for chunk id: ${frame.chunk_id}`;
+			? { kind: "failed", message: "No chunk id sent with frame" }
+			: resolver.hermes
+				? await resolver.hermes(frame.chunk_id, frame.column)
+				: { kind: "failed", message: `No sourcemap uploaded for chunk id: ${frame.chunk_id}` };
+	if (found.kind === "located") {
+		const source = found.file === undefined ? undefined : sanitized(found.file);
+		return {
+			frame: frameOf({
+				mangled_name: frame.fn_name,
+				line: found.line,
+				column: found.column,
+				source,
+				in_app: source === undefined ? frame.in_app : !source.includes("node_modules"),
+				resolved_name: found.name,
+				lang: "javascript",
+				resolved: true,
+				synthetic: frame.synthetic,
+				suspicious: false,
+				junk_drawer: junk,
+			}),
+			...(found.context ? { context: found.context } : {}),
+		};
+	}
+	if (found.kind === "no_offset") {
+		// No position: a native function, or something else not minified.
+		return {
+			frame: frameOf({
+				mangled_name: frame.fn_name,
+				source: frame.source,
+				in_app: frame.in_app && frame.source !== "<anonymous>",
+				resolved_name: frame.fn_name,
+				lang: "javascript",
+				resolved: true,
+				synthetic: frame.synthetic,
+				suspicious: false,
+				junk_drawer: junk,
+			}),
+		};
+	}
 	return {
 		frame: frameOf({
 			mangled_name: frame.fn_name,
@@ -1340,10 +1407,10 @@ async function resolveHermes(
 			in_app: frame.in_app,
 			lang: "javascript",
 			resolved: false,
-			resolve_failure: failure,
+			resolve_failure: found.kind === "pending" ? `${PENDING_FAILURE}${found.ref}` : found.message,
 			synthetic: frame.synthetic,
 			suspicious: false,
-			junk_drawer: { raw_frame: rawHermes(frame) },
+			junk_drawer: junk,
 		}),
 	};
 }
@@ -1679,4 +1746,8 @@ export const NO_SOURCE_MAPS: SourceMapResolver = {
 		ref.url !== undefined
 			? { kind: "no_sourcemap", url: ref.url }
 			: { kind: "other", message: `No sourcemap uploaded for chunk id: ${ref.chunkId ?? ""}` },
+	hermes: async (chunkId) => ({
+		kind: "failed",
+		message: `No sourcemap uploaded for chunk id: ${chunkId}`,
+	}),
 };

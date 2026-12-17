@@ -6,9 +6,10 @@
  * data URL's; `)]}'` before the JSON is skipped. The tokens are kept as
  * columns of numbers, not objects: a large map has millions.
  *
- * Not read here: Hermes maps (`x_facebook_sources`), whose frames are React
- * Native's, decoded as regular maps; and range mappings, whose only use is a
- * token's source column between two tokens, which nothing here asks.
+ * A Hermes map (`x_facebook_sources`) decodes here as a regular one, as
+ * symbolic reads it for a JavaScript frame; React Native's frames read its
+ * scopes too, in `hermesmap.ts`. Not read here: range mappings, whose only
+ * use is a token's source column between two tokens, which nothing here asks.
  */
 
 /** Why a map did not decode: rust-sourcemap's `Error`, in its words. */
@@ -50,7 +51,7 @@ for (const [i, c] of Array.from(
  * A segment's numbers into `out`, how many. A character that is not base64
  * reads as 31 with more to come, as rust-sourcemap's table has it.
  */
-function vlqSegment(mappings: string, from: number, to: number, out: number[]): number {
+export function vlqSegment(mappings: string, from: number, to: number, out: number[]): number {
 	let n = 0;
 	let cur = 0;
 	let shift = 0;
@@ -75,7 +76,7 @@ function vlqSegment(mappings: string, from: number, to: number, out: number[]): 
 }
 
 /** `(a + b) as u32`: wrapped into 32 bits. */
-const u32 = (n: number) => n >>> 0;
+export const u32 = (n: number) => n >>> 0;
 
 const RANGE_CHARS = /^[A-Za-z0-9+/]*$/;
 
@@ -149,6 +150,7 @@ function checkRaw(raw: unknown): Record<string, unknown> {
 	if (Array.isArray(map.ignoreList)) {
 		for (const item of map.ignoreList) if (!isU32(item)) throw badType(item, "u32");
 	}
+	checkFacebook(map);
 	if (Array.isArray(map.sections)) {
 		for (const section of map.sections as unknown[]) {
 			if (typeof section !== "object" || section === null || Array.isArray(section)) {
@@ -173,6 +175,43 @@ function checkRaw(raw: unknown): Record<string, unknown> {
 }
 
 /**
+ * Metro's and Hermes's own fields, as serde reads them: `x_facebook_offsets`
+ * (`Option<Vec<Option<u32>>>`), `x_metro_module_paths` (`Option<Vec<String>>`)
+ * and `x_facebook_sources`, each source's list of scope maps, each its
+ * `names` and `mappings`.
+ */
+function checkFacebook(map: Record<string, unknown>) {
+	const offsets = map.x_facebook_offsets;
+	if (offsets !== undefined && offsets !== null) {
+		if (!Array.isArray(offsets)) throw badType(offsets, "a sequence");
+		for (const item of offsets) if (item !== null && !isU32(item)) throw badType(item, "u32");
+	}
+	const paths = map.x_metro_module_paths;
+	if (paths !== undefined && paths !== null) {
+		if (!Array.isArray(paths)) throw badType(paths, "a sequence");
+		for (const item of paths) if (typeof item !== "string") throw badType(item, "a string");
+	}
+	const sources = map.x_facebook_sources;
+	if (sources === undefined || sources === null) return;
+	if (!Array.isArray(sources)) throw badType(sources, "a sequence");
+	for (const source of sources) {
+		if (source === null) continue;
+		if (!Array.isArray(source)) throw badType(source, "a sequence");
+		for (const scope of source as unknown[]) {
+			if (typeof scope !== "object" || scope === null || Array.isArray(scope)) {
+				throw badType(scope, "struct FacebookScopeMapping");
+			}
+			const { names, mappings } = scope as { names?: unknown; mappings?: unknown };
+			if (names === undefined) throw new SourceMapError("bad json: missing field `names`");
+			if (!Array.isArray(names)) throw badType(names, "a sequence");
+			for (const name of names) if (typeof name !== "string") throw badType(name, "a string");
+			if (mappings === undefined) throw new SourceMapError("bad json: missing field `mappings`");
+			if (typeof mappings !== "string") throw badType(mappings, "a string");
+		}
+	}
+}
+
+/**
  * `strip_junk_header`: a first line of `)`, `]`, `}` and `'`, which some
  * servers put before JSON, skipped; a `\r` there must be followed by `\n`.
  */
@@ -194,6 +233,11 @@ function stripJunkHeader(text: string): string {
 
 /** A map's text decoded: `decode_slice`, an index map flattened. */
 export function decodeSourceMap(text: string): DecodedMap {
+	return decodeChecked(parseSourceMap(text));
+}
+
+/** A map's text read as serde reads `RawSourceMap`, before it is decoded. */
+export function parseSourceMap(text: string): Record<string, unknown> {
 	let raw: unknown;
 	try {
 		raw = JSON.parse(stripJunkHeader(text));
@@ -201,10 +245,11 @@ export function decodeSourceMap(text: string): DecodedMap {
 		if (error instanceof SourceMapError) throw error;
 		throw new SourceMapError(`bad json: ${(error as Error).message}`);
 	}
-	return decodeChecked(checkRaw(raw));
+	return checkRaw(raw);
 }
 
-function decodeChecked(raw: Record<string, unknown>): DecodedMap {
+/** A map read by `parseSourceMap` decoded: an index map flattened. */
+export function decodeChecked(raw: Record<string, unknown>): DecodedMap {
 	return raw.sections !== undefined && raw.sections !== null ? flatten(raw) : decodeRegular(raw);
 }
 
@@ -327,7 +372,7 @@ class Columns {
 }
 
 /** `decode_regular`. */
-function decodeRegular(raw: Record<string, unknown>): DecodedMap {
+export function decodeRegular(raw: Record<string, unknown>): DecodedMap {
 	const names = namesOf(raw);
 	const rawSources = (raw.sources as (string | null)[] | undefined) ?? [];
 	const mappings = (raw.mappings as string | undefined) ?? "";

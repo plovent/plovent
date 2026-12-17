@@ -40,8 +40,8 @@ const pending = (frame: Properties) =>
 
 /**
  * A stored frame's raw frame, as its event sent it: JavaScript's on the web
- * or Node's, which keeps a `module` (`rawJs`, `rawNode`), the only frames
- * whose maps load late.
+ * or Node's, which keeps a `module` (`rawJs`, `rawNode`), or React Native's
+ * (`rawHermes`), the only frames whose maps load late.
  */
 function rawOf(frame: Properties): RawFrame | undefined {
 	const junk = frame.junk_drawer;
@@ -50,7 +50,12 @@ function rawOf(frame: Properties): RawFrame | undefined {
 	try {
 		return readRawFrame({
 			...raw,
-			platform: Object.hasOwn(raw, "module") ? "node:javascript" : "web:javascript",
+			// A Hermes frame keeps its chunk id as cymbal serializes it, `chunkId`.
+			platform: Object.hasOwn(raw, "chunkId")
+				? "hermes"
+				: Object.hasOwn(raw, "module")
+					? "node:javascript"
+					: "web:javascript",
 		});
 	} catch {
 		return undefined;

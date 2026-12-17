@@ -6,5 +6,6 @@
  * compiles it at all.
  */
 
+export { decodeHermesMap, locateHermes } from "./hermesmap.ts";
 export { buildSourceMapCache } from "./smcache.ts";
 export { locate } from "./symbols.ts";

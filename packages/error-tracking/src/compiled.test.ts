@@ -3,6 +3,7 @@
  * resolves them without their symbol files (`langs/{hermes,java,apple,
  * native}.rs` at `6e7cc9f`), held to the tests there that do not need a
  * symbol file: their ids, the frames passed through, and the failures.
+ * Hermes frames resolved through their maps are in `hermes.test.ts`.
  */
 
 import { describe, expect, it } from "vitest";
