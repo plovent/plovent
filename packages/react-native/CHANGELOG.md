@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **The client.** `createPlovent({ projectToken, apiHost })` is `@plovent/browser`'s core, built
+  into this package from its source, on a device: events say `$lib: plovent-react-native`, with
+  the app's name, id, version and build, the device and its OS (`expo-application`,
+  `expo-device`, `expo-localization` where the app has them), and the screen's size. What it keeps,
+  the person, their session and their opt-out, is kept in a file in Expo's document directory,
+  else AsyncStorage, else memory; so are the events not yet sent, which go out when the app next
+  starts. It answers at once, and what is asked of it before it has read what it keeps waits in
+  order. `screen()` captures `$screen` and names the screen on later events; `identify`, `group`,
+  `reset`, `optIn` and `optOut` are the browser client's. `Application Installed`, `Updated`,
+  `Opened` and `Backgrounded` are captured unless `captureAppLifecycleEvents: false`, and the app
+  going to the background sends what is queued. `PloventProvider` gives the client to
+  `usePlovent()`, and captures Expo Router's screens by their path.
 - **Hermes source maps from a release build.** `getPloventExpoConfig` (`@plovent/react-native/metro`)
   is Expo's Metro config with each native release bundle recording its chunk id, Expo's debug
   id, in `_ploventChunkIds`, which a Hermes frame is resolved by. The config plugin

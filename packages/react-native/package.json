@@ -1,7 +1,7 @@
 {
   "name": "@plovent/react-native",
   "version": "0.1.0",
-  "description": "Plovent for Expo and React Native: the Metro config and config plugin that make a release build's Hermes errors resolve to their source.",
+  "description": "Plovent for Expo and React Native: product analytics with the app's screens and life, and the Metro config and config plugin that make a release build's Hermes errors resolve to their source.",
   "keywords": [
     "analytics",
     "error-tracking",
@@ -31,6 +31,11 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    ".": {
+      "@plovent/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
     "./metro": {
       "@plovent/source": "./src/metro.ts",
       "types": "./dist/metro.d.ts",
@@ -46,6 +51,10 @@
   },
   "publishConfig": {
     "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
       "./metro": {
         "types": "./dist/metro.d.ts",
         "default": "./dist/metro.js"
@@ -60,19 +69,26 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node ../../scripts/build-package.mjs",
-    "prepack": "node ../../scripts/build-package.mjs && node ../../scripts/package-notices.mjs copy",
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs && node ../../scripts/package-notices.mjs copy",
     "postpack": "node ../../scripts/package-notices.mjs remove",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "@plovent/browser": "workspace:*",
     "@plovent/cli": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "catalog:",
-    "@plovent/api": "workspace:*",
-    "@plovent/error-tracking": "workspace:*",
-    "@types/node": "catalog:"
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "esbuild": "catalog:",
+    "jsdom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0"
   }
 }

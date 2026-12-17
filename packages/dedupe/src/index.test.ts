@@ -8,8 +8,11 @@ import {
 	dedupeObjectName,
 	dedupeObjectsOf,
 	dedupePoolFor,
+	keptFor,
 	objectDeduplicator,
+	SAVED_QUEUE_MS,
 } from "./index.ts";
+import { MEMORY_MS } from "./object.ts";
 
 let n = 0;
 const tenant = () => ({ project_id: `project-${n++}` }) as Tenant;
@@ -99,6 +102,14 @@ describe("objectDeduplicator", () => {
 });
 
 describe("dedupeKey and DEDUPE_OBJECTS", () => {
+	it("remembers a mobile SDK's events for as long as its saved queue may send them again", () => {
+		for (const lib of ["posthog-react-native", "posthog-ios", "plovent-react-native"]) {
+			expect(keptFor(lib)).toBe(SAVED_QUEUE_MS);
+		}
+		expect(keptFor("plovent-browser")).toBe(MEMORY_MS);
+		expect(keptFor("")).toBe(MEMORY_MS);
+	});
+
 	it("takes an event's uuid in lowercase", () => {
 		expect(dedupeKey({ uuid: uuid(1).toUpperCase() }, "v")).toBe(uuid(1));
 	});

@@ -1504,22 +1504,34 @@ importers:
 
   packages/react-native:
     dependencies:
+      '@plovent/browser':
+        specifier: workspace:*
+        version: link:../browser
       '@plovent/cli':
         specifier: workspace:*
         version: link:../cli
     devDependencies:
-      '@cloudflare/workers-types':
-        specifier: 'catalog:'
-        version: 5.20261129.1
-      '@plovent/api':
-        specifier: workspace:*
-        version: link:../api
-      '@plovent/error-tracking':
-        specifier: workspace:*
-        version: link:../error-tracking
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.3.0(@types/react@19.3.3)
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
+      jsdom:
+        specifier: 'catalog:'
+        version: 31.0.1(@noble/hashes@2.4.0)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.1(react@19.3.1)
 
   packages/replay:
     dependencies:

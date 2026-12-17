@@ -62,14 +62,19 @@ export const SAVED_QUEUE_MS = 3 * 24 * 3_600_000;
  */
 export const ANSWER_MS = 15_000;
 
-/** The SDKs that save their queue across app restarts: PostHog's mobile ones. */
+/** The SDKs that save their queue across app restarts: PostHog's mobile ones, and Plovent's. */
 const SAVED_QUEUES = new Set([
 	"posthog-ios",
 	"posthog-android",
 	"posthog-react-native",
 	"posthog-flutter",
 	"posthog-unity",
+	"plovent-react-native",
 ]);
+
+/** How long an event from an SDK is remembered: a saved queue's for as long as it may be sent again. */
+export const keptFor = (lib: string): number =>
+	SAVED_QUEUES.has(lib) ? SAVED_QUEUE_MS : MEMORY_MS;
 
 /**
  * How an object is chosen: one per visitor, or a pool of `objects` per
@@ -230,7 +235,7 @@ export function objectDeduplicator(
 				if (key === null) continue;
 				const lib = libOf(wire);
 				const name = dedupeObjectName(objects, tenant.project_id, distinctId);
-				const keepMs = SAVED_QUEUES.has(lib) ? SAVED_QUEUE_MS : MEMORY_MS;
+				const keepMs = keptFor(lib);
 				const one = asked.get(name) ?? { name, indexes: [], claims: [] };
 				one.indexes.push(index);
 				one.claims.push({ key, keepMs });

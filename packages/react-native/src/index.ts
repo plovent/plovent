@@ -1,0 +1,16 @@
+/*
+ * `@plovent/react-native` on a device: the client, and the provider and hook
+ * that give it to React.
+ */
+
+import { createPloventWith, type Plovent, type PloventOptions } from "./client.ts";
+import { nativeHost } from "./native.ts";
+
+export type { Plovent, PloventOptions } from "./client.ts";
+export type { StorageKind } from "./storage.ts";
+export { PloventProvider, type PloventProviderProps, usePlovent } from "./react.tsx";
+
+/** The app's client, made once at its start. */
+export function createPlovent(options: PloventOptions): Plovent {
+	return createPloventWith(options, nativeHost());
+}

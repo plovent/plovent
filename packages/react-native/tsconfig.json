@@ -1,7 +1,15 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["node", "@cloudflare/workers-types"]
+    // The client is built with `@plovent/browser`'s core from its source (src/core.ts),
+    // which is checked here with the settings it is written for.
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "jsx": "react-jsx",
+    // `@plovent/browser/src/*`, which the repository alone resolves (its `@plovent/source` export).
+    "paths": { "@plovent/browser/src/*": ["../browser/src/*"] },
+    "exactOptionalPropertyTypes": true,
+    "erasableSyntaxOnly": false
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vitest.config.ts"]
 }

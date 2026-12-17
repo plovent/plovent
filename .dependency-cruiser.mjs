@@ -32,8 +32,15 @@ export default {
 				"This import resolves to nothing: a typo, a missing file, or a package that isn't installed.",
 			from: {},
 			// Vite's virtual modules exist only in a build: a plugin makes them. Astro's own
-			// (`astro:content`) likewise: its build makes them.
-			to: { couldNotResolve: true, pathNot: "^(?:virtual|astro):" },
+			// (`astro:content`) likewise: its build makes them. React Native and Expo's modules,
+			// which `@plovent/react-native` takes from the app it runs in, Metro bundling them
+			// there: React Native itself (never installed here; packages/react-native/src/types),
+			// and the optional ones, each required in a `try` and gone without where not installed.
+			to: {
+				couldNotResolve: true,
+				pathNot:
+					"^(?:virtual|astro):|^(?:react-native|expo-router|expo-file-system|expo-application|expo-device|expo-localization|@react-native-async-storage/async-storage)$",
+			},
 		},
 		{
 			name: "no-undeclared-dependency",

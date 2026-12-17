@@ -1,17 +1,18 @@
 /**
  * The steps a native release build runs: the composer Xcode is pointed at,
  * which copies the chunk id across, and the uploads after Xcode's and
- * Gradle's bundling, against Plovent's own handlers (`@plovent/cli`'s
- * `tests/deployment.ts`, borrowed by path). None fails a build.
+ * Gradle's bundling, against a stand-in for the deployment's routes
+ * (`tests/deployment.ts`; `@plovent/cli`'s own tests upload to Plovent's
+ * handlers). None fails a build.
  */
 
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mobileReleaseHashId } from "@plovent/error-tracking";
+import { releaseHashId } from "@plovent/cli";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startDeployment, type TestDeployment } from "../../cli/src/tests/deployment.ts";
 import { type BuildIo, buildStep, composeSourceMaps, originalComposer } from "./native-build.ts";
+import { type StandIn, startStandIn } from "./tests/deployment.ts";
 
 const CHUNK = "bfccccb2-e207-453b-a05a-65e3424162ee";
 const COMPOSED = JSON.stringify({
@@ -85,9 +86,9 @@ describe("the composer Xcode is pointed at", () => {
 });
 
 describe("the uploads after bundling", () => {
-	let deployment: TestDeployment;
+	let deployment: StandIn;
 	beforeEach(async () => {
-		deployment = await startDeployment();
+		deployment = await startStandIn();
 	});
 	afterEach(async () => {
 		await deployment.close();
@@ -113,8 +114,14 @@ describe("the uploads after bundling", () => {
 		expect(xcode.out).toEqual([
 			"Plovent: Hermes source maps for com.example.app@1.4.0+42: 1 uploaded, 0 already held.",
 		]);
-		const [release] = await deployment.issues.releases();
-		expect(release?.hash_id).toBe(await mobileReleaseHashId("com.example.app", "1.4.0", "42"));
+		expect(deployment.releases).toEqual([
+			{
+				hashId: releaseHashId("com.example.app", "1.4.0+42"),
+				project: "com.example.app",
+				version: "1.4.0+42",
+			},
+		]);
+		expect([...deployment.sets]).toEqual([CHUNK]);
 	});
 
 	it("in Xcode, do nothing where bundling was skipped, and never fail the build", async () => {

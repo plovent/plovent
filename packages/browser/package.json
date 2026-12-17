@@ -168,6 +168,9 @@
       "import": "./dist/exposures-adobe.mjs",
       "require": "./dist/exposures-adobe.cjs"
     },
+    "./src/*": {
+      "@plovent/source": "./src/*"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

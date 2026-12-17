@@ -1,0 +1,43 @@
+/*
+ * The package's tests, with `@plovent/browser`'s core as its build takes it
+ * in: this package's version.ts in place of the browser's (scripts/build.mjs).
+ */
+
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+const root = dirname(fileURLToPath(import.meta.url));
+const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+	version: string;
+};
+const browserSource = join(root, "../browser/src");
+
+export default defineConfig({
+	define: { __PLOVENT_REACT_NATIVE_VERSION__: JSON.stringify(version) },
+	resolve: {
+		// `@plovent/browser/src/*`, which the repository alone resolves (its `@plovent/source` export).
+		alias: [{ find: /^@plovent\/browser\/src\/(.*)$/u, replacement: `${browserSource}/$1` }],
+	},
+	plugins: [
+		{
+			name: "plovent-react-native-version",
+			enforce: "pre",
+			resolveId(source, importer) {
+				const target =
+					source.startsWith(".") && importer ? resolve(dirname(importer), source) : source;
+				return target === join(browserSource, "version.ts")
+					? join(root, "src/version.ts")
+					: undefined;
+			},
+		},
+	],
+	test: {
+		name: "react-native",
+		root,
+		include: ["src/**/*.test.{ts,tsx}"],
+		// Node 25 on has a global `localStorage` and `sessionStorage` that the core would find.
+		execArgv: ["--no-experimental-webstorage"],
+	},
+});

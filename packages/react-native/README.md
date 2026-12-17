@@ -1,15 +1,84 @@
 # @plovent/react-native
 
-Plovent for Expo and React Native apps. This first part makes a release
-build's errors resolve to their source: the frames Hermes reports, a function
-name and a bytecode offset each, become the app's own files, lines and
-function names in error tracking.
+Plovent for Expo and React Native apps: product analytics with the app's
+screens and life, and a release build's errors resolved to their source,
+the frames Hermes reports becoming the app's own files, lines and function
+names in error tracking.
 
 ```sh
 pnpm add @plovent/react-native
+npx expo install expo-application expo-device expo-localization
 ```
 
-It needs Expo SDK 58 or later, with Hermes, as Expo builds by default.
+It needs Expo SDK 58 or later, with Hermes, as Expo builds by default. The
+three Expo modules are optional: they say which app, version and build an
+event came from, and from which device and locale.
+
+## The client
+
+Made once, at the app's start:
+
+```ts
+// plovent.ts
+import { createPlovent } from "@plovent/react-native";
+
+export const plovent = createPlovent({
+	projectToken: "phc_…",
+	apiHost: "https://plovent.example.com",
+});
+```
+
+And given to the app's components in its root layout:
+
+```tsx
+// app/_layout.tsx
+import { PloventProvider } from "@plovent/react-native";
+import { Stack } from "expo-router";
+import { plovent } from "../plovent";
+
+export default function Layout() {
+	return (
+		<PloventProvider client={plovent}>
+			<Stack />
+		</PloventProvider>
+	);
+}
+```
+
+Under Expo Router, the provider captures each screen the app shows as
+`$screen`, named by its path; `screens={false}` leaves that to the app, with
+`plovent.screen(name)`. A component takes the client with `usePlovent()`:
+
+```ts
+const plovent = usePlovent();
+plovent.capture("Checkout started", { items: 3 });
+await plovent.identify(user.id, { email: user.email });
+plovent.reset(); // on sign-out
+```
+
+`group(type, key, properties)`, `optOut()`, `optIn()` and `hasOptedOut()`
+are there too, and `flush()` and `shutdown()`.
+
+The client answers at once. What it keeps is read from the device first,
+and what the app asks of it until then waits, in order, each event with the
+time it was captured; `await plovent.ready()` says when it is read.
+
+- **What each event says:** `$lib: plovent-react-native` and its version;
+  the app's name, id, version and build (`$app_name`, `$app_namespace`,
+  `$app_version`, `$app_build`); the device's maker and model, its OS and
+  version, locale and time zone; and the screen's size. `appProperties`
+  adds to them, or, as a function given what was found, replaces them.
+- **The app's life:** `Application Installed` the first time it runs,
+  `Application Updated` when its build changes (with `previous_version` and
+  `previous_build`), `Application Opened` at launch (`from_background:
+  false`, with the `url` it was opened with) and each time it comes back
+  (`from_background: true`), and `Application Backgrounded`.
+  `captureAppLifecycleEvents: false` captures none of them.
+- **What it keeps:** the person, their session and their opt-out, in a
+  file in Expo's document directory (`expo-file-system`, which Expo apps
+  have), else AsyncStorage, else memory, where nothing outlives the app;
+  `storage` chooses one. Events not yet sent are kept too, and sent when the
+  app next starts; the app going to the background sends what is queued.
 
 ## Metro
 
@@ -79,6 +148,12 @@ An update runs on a build already installed, and its errors are tied to that
 build's release, so name the build's version and build number.
 
 ## Compatibility
+
+Events are sent over Capture V1, as posthog-react-native 5.x sends them,
+with its names for the app, the device and the app's life. Where it
+differs: the app's life is captured unless turned off, where
+posthog-react-native captures it only when turned on, and each event says
+the runtime's time zone where `expo-localization` is not installed.
 
 The chunk id is recorded as posthog-react-native's Metro config records it,
 through Expo's `unstable_beforeAssetSerializationPlugins`, under Plovent's own

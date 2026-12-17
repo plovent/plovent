@@ -26,7 +26,7 @@ export default defineConfig({
 					// took one past the default 5 s (6.3 s): slow, not wrong.
 					testTimeout: 60_000,
 					include: [
-						"packages/{schema,wire-posthog,ingest,adapters,query,ai-costs,rollup,iceberg,sql,mcp,flags,replay,error-tracking,hog,destinations,batch-exports,warehouse,library,alerts,modeling,openfeature,evaluations,skills,cli,react-native,vite,astro,worker,ui}/src/**/*.test.ts",
+						"packages/{schema,wire-posthog,ingest,adapters,query,ai-costs,rollup,iceberg,sql,mcp,flags,replay,error-tracking,hog,destinations,batch-exports,warehouse,library,alerts,modeling,openfeature,evaluations,skills,cli,vite,astro,worker,ui}/src/**/*.test.ts",
 						// The API's own tests run in workerd; these need DuckDB, which runs in Node.
 						"packages/api/src/**/*.node.test.ts",
 						"conformance/**/*.test.ts",
@@ -51,6 +51,8 @@ export default defineConfig({
 			// The daily backup, over real R2 buckets and objects.
 			"apps/edge-self/vitest.config.ts",
 			"packages/person/vitest.config.ts",
+			// The React Native client, with the browser's core as its build takes it in.
+			"packages/react-native/vitest.config.ts",
 			"packages/api/vitest.config.ts",
 			"packages/adapters/vitest.config.ts",
 			"packages/group/vitest.config.ts",
