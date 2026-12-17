@@ -1,6 +1,6 @@
 # @plovent/react-native
 
-## Unreleased
+## 0.2.0
 
 - **Consent is `"auto"` unless set,** as `@plovent/vite`'s and `@plovent/astro`'s is: a person
   the deployment says must be asked, by their country, is counted a launch at a time until they say
