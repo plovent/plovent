@@ -50,12 +50,14 @@ checks.
 | posthog-rs | 0.27.0 (crates.io), its `capture-v1` feature | Capture V1 | Rust | 93 / 0 / 11 | 120 | 2026-10-01 |
 | @posthog/browser | 0.0.3 at posthog-js `c7bf8ca`, **unreleased** | Capture V1 | headless Chrome | 90 / 2 / 12 | 117 | 2026-10-01 |
 | @plovent/browser | 0.1.0, this repository's `packages/browser` | Capture V1 | headless Chrome | 90 / 2 / 12 | 117 | 2026-10-01 |
+| posthog-react-native | 5.4.2 (npm), by default | Capture V1 | Node, React Native stood in | 92 / 0 / 12 | 116 | 2026-12-17 |
+| @plovent/react-native | 0.1.0, this repository's `packages/react-native` | Capture V1 | Node, React Native stood in | 90 / 0 / 14 | 115 | 2026-12-17 |
 <!-- recordings:end -->
 
-All fourteen are **wire** recordings: the SDK's own transport sent every byte,
+All sixteen are **wire** recordings: the SDK's own transport sent every byte,
 with its own queue, retries, backoff and compression.
 
-Replayed through Plovent, every request of the 799 contracts that passed
+Replayed through Plovent, every request of the 979 contracts that passed
 and sent anything is accepted; every event is stored with the uuid, name and
 distinct id PostHog's mock read; the contracts' own assertions hold on the
 stored events; and wherever a contract did not script the mock's answer,
@@ -363,6 +365,51 @@ page not asking again.
 ```sh
 cd conformance/adapters && node chrome/plovent-site.js
 ```
+
+### React Native: posthog-react-native and @plovent/react-native
+
+posthog-react-native 5.x sends Capture V1 by default, and so does
+@plovent/react-native, this repository's client for Expo and React Native
+apps (`packages/react-native`), which is @plovent/browser's core on a device.
+`adapters/react-native/adapter.js` runs either in Node, whole, with its own
+queue, retries and fetch, against a stand-in for React Native
+(`adapters/react-native/device.js`): an iPhone in the foreground.
+posthog-react-native, pinned in `adapters/package.json`, finds the stand-in
+as `react-native`; @plovent/react-native, built first (`pnpm --filter
+@plovent/react-native build`), is given it as its host, as its own tests give
+one. Neither finds Expo's modules, AsyncStorage or PostHog's native plugin,
+and neither has `CompressionStream`, which Hermes, React Native and Expo lack,
+so each sends uncompressed JSON as it does on a device, and the adapter claims
+no encoding. As with the browser clients, each client is pointed at the
+adapter, which forwards the exact bytes to the mock and answers remote config
+with Plovent's own handler; the app's life, flags and error autocapture are
+off, so the contracts' events are the first; and each starts identified, so
+that a new distinct id per event adds no `$identify`: @plovent/react-native
+from a kept state, posthog-react-native by keeping the id and its person mode
+as its `identify()` keeps them.
+
+posthog-react-native passes every contract it runs, and skips
+`max_retries_respected`: it resends between flushes, backing off, with no
+retry count to set. @plovent/react-native's verdicts are @plovent/browser's,
+but for the browser's two compression failures, which it skips as it claims
+no encoding; it sends
+to `/i/v1/b`, which the mock does not serve, and on the 404 sends the same
+batch at once to PostHog's path, as to a deployment from before `/i/v1/b`,
+which is what is recorded. Its events say the app and the device under
+posthog-react-native's names; posthog-react-native's also carry `$lib`,
+`$is_identified`, `$active_feature_flags` and `$recording_status` as
+properties, and @plovent/react-native's `$device_id` and `$timezone`.
+
+`plovent-react-native.test.ts` checks the client end to end through
+Plovent's own router (its own project, `vitest.react-native.config.ts`, with
+the core as the package's build takes it in): its events under its name with
+the app, the device and the app's life; a client's flags from `/flags`, one
+targeting the app's version; a Hermes error from cymbal's `raw_stack.txt`
+made an issue, its frames resolved through the composed map uploaded under the
+bundle's chunk id and the issue tied to the app's release; and what it
+captured offline sent at the next launch as it was captured, with a batch sent
+again after a lost answer dropped as a copy by its uuid, kept for the three
+days a saved queue may send it again.
 
 ## Session replay
 

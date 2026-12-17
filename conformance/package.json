@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "esbuild": "catalog:"
+    "esbuild": "catalog:",
+    "vitest": "catalog:"
   }
 }

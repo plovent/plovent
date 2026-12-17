@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 // Projects because they need different runtimes: the core packages are pure
 // and run in node, anything touching a Durable Object has to run in real
@@ -46,8 +46,11 @@ export default defineConfig({
 						// The framework recipes' own files, run against Plovent's own /flags and proxy check.
 						"examples/recipes/*.test.{ts,tsx}",
 					],
+					// Its own project below, with the React Native client's core.
+					exclude: [...configDefaults.exclude, "conformance/plovent-react-native.test.ts"],
 				},
 			},
+			"conformance/vitest.react-native.config.ts",
 			// The daily backup, over real R2 buckets and objects.
 			"apps/edge-self/vitest.config.ts",
 			"packages/person/vitest.config.ts",

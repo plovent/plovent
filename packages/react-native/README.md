@@ -211,10 +211,9 @@ build's release, so name the build's version and build number.
 ## Compatibility
 
 Events are sent over Capture V1, as posthog-react-native 5.x sends them,
-with its names for the app, the device and the app's life. Where it
-differs: the app's life is captured unless turned off, where
-posthog-react-native captures it only when turned on; each event says
-the runtime's time zone where `expo-localization` is not installed; and
+with its names for the app, the device and the app's life, which both
+capture unless turned off. Where it differs: each event says the
+runtime's time zone where `expo-localization` is not installed;
 flags older than five minutes are asked for again when the app comes back,
 where posthog-react-native asks again only when told to; and errors are
 captured as the project's settings say unless set, where

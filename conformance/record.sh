@@ -41,6 +41,11 @@ cd "$(dirname "$0")"
 # (adapters/chrome/build.mjs) and driven in headless Chrome by our adapter.
 # plovent-browser is this repository's own client (packages/browser),
 # ported from it and driven by the same adapter.
+#
+# posthog-react-native 5.x speaks Capture V1 by default, and so does
+# @plovent/react-native (packages/react-native), built here first; both run
+# in Node against a stand-in for React Native (adapters/react-native), in
+# UTC, so the time zone the client reads is no one's.
 SDKS=(
   "posthog-js|posthog-js|node chrome/posthog-js.js|client|18580|18582|v0|capture"
   "posthog-node-v0|posthog-node|node node/adapter.js|server|18680|18681|v0|capture capture_ai"
@@ -56,6 +61,8 @@ SDKS=(
   "posthog-rs-v1|posthog-rs-v1|./rust/target/v1/debug/sdk-adapter|server|8080|19581|v1|capture_v1"
   "posthog-browser|posthog-browser|node chrome/adapter.js|client|18380|18382|v1|capture_v1"
   "plovent-browser|plovent-browser|env CLIENT=plovent node chrome/adapter.js|client|18480|18482|v1|capture_v1"
+  "posthog-react-native|posthog-react-native|env TZ=UTC node react-native/adapter.js|client|19680|19682|v1|capture_v1"
+  "plovent-react-native|plovent-react-native|env TZ=UTC CLIENT=plovent node react-native/adapter.js|client|19780|19782|v1|capture_v1"
 )
 
 # Some of PostHog's adapters fix a port, whatever they are told: posthog-go
@@ -75,6 +82,11 @@ SKIPS_posthog_rs=(
 )
 # The same three: Plovent's client keeps @posthog/browser's options here.
 SKIPS_plovent_browser=("${SKIPS_posthog_browser[@]}")
+# And its React Native client, which is the same client on a device.
+SKIPS_plovent_react_native=("${SKIPS_posthog_browser[@]}")
+SKIPS_posthog_react_native=(
+  "max_retries=the client has no retry-count option for Capture V1, and resends between flushes, backing off"
+)
 
 record() {
   local id=$1 name=$2 command=$3 type=$4 port=$5 mock=$6 protocol=$7 suites=$8
@@ -100,6 +112,8 @@ record() {
     (cd adapters && node chrome/build.mjs)
   elif [[ $id == plovent-browser ]]; then
     (cd adapters && node chrome/build.mjs plovent)
+  elif [[ $id == plovent-react-native ]]; then
+    (cd .. && pnpm --filter @plovent/react-native build >/dev/null)
   fi
 
   # shellcheck disable=SC2086 # the command is words, deliberately split

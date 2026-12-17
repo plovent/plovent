@@ -93,6 +93,16 @@ const SDKS: Record<
 		runsIn: "headless Chrome",
 		build: (version) => `${version}, this repository's \`packages/browser\``,
 	},
+	"posthog-react-native": {
+		name: "posthog-react-native",
+		runsIn: "Node, React Native stood in",
+		build: (version) => `${version} (npm), by default`,
+	},
+	"plovent-react-native": {
+		name: "@plovent/react-native",
+		runsIn: "Node, React Native stood in",
+		build: (version) => `${version}, this repository's \`packages/react-native\``,
+	},
 };
 
 const PROTOCOLS: Record<string, string> = { v0: "First (v0)", v1: "Capture V1" };

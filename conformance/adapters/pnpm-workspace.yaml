@@ -11,9 +11,19 @@ minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - posthog-js
   - posthog-node
+  - posthog-react-native
   - '@posthog/browser-common'
   - '@posthog/core'
   - '@posthog/types'
+
+# posthog-react-native runs in Node here, against a stand-in for React Native
+# (react-native/device.js), so React Native itself is never installed: its
+# peer is marked optional, which pnpm leaves out rather than installing.
+packageExtensions:
+  posthog-react-native:
+    peerDependenciesMeta:
+      react-native:
+        optional: true
 
 allowBuilds:
   # A dependency of posthog-js whose postinstall only prints a banner.

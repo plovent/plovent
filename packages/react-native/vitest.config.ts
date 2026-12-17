@@ -2,13 +2,14 @@
  * The package's tests, with `@plovent/browser`'s core as its build takes it
  * in: this package's version.ts in place of the browser's (scripts/build.mjs).
  * The web client's tests share that core, so its events say this package's
- * name here, where in an app they say the browser's.
+ * name here, where in an app they say the browser's. `asBuilt` is the same
+ * for a test elsewhere that runs the client (conformance/).
  */
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { defineConfig, type ViteUserConfig } from "vitest/config";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
@@ -16,7 +17,8 @@ const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
 };
 const browserSource = join(root, "../browser/src");
 
-export default defineConfig({
+/** The client's core as the package's build takes it in. */
+export const asBuilt = {
 	define: { __PLOVENT_REACT_NATIVE_VERSION__: JSON.stringify(version) },
 	resolve: {
 		// `@plovent/browser/src/*`, which the repository alone resolves (its `@plovent/source` export),
@@ -30,8 +32,8 @@ export default defineConfig({
 	plugins: [
 		{
 			name: "plovent-react-native-version",
-			enforce: "pre",
-			resolveId(source, importer) {
+			enforce: "pre" as const,
+			resolveId(source: string, importer: string | undefined) {
 				const target =
 					source.startsWith(".") && importer ? resolve(dirname(importer), source) : source;
 				return target === join(browserSource, "version.ts")
@@ -40,6 +42,10 @@ export default defineConfig({
 			},
 		},
 	],
+} satisfies ViteUserConfig;
+
+export default defineConfig({
+	...asBuilt,
 	test: {
 		name: "react-native",
 		root,

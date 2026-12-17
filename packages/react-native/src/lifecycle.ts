@@ -7,8 +7,8 @@
  * false` and the URL it was opened with, and again with `from_background:
  * true` each time it comes back; `Application Backgrounded` when it goes. A
  * launch in the background (a background fetch, headless JS) captures its
- * opening when it first comes to the foreground. Plovent captures them unless
- * told not to, where posthog-react-native captures them only when told to.
+ * opening when it first comes to the foreground. Both capture them unless
+ * told not to (posthog-react-native since 4.39.0).
  *
  * Whether captured or not, the app going to the background writes what the
  * client keeps and sends what is queued, as the app may not run again.

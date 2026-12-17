@@ -70,17 +70,26 @@ behind**, and that is the figure to quote rather than the roll interval alone.
 | posthog-rs | 0.27.0 (crates.io), its `capture-v1` feature | Capture V1 | Rust | 93 / 0 / 11 | 120 | 2026-10-01 |
 | @posthog/browser | 0.0.3 at posthog-js `c7bf8ca`, **unreleased** | Capture V1 | headless Chrome | 90 / 2 / 12 | 117 | 2026-10-01 |
 | @plovent/browser | 0.1.0, this repository's `packages/browser` | Capture V1 | headless Chrome | 90 / 2 / 12 | 117 | 2026-10-01 |
+| posthog-react-native | 5.4.2 (npm), by default | Capture V1 | Node, React Native stood in | 92 / 0 / 12 | 116 | 2026-12-17 |
+| @plovent/react-native | 0.1.0, this repository's `packages/react-native` | Capture V1 | Node, React Native stood in | 90 / 0 / 14 | 115 | 2026-12-17 |
 <!-- recordings:end -->
 
-The first protocol is what every PostHog SDK sends by default, and the only
-one posthog-js and the mobile SDKs speak; each SDK above is recorded speaking
-it, as installed. Capture V1 is recorded from posthog-node, posthog-python,
-posthog-go and posthog-rs, each in its opt-in mode; from `@posthog/browser` —
-PostHog's unreleased browser client, recorded to hold Plovent to what a
-browser will send under it — and from Plovent's own client. PostHog's
-remaining SDKs — the mobile ones, Elixir and the deprecated Java client — send
-the same first-protocol batches to `/batch/`, but are not recorded, so they are
-supported rather than promised.
+The first protocol is what PostHog's server SDKs send by default, and the
+only one posthog-js speaks; each SDK above is recorded speaking it, as
+installed. Capture V1 is recorded from posthog-node, posthog-python,
+posthog-go and posthog-rs, each in its opt-in mode; from posthog-react-native,
+which sends it by default since 5.0.0; from `@posthog/browser` — PostHog's
+unreleased browser client, recorded to hold Plovent to what a browser will
+send under it — and from Plovent's own clients, `@plovent/browser` and
+`@plovent/react-native`. Both React Native clients run in Node with their own
+transport, against a stand-in for React Native: an iPhone in the foreground,
+with none of the optional modules and no `CompressionStream`, which Hermes
+lacks, so each sends uncompressed JSON as it does on a device
+(`conformance/adapters/react-native`). PostHog's native mobile SDKs,
+posthog-ios (4.5) and posthog-android (4.3), send Capture V1 to
+`/i/v1/analytics/events` by default; Elixir and the deprecated Java client
+send first-protocol batches to `/batch/`. None of these is recorded, so they
+are supported rather than promised.
 
 A contract an SDK failed is its own behaviour — how it retries, how it
 compresses — and is noted in [conformance/](conformance/README.md); a
@@ -105,25 +114,25 @@ The first protocol:
 Capture V1:
 
 <!-- contracts-v1:start: generated from the recordings by conformance/compatibility.ts -->
-| Suite | posthog-node | posthog-python | posthog-go | posthog-rs | @posthog/browser | @plovent/browser |
-|---|---|---|---|---|---|---|
-| `capture_ai/identity` | 2 of 2 | 2 of 2 | — | — | — | — |
-| `capture_ai/routing` | 2 of 2 | 2 of 2 | — | — | — | — |
-| `capture_ai/timestamp_format` | 1 of 1 | 1 of 1 | — | — | — | — |
-| `capture_v1/batch_behavior` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
-| `capture_v1/body_format` | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| `capture_v1/compression` | 3 of 6 (3 skipped) | 3 of 6 (3 skipped) | 3 of 6 (3 skipped) | 1 of 6 (5 skipped) | 1 of 6 (2 failed, 3 skipped) | 1 of 6 (2 failed, 3 skipped) |
-| `capture_v1/deduplication` | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
-| `capture_v1/endpoint_and_method` | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
-| `capture_v1/error_handling` | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
-| `capture_v1/event_format` | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 |
-| `capture_v1/event_options` | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) |
-| `capture_v1/geoip_and_historical_migration` | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 | 1 of 3 (2 skipped) | 1 of 3 (2 skipped) |
-| `capture_v1/header_behavior_on_retry` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
-| `capture_v1/partial_batch_handling` | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 |
-| `capture_v1/required_headers` | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
-| `capture_v1/response_format_validation` | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
-| `capture_v1/retry_behavior` | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 | 13 of 14 (1 skipped) | 13 of 14 (1 skipped) |
+| Suite | posthog-node | posthog-python | posthog-go | posthog-rs | @posthog/browser | @plovent/browser | posthog-react-native | @plovent/react-native |
+|---|---|---|---|---|---|---|---|---|
+| `capture_ai/identity` | 2 of 2 | 2 of 2 | — | — | — | — | — | — |
+| `capture_ai/routing` | 2 of 2 | 2 of 2 | — | — | — | — | — | — |
+| `capture_ai/timestamp_format` | 1 of 1 | 1 of 1 | — | — | — | — | — | — |
+| `capture_v1/batch_behavior` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| `capture_v1/body_format` | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| `capture_v1/compression` | 3 of 6 (3 skipped) | 3 of 6 (3 skipped) | 3 of 6 (3 skipped) | 1 of 6 (5 skipped) | 1 of 6 (2 failed, 3 skipped) | 1 of 6 (2 failed, 3 skipped) | 1 of 6 (5 skipped) | 1 of 6 (5 skipped) |
+| `capture_v1/deduplication` | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
+| `capture_v1/endpoint_and_method` | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| `capture_v1/error_handling` | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 | 1 of 1 |
+| `capture_v1/event_format` | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 |
+| `capture_v1/event_options` | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) | 6 of 12 (6 skipped) |
+| `capture_v1/geoip_and_historical_migration` | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 | 1 of 3 (2 skipped) | 1 of 3 (2 skipped) | 3 of 3 | 1 of 3 (2 skipped) |
+| `capture_v1/header_behavior_on_retry` | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| `capture_v1/partial_batch_handling` | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 | 13 of 13 |
+| `capture_v1/required_headers` | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 | 7 of 7 |
+| `capture_v1/response_format_validation` | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
+| `capture_v1/retry_behavior` | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 | 13 of 14 (1 skipped) | 13 of 14 (1 skipped) | 13 of 14 (1 skipped) | 13 of 14 (1 skipped) |
 <!-- contracts-v1:end -->
 
 ## Features
