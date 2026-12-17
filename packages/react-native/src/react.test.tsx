@@ -21,7 +21,10 @@ import {
 
 const recording = () => {
 	const screens: string[] = [];
-	const client = { screen: (name: string) => void screens.push(name) } as unknown as Plovent;
+	const client = {
+		screen: (name: string) => void screens.push(name),
+		capturesPages: false,
+	} as unknown as Plovent;
 	return { client, screens };
 };
 
@@ -58,7 +61,7 @@ describe("PloventProvider", () => {
 		expect(() => render(<Outside />)).toThrow("outside a <PloventProvider>");
 	});
 
-	it("captures Expo Router's screens, once a path, unless told not to", () => {
+	it("captures Expo Router's screens, once a path, unless told not to or on the web", () => {
 		const { client, screens } = recording();
 		let navigate: (path: string) => void = () => {};
 		let pathname = "/";
@@ -82,6 +85,11 @@ describe("PloventProvider", () => {
 		act(() => unmount?.());
 		render(<PloventProvider client={quiet.client} router={router} screens={false} />);
 		expect(quiet.screens).toEqual([]);
+		// On the web the client captures the pages it is shown itself.
+		const web = recording();
+		act(() => unmount?.());
+		render(<PloventProvider client={{ ...web.client, capturesPages: true }} router={router} />);
+		expect(web.screens).toEqual([]);
 	});
 });
 

@@ -9,7 +9,7 @@
  */
 
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
-import type { FlagValue, JsonType, Plovent } from "./client.ts";
+import type { FlagValue, JsonType, Plovent } from "./types.ts";
 
 declare const require: (id: string) => unknown;
 
@@ -44,7 +44,10 @@ function ExpoRouterScreens({ client, router }: { client: Plovent; router: ExpoRo
 
 export interface PloventProviderProps {
 	client: Plovent;
-	/** Whether to capture Expo Router's screens: true unless false. */
+	/**
+	 * Whether to capture Expo Router's screens: true unless false. On the web,
+	 * where the client captures the pages it is shown itself, never.
+	 */
 	screens?: boolean;
 	children?: ReactNode;
 	/** For tests: Expo Router, as the app has it. */
@@ -60,7 +63,7 @@ export function PloventProvider({
 	const routing = router ?? expoRouter;
 	return (
 		<PloventContext.Provider value={client}>
-			{screens && routing?.usePathname ? (
+			{screens && !client.capturesPages && routing?.usePathname ? (
 				<ExpoRouterScreens client={client} router={routing} />
 			) : null}
 			{children}

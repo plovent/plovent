@@ -1,10 +1,11 @@
 /*
- * `@plovent/react-native` on a device: the client, and the provider and hook
- * that give it to React.
+ * `@plovent/react-native` on a device: the client, and the provider and hooks
+ * that give it to React. On the web, index.web.ts.
  */
 
-import { createPloventWith, type Plovent, type PloventOptions } from "./client.ts";
+import { createPloventWith } from "./client.ts";
 import { nativeHost } from "./native.ts";
+import type { Plovent, PloventOptions } from "./types.ts";
 
 export type {
 	CaptureOptions,
@@ -13,7 +14,7 @@ export type {
 	Plovent,
 	PloventFlagsOptions,
 	PloventOptions,
-} from "./client.ts";
+} from "./types.ts";
 export type { ErrorCaptureConfig, PloventErrorsOptions } from "./errors.ts";
 export type { StorageKind } from "./storage.ts";
 export {

@@ -28,6 +28,10 @@
   rules and rate limit; on Hermes its frames say `platform: "hermes"` with the chunk id the bundle
   recorded. An error that ends the app is marked fatal and written to the device before React
   Native's handler has it, and sent at the next launch.
+- **Expo web.** On the web (the `browser` export) `createPlovent` gives `@plovent/browser`'s
+  client, which captures the pages it is shown itself and answers as the device's client does;
+  `PloventProvider` leaves Expo Router's paths to it. Where pages are rendered ahead of time and
+  in Node (the `node` export) the client sends nothing.
 - **Hermes source maps from a release build.** `getPloventExpoConfig` (`@plovent/react-native/metro`)
   is Expo's Metro config with each native release bundle recording its chunk id, Expo's debug
   id, in `_ploventChunkIds`, which a Hermes frame is resolved by. The config plugin

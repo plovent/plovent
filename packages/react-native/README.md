@@ -129,6 +129,18 @@ time it was captured; `await plovent.ready()` says when it is read.
 - **Errors:** the project's suppression rules leave out what they match,
   and past ten of one type, one more every ten seconds is sent.
 
+### On the web
+
+On Expo web the same `createPlovent` gives `@plovent/browser`'s client (the
+package's `browser` export), which answers as the device's does, so the
+app's code is the same. It is the browser client of any site: it captures
+the pages it is shown and their leaves itself, so `PloventProvider` leaves
+Expo Router's paths to it; it keeps what it keeps in the browser's cookie
+and local storage; and its events say `$lib: plovent-browser`, with what a
+browser says in place of the app and the device. Where Expo renders the
+app's pages ahead of time (`web.output: "static"`), and in tests run in
+Node (the `node` export), the client sends nothing.
+
 ## Metro
 
 In `metro.config.js`:

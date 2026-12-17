@@ -1,6 +1,8 @@
 /*
  * The package's tests, with `@plovent/browser`'s core as its build takes it
  * in: this package's version.ts in place of the browser's (scripts/build.mjs).
+ * The web client's tests share that core, so its events say this package's
+ * name here, where in an app they say the browser's.
  */
 
 import { readFileSync } from "node:fs";
@@ -17,8 +19,13 @@ const browserSource = join(root, "../browser/src");
 export default defineConfig({
 	define: { __PLOVENT_REACT_NATIVE_VERSION__: JSON.stringify(version) },
 	resolve: {
-		// `@plovent/browser/src/*`, which the repository alone resolves (its `@plovent/source` export).
-		alias: [{ find: /^@plovent\/browser\/src\/(.*)$/u, replacement: `${browserSource}/$1` }],
+		// `@plovent/browser/src/*`, which the repository alone resolves (its `@plovent/source` export),
+		// and the browser's own entries, which the web client imports, from their source.
+		alias: [
+			{ find: /^@plovent\/browser\/src\/(.*)$/u, replacement: `${browserSource}/$1` },
+			{ find: /^@plovent\/browser$/u, replacement: `${browserSource}/index.ts` },
+			{ find: /^@plovent\/browser\/(flags|errors)$/u, replacement: `${browserSource}/$1/index.ts` },
+		],
 	},
 	plugins: [
 		{

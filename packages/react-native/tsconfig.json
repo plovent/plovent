@@ -6,8 +6,14 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["node"],
     "jsx": "react-jsx",
-    // `@plovent/browser/src/*`, which the repository alone resolves (its `@plovent/source` export).
-    "paths": { "@plovent/browser/src/*": ["../browser/src/*"] },
+    // `@plovent/browser/src/*`, which the repository alone resolves (its `@plovent/source` export),
+    // and the browser's own entries, which the web client (src/web.ts) imports, from their source.
+    "paths": {
+      "@plovent/browser/src/*": ["../browser/src/*"],
+      "@plovent/browser": ["../browser/src/index.ts"],
+      "@plovent/browser/flags": ["../browser/src/flags/index.ts"],
+      "@plovent/browser/errors": ["../browser/src/errors/index.ts"]
+    },
     "exactOptionalPropertyTypes": true,
     "erasableSyntaxOnly": false
   },
