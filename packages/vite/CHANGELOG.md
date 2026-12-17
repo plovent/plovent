@@ -1,9 +1,10 @@
 # @plovent/vite
 
-## Unreleased
+## 0.3.1
 
-- **Dependencies:** the release and source map uploads are `@plovent/cli`'s, a new dependency;
-  what a build uploads, and how, is unchanged.
+- **Dependencies:** the release and source map uploads are `@plovent/cli` 0.1.0's, a new
+  dependency; what a build uploads, and how, is unchanged. `@plovent/browser` 0.2.1 and
+  `@plovent/worker` 0.3.0, as before.
 
 ## 0.3.0
 
