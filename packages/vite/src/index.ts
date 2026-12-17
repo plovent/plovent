@@ -7,7 +7,7 @@
 
 import { plovent } from "./plugin.ts";
 
-export { DeploymentError } from "./api.ts";
+export { DeploymentError } from "@plovent/cli";
 export type { PublicRelease as Release } from "./client-module.ts";
 export {
 	type CaptureOptions,
@@ -18,7 +18,7 @@ export {
 	type SiteToolsSetting,
 	type SourcemapOptions,
 } from "./plugin.ts";
-export type { ReleaseOptions } from "./release.ts";
+export type { ReleaseOptions } from "@plovent/cli";
 export { finishSlotFragments } from "./slot-fragments.ts";
 export { type LlmsTxtOptions, llmsTxtOf, writeLlmsTxt } from "./llms-txt.ts";
 export { checkHeads, type HeadReport, reportHeads, type SeoOptions } from "./seo.ts";

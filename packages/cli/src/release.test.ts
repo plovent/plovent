@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitInfo, packVersion, releaseHashId, releaseInfo, stripCredentials } from "./release.ts";
-import { git } from "./tests/projects.ts";
+import { git } from "./tests/git.ts";
 
 describe("the release's hash id", () => {
 	it("is posthog-cli's, for its golden vectors", () => {

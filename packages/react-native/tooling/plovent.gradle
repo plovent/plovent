@@ -1,0 +1,34 @@
+// Plovent: each release bundle's composed Hermes source map, uploaded once the
+// bundle is made, so the app's errors resolve to its source. Applied by
+// @plovent/react-native's config plugin; see that package's README. Nothing is
+// uploaded without PLOVENT_API_TOKEN, and a failed upload never fails the build.
+
+def ploventProjectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
+def ploventBuildStep = ["node", "--print", "require('path').join(require('path').dirname(require.resolve('@plovent/react-native/package.json')), 'dist', 'build-step.js')"].execute(null, rootDir).text.trim()
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def bundleTaskName = "createBundle" + variant.name.substring(0, 1).toUpperCase() + variant.name.substring(1) + "JsAndAssets"
+        def applicationId = variant.applicationId
+        def output = variant.outputs.find { true }
+        def versionName = output?.versionName
+        def versionCode = output?.versionCode
+        tasks.matching { it.name == bundleTaskName }.configureEach { bundle ->
+            bundle.doLast {
+                if (!bundle.hermesEnabled.get()) return
+                def asset = bundle.bundleAssetName.get()
+                def composed = new File(bundle.jsSourceMapsDir.get().asFile, "${asset}.map")
+                def packager = new File(bundle.jsIntermediateSourceMapsDir.get().asFile, "${asset}.packager.map")
+                def command = ["node", ploventBuildStep, "gradle", "--project-root", ploventProjectRoot, "--composed", composed.absolutePath, "--packager", packager.absolutePath]
+                def id = applicationId.getOrNull()
+                if (id) command += ["--application-id", id]
+                def name = versionName?.getOrNull()
+                if (name) command += ["--version-name", name]
+                def code = versionCode?.getOrNull()
+                if (code != null) command += ["--version-code", code.toString()]
+                def process = new ProcessBuilder(command.collect { it.toString() }).directory(new File(ploventProjectRoot)).inheritIO().start()
+                process.waitFor()
+            }
+        }
+    }
+}

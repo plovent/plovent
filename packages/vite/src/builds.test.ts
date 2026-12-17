@@ -12,8 +12,7 @@ import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
-import { chunkIdOf, createChunkIdSnippet } from "./chunk-ids.ts";
-import { releaseHashId } from "./release.ts";
+import { chunkIdOf, createChunkIdSnippet, releaseHashId } from "@plovent/cli";
 import {
 	type BuiltChunk,
 	CLICKS_ENTRIES,

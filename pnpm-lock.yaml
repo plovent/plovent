@@ -1227,6 +1227,21 @@ importers:
         specifier: 'catalog:'
         version: 31.0.1(@noble/hashes@2.4.0)
 
+  packages/cli:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20261129.1
+      '@plovent/api':
+        specifier: workspace:*
+        version: link:../api
+      '@plovent/error-tracking':
+        specifier: workspace:*
+        version: link:../error-tracking
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+
   packages/cookieless:
     dependencies:
       '@plovent/ingest':
@@ -1487,6 +1502,25 @@ importers:
         specifier: 'catalog:'
         version: 2.10.0
 
+  packages/react-native:
+    dependencies:
+      '@plovent/cli':
+        specifier: workspace:*
+        version: link:../cli
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20261129.1
+      '@plovent/api':
+        specifier: workspace:*
+        version: link:../api
+      '@plovent/error-tracking':
+        specifier: workspace:*
+        version: link:../error-tracking
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+
   packages/replay:
     dependencies:
       '@plovent/schema':
@@ -1557,6 +1591,9 @@ importers:
       '@plovent/browser':
         specifier: workspace:*
         version: link:../browser
+      '@plovent/cli':
+        specifier: workspace:*
+        version: link:../cli
       '@plovent/worker':
         specifier: workspace:*
         version: link:../worker

@@ -16,7 +16,7 @@ import {
 	SymbolCaches,
 	symbolResolver,
 } from "@plovent/error-tracking";
-import { chunkIdOf } from "../chunk-ids.ts";
+import { chunkIdOf } from "@plovent/cli";
 import type { TestDeployment } from "./deployment.ts";
 
 export interface BuiltChunk {

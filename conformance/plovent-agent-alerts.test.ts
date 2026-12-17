@@ -39,10 +39,10 @@ import { MemoryFlagStore } from "../packages/flags/src/index.ts";
 import type { IngestDeps } from "../packages/ingest/src/index.ts";
 import { MemoryPersonObjects, PersonLayer } from "../packages/person/src/portable.ts";
 import { secretBox } from "../packages/secrets/src/secrets.ts";
-import { resolveRelease, uploadSymbolSets } from "../packages/vite/src/api.ts";
-import { createChunkIdComment, createChunkIdSnippet } from "../packages/vite/src/chunk-ids.ts";
-import { releaseHashId } from "../packages/vite/src/release.ts";
-import { encodeSourceAndMap } from "../packages/vite/src/symbol-data.ts";
+import { resolveRelease, uploadSymbolSets } from "../packages/cli/src/api.ts";
+import { createChunkIdComment, createChunkIdSnippet } from "../packages/cli/src/chunk-ids.ts";
+import { releaseHashId } from "../packages/cli/src/release.ts";
+import { encodeSourceAndMap } from "../packages/cli/src/symbol-data.ts";
 
 const ADMIN = "admin-secret-for-tests";
 const TOKEN = "phc_plovent_agent_alerts";

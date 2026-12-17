@@ -10,7 +10,7 @@ import { handleApi, MemoryTokenStore } from "@plovent/api";
 import { describe, expect, it } from "vitest";
 // Borrowed by path: the plugin itself never needs the flags object.
 import { MemoryFlagStore } from "../../flags/src/index.ts";
-import type { Deployment } from "./api.ts";
+import type { Deployment } from "@plovent/cli";
 import {
 	buildManifest,
 	environmentOf,

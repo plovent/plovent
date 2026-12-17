@@ -24,10 +24,10 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { runInThisContext } from "node:vm";
-import { resolveRelease, uploadSymbolSets } from "../packages/vite/src/api.ts";
-import { createChunkIdComment, createChunkIdSnippet } from "../packages/vite/src/chunk-ids.ts";
-import { releaseHashId } from "../packages/vite/src/release.ts";
-import { encodeSourceAndMap } from "../packages/vite/src/symbol-data.ts";
+import { resolveRelease, uploadSymbolSets } from "../packages/cli/src/api.ts";
+import { createChunkIdComment, createChunkIdSnippet } from "../packages/cli/src/chunk-ids.ts";
+import { releaseHashId } from "../packages/cli/src/release.ts";
+import { encodeSourceAndMap } from "../packages/cli/src/symbol-data.ts";
 import { parseJsonc } from "./setup-access.ts";
 
 const { values } = parseArgs({

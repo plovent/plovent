@@ -218,7 +218,7 @@ export function optionSchema(): OptionSchema {
 	const sources = [
 		read("packages/vite/src/plugin.ts"),
 		read("packages/vite/src/client-module.ts"),
-		read("packages/vite/src/release.ts"),
+		read("packages/cli/src/release.ts"),
 	].join("\n");
 	const schema: OptionSchema = new Map();
 	for (const name of [

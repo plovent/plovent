@@ -1,0 +1,78 @@
+{
+  "name": "@plovent/react-native",
+  "version": "0.1.0",
+  "description": "Plovent for Expo and React Native: the Metro config and config plugin that make a release build's Hermes errors resolve to their source.",
+  "keywords": [
+    "analytics",
+    "error-tracking",
+    "expo",
+    "hermes",
+    "plovent",
+    "react-native"
+  ],
+  "homepage": "https://plovent.com/docs",
+  "bugs": "https://github.com/plovent/plovent/issues",
+  "license": "Apache-2.0",
+  "author": "Principle Stash Inc.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plovent/plovent.git",
+    "directory": "packages/react-native"
+  },
+  "files": [
+    "dist",
+    "tooling",
+    "app.plugin.js",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./metro": {
+      "@plovent/source": "./src/metro.ts",
+      "types": "./dist/metro.d.ts",
+      "default": "./src/metro.ts"
+    },
+    "./expo": {
+      "@plovent/source": "./src/expo.ts",
+      "types": "./dist/expo.d.ts",
+      "default": "./src/expo.ts"
+    },
+    "./app.plugin.js": "./app.plugin.js",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      "./metro": {
+        "types": "./dist/metro.d.ts",
+        "default": "./dist/metro.js"
+      },
+      "./expo": {
+        "types": "./dist/expo.d.ts",
+        "default": "./dist/expo.js"
+      },
+      "./app.plugin.js": "./app.plugin.js",
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs",
+    "prepack": "node ../../scripts/build-package.mjs && node ../../scripts/package-notices.mjs copy",
+    "postpack": "node ../../scripts/package-notices.mjs remove",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plovent/cli": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@plovent/api": "workspace:*",
+    "@plovent/error-tracking": "workspace:*",
+    "@types/node": "catalog:"
+  }
+}

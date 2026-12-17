@@ -52,23 +52,29 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Logger, Plugin } from "vite";
 import {
-	CatalogueRefused,
-	type Deployment,
-	DeploymentError,
-	deployedSlotCount,
-	type LiveSlotVariant,
-	liveSlotVariants,
-	resolveRelease,
-	type SymbolSet,
-	uploadSlotCatalogue,
-	uploadSymbolSets,
-} from "./api.ts";
-import {
+	COMPRESSES,
 	chunkIdOf,
 	createChunkIdComment,
 	createChunkIdSnippet,
 	createStableChunkId,
-} from "./chunk-ids.ts";
+	type Deployment,
+	DeploymentError,
+	encodeSourceAndMap,
+	MAX_SOURCE_AND_MAP_BYTES,
+	type ReleaseInfo,
+	type ReleaseOptions,
+	releaseInfo,
+	resolveRelease,
+	type SymbolSet,
+	uploadSymbolSets,
+} from "@plovent/cli";
+import {
+	CatalogueRefused,
+	deployedSlotCount,
+	type LiveSlotVariant,
+	liveSlotVariants,
+	uploadSlotCatalogue,
+} from "./api.ts";
 import {
 	type BannerOptions,
 	beaconClientModule,
@@ -98,7 +104,6 @@ import type { SiteForm } from "@plovent/browser/tools";
 import { type LlmsTxtOptions, writeLlmsTxt } from "./llms-txt.ts";
 import { PRERENDER_HEADER } from "./prerender.ts";
 import { finishHeadCheck, pendingHeads, reportHeads, type SeoOptions } from "./seo.ts";
-import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
 import {
 	buildCatalogue,
 	type CatalogueSlot,
@@ -123,7 +128,6 @@ import {
 	slotDataModule,
 	writeSlotData,
 } from "./slot-fragments.ts";
-import { COMPRESSES, encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
 
 /**
  * Where visitors are asked before anything is kept on their device: Plovent's

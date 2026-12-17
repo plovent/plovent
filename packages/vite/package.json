@@ -153,6 +153,7 @@
   },
   "dependencies": {
     "@plovent/browser": "workspace:*",
+    "@plovent/cli": "workspace:*",
     "@plovent/worker": "workspace:*"
   },
   "devDependencies": {

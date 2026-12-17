@@ -1,0 +1,72 @@
+{
+  "name": "@plovent/cli",
+  "version": "0.1.0",
+  "description": "Plovent's command line: uploads a React Native app's Hermes source maps and makes its release, so its errors resolve to their source. Also the release and source map uploads @plovent/vite makes.",
+  "keywords": [
+    "analytics",
+    "error-tracking",
+    "expo",
+    "hermes",
+    "plovent",
+    "react-native",
+    "source-maps"
+  ],
+  "homepage": "https://plovent.com/docs",
+  "bugs": "https://github.com/plovent/plovent/issues",
+  "license": "Apache-2.0",
+  "author": "Principle Stash Inc.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plovent/plovent.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "plovent-cli": "./src/bin.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@plovent/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./bin": "./src/bin.ts"
+  },
+  "publishConfig": {
+    "bin": {
+      "plovent-cli": "./dist/bin.js"
+    },
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./bin": "./dist/bin.js",
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs",
+    "prepack": "node ../../scripts/build-package.mjs && node ../../scripts/package-notices.mjs copy",
+    "postpack": "node ../../scripts/package-notices.mjs remove",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@plovent/api": "workspace:*",
+    "@plovent/error-tracking": "workspace:*",
+    "@types/node": "catalog:"
+  }
+}

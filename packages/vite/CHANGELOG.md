@@ -1,5 +1,10 @@
 # @plovent/vite
 
+## Unreleased
+
+- **Dependencies:** the release and source map uploads are `@plovent/cli`'s, a new dependency;
+  what a build uploads, and how, is unchanged.
+
 ## 0.3.0
 
 - **The head check:** once a build has written its pages (TanStack Start's prerendered pages as

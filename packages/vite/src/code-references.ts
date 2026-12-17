@@ -26,7 +26,7 @@
 
 import { readFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
-import { call, type Deployment, DeploymentError } from "./api.ts";
+import { call, type Deployment, DeploymentError } from "@plovent/cli";
 
 /** How the source reads a flag: the deployment's `REFERENCE_KINDS`. */
 export type ReferenceKind = "useVariant" | "getVariant" | "Experiment" | "variant" | "defineSlot";

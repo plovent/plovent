@@ -158,7 +158,13 @@ export {
 	topInAppFrame,
 	visitorOf,
 } from "./lifecycle.ts";
-export { MAX_SYMBOL_SET_BYTES, readSourceAndMap, writeSourceAndMap } from "./symboldata.ts";
+export {
+	MAX_SYMBOL_SET_BYTES,
+	readHermesMap,
+	readSourceAndMap,
+	writeHermesMap,
+	writeSourceAndMap,
+} from "./symboldata.ts";
 export {
 	canonicalUuid,
 	DOWNLOAD_URL_MS,
