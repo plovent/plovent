@@ -11,6 +11,11 @@
   full and keeps its events for later; only a first launch offline is counted on its own. Where it
   says they must be asked, what it said before is taken away, and nothing else on the device is
   touched.
+- **The privacy manifest.** The config plugin writes what the client collects into the app's
+  privacy manifest (`ios.privacyManifests`, which Expo writes into `PrivacyInfo.xcprivacy` at
+  prebuild): Device ID, Product Interaction, Other Usage Data, Crash Data, Other Diagnostic Data and
+  Coarse Location, linked, none for tracking. A type the app declares itself is left as it says;
+  `privacyManifest: false` in the plugin's options leaves the manifest to the app.
 - **`apiHost` is the deployment's URL with `/posthog`,** as the README and the option's
   description now say: they gave the bare address, where nothing answers the client.
 

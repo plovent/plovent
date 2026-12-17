@@ -19,10 +19,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	APPLY_GRADLE,
 	addToXcodeProject,
+	APPLY_GRADLE,
+	COLLECTED_DATA,
+	withCollectedData,
 	withPloventInAppBuildGradle,
 	withPloventInBundlePhase,
+	withPloventPrivacy,
 } from "./expo.ts";
 
 const fixture = (name: string) =>
@@ -158,5 +161,73 @@ describe("the app's build.gradle", () => {
 		expect(contents.startsWith(GRADLE.trimEnd())).toBe(true);
 		expect(contents.endsWith(`\n${APPLY_GRADLE}\n`)).toBe(true);
 		expect(withPloventInAppBuildGradle(contents)).toBe(contents);
+	});
+});
+
+describe("the privacy manifest", () => {
+	const types = (manifest: Record<string, unknown>) =>
+		(manifest.NSPrivacyCollectedDataTypes as Array<{ NSPrivacyCollectedDataType: string }>).map(
+			(entry) => entry.NSPrivacyCollectedDataType.replace("NSPrivacyCollectedDataType", ""),
+		);
+
+	it("says what the client collects, linked to the person, none for tracking", () => {
+		const manifest = withCollectedData(undefined);
+		expect(types(manifest)).toEqual([
+			"DeviceID",
+			"ProductInteraction",
+			"OtherUsageData",
+			"CrashData",
+			"OtherDiagnosticData",
+			"CoarseLocation",
+		]);
+		for (const entry of manifest.NSPrivacyCollectedDataTypes as typeof COLLECTED_DATA) {
+			expect(entry.NSPrivacyCollectedDataTypeLinked).toBe(true);
+			expect(entry.NSPrivacyCollectedDataTypeTracking).toBe(false);
+			expect(entry.NSPrivacyCollectedDataTypePurposes.length).toBe(1);
+		}
+	});
+
+	it("leaves what the app declares as it says it, and the rest of its manifest", () => {
+		const own = {
+			NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeCrashData",
+			NSPrivacyCollectedDataTypeLinked: false,
+			NSPrivacyCollectedDataTypeTracking: false,
+			NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAnalytics"],
+		};
+		const userId = { ...own, NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeUserID" };
+		const before = {
+			NSPrivacyTracking: false,
+			NSPrivacyAccessedAPITypes: [
+				{ NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults" },
+			],
+			NSPrivacyCollectedDataTypes: [own, userId],
+		};
+		const manifest = withCollectedData(before);
+		expect(manifest.NSPrivacyTracking).toBe(false);
+		expect(manifest.NSPrivacyAccessedAPITypes).toEqual(before.NSPrivacyAccessedAPITypes);
+		expect(types(manifest)).toEqual([
+			"CrashData",
+			"UserID",
+			"DeviceID",
+			"ProductInteraction",
+			"OtherUsageData",
+			"OtherDiagnosticData",
+			"CoarseLocation",
+		]);
+		expect((manifest.NSPrivacyCollectedDataTypes as unknown[])[0]).toBe(own);
+		// Once is enough: the plugin run again adds nothing.
+		expect(withCollectedData(manifest)).toEqual(manifest);
+		expect(before.NSPrivacyCollectedDataTypes).toHaveLength(2);
+	});
+
+	it("is given to the app's config, unless the plugin is told not to", () => {
+		const config = { name: "Probe", ios: { bundleIdentifier: "com.example.probe" } };
+		const given = withPloventPrivacy(config);
+		expect(given.ios).toMatchObject({ bundleIdentifier: "com.example.probe" });
+		expect(
+			types((given.ios as { privacyManifests: Record<string, unknown> }).privacyManifests),
+		).toHaveLength(6);
+		expect(withPloventPrivacy(config, { privacyManifest: false })).toBe(config);
+		expect(config.ios).not.toHaveProperty("privacyManifests");
 	});
 });

@@ -11,6 +11,11 @@
  * after each release bundle is made; React Native writes Android's maps
  * unasked. Both run `native-build.ts` from the package's `dist/`.
  *
+ * And the app's privacy manifest (`ios.privacyManifests`, which Expo writes
+ * into `PrivacyInfo.xcprivacy` at prebuild) is given what the client collects
+ * (`COLLECTED_DATA`), each type the app declares itself left as it says it;
+ * `privacyManifest: false` in the plugin's options leaves it to the app.
+ *
  * The approach is posthog-react-native's (`expoconfig.ts` in posthog-js,
  * MIT): the same build phase found by its name, its script read and written
  * as the pbxproj keeps it (a JSON string), and React Native's line found by
@@ -83,6 +88,80 @@ interface ConfigPlugins {
 
 const warn = (message: string) => console.warn(`[${MARKER}] ${message}`);
 
+/** A data type the app collects, as Apple's privacy manifest declares it (`NSPrivacyCollectedDataTypes`). */
+export interface CollectedDataType {
+	NSPrivacyCollectedDataType: string;
+	NSPrivacyCollectedDataTypeLinked: boolean;
+	NSPrivacyCollectedDataTypeTracking: boolean;
+	NSPrivacyCollectedDataTypePurposes: string[];
+}
+
+const ANALYTICS = "NSPrivacyCollectedDataTypePurposeAnalytics";
+const APP_FUNCTIONALITY = "NSPrivacyCollectedDataTypePurposeAppFunctionality";
+
+/**
+ * What the client collects unless told not to: the id it keeps on the device,
+ * screens and the app's launches, the app's own events, the errors nothing
+ * caught and those the app reports, and the coarse location a deployment
+ * places each event at by its address. Each is linked to the person, as
+ * `identify` joins their events to them, and none is used for tracking. The
+ * person's own id (User ID) is the app's to declare, where it calls `identify`.
+ */
+export const COLLECTED_DATA: readonly CollectedDataType[] = (
+	[
+		["DeviceID", ANALYTICS],
+		["ProductInteraction", ANALYTICS],
+		["OtherUsageData", ANALYTICS],
+		["CrashData", APP_FUNCTIONALITY],
+		["OtherDiagnosticData", APP_FUNCTIONALITY],
+		["CoarseLocation", ANALYTICS],
+	] as const
+).map(([type, purpose]) => ({
+	NSPrivacyCollectedDataType: `NSPrivacyCollectedDataType${type}`,
+	NSPrivacyCollectedDataTypeLinked: true,
+	NSPrivacyCollectedDataTypeTracking: false,
+	NSPrivacyCollectedDataTypePurposes: [purpose],
+}));
+
+/**
+ * The app's privacy manifest with what the client collects: each type the app
+ * declares already left as it says it, and the rest of the manifest as it is.
+ */
+export function withCollectedData(
+	manifests: Readonly<Record<string, unknown>> | undefined,
+): Record<string, unknown> {
+	const listed = manifests?.NSPrivacyCollectedDataTypes;
+	const declared: unknown[] = Array.isArray(listed) ? listed : [];
+	const named = new Set(
+		declared.map((entry) =>
+			typeof entry === "object" && entry !== null
+				? (entry as { NSPrivacyCollectedDataType?: unknown }).NSPrivacyCollectedDataType
+				: undefined,
+		),
+	);
+	const added = COLLECTED_DATA.filter((entry) => !named.has(entry.NSPrivacyCollectedDataType)).map(
+		(entry) => ({
+			...entry,
+			NSPrivacyCollectedDataTypePurposes: [...entry.NSPrivacyCollectedDataTypePurposes],
+		}),
+	);
+	return { ...manifests, NSPrivacyCollectedDataTypes: [...declared, ...added] };
+}
+
+/** The plugin's options, given in `app.json` as `["@plovent/react-native", { … }]`. */
+export interface PloventPluginOptions {
+	/** Whether the plugin adds what the client collects to the app's privacy manifest: yes unless false. */
+	privacyManifest?: boolean;
+}
+
+/** The app's config with what the client collects in its privacy manifest, unless the options say not to. */
+export function withPloventPrivacy(config: Config, options: PloventPluginOptions = {}): Config {
+	if (options.privacyManifest === false) return config;
+	const ios = (config.ios ?? {}) as Record<string, unknown>;
+	const manifests = ios.privacyManifests as Record<string, unknown> | undefined;
+	return { ...config, ios: { ...ios, privacyManifests: withCollectedData(manifests) } };
+}
+
 /** The Xcode half: the bundle phase found and its script rewritten. */
 export function addToXcodeProject(project: XcodeProject): void {
 	const phase = project.pbxItemByComment(BUNDLE_PHASE, "PBXShellScriptBuildPhase");
@@ -109,9 +188,9 @@ function configPlugins(config: Config): ConfigPlugins {
 	return createRequire(join(root, "package.json"))("expo/config-plugins") as ConfigPlugins;
 }
 
-const withPlovent = (config: Config): Config => {
+const withPlovent = (config: Config, options?: PloventPluginOptions): Config => {
 	const plugins = configPlugins(config);
-	const ios = plugins.withXcodeProject(config, (mod) => {
+	const ios = plugins.withXcodeProject(withPloventPrivacy(config, options ?? {}), (mod) => {
 		addToXcodeProject(mod.modResults);
 		return mod;
 	});

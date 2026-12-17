@@ -210,6 +210,15 @@ build reads.
 Without `PLOVENT_API_TOKEN` nothing is uploaded. A map that cannot be uploaded
 is said in the build's log, and the build goes on.
 
+The plugin also writes what the client collects into the app's privacy
+manifest (`ios.privacyManifests`, which Expo writes into
+`PrivacyInfo.xcprivacy`): Device ID, Product Interaction, Other Usage Data,
+Crash Data, Other Diagnostic Data and Coarse Location, each linked to the
+person and none used for tracking. A type the app declares itself is left as
+it says; an app that calls `identify` declares User ID.
+`["@plovent/react-native", { "privacyManifest": false }]` leaves the manifest
+to the app.
+
 ## Updates
 
 `eas update` exports the bundles and their maps to `dist` without a native

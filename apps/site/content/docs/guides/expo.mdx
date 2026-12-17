@@ -193,7 +193,7 @@ On a yes, what the launch holds is kept, its id among it, so the launch's events
 ## The App Store
 
 - **No tracking prompt.** Apple's App Tracking Transparency covers data linked with other companies' data for advertising, or shared with data brokers. Events go to your own deployment, and nowhere else, so the app doesn't call it or need `NSUserTrackingUsageDescription`. The id the client keeps is random, never derived from the device.
-- **The privacy manifest.** The package is JavaScript, in the app's own bundle, so it brings no manifest of its own. The Expo modules it uses each ship one for the APIs they call, and Expo's build merges those. What the app collects is for the app's own manifest to say, under `ios.privacyManifests` in `app.json`:
+- **The privacy manifest.** The package is JavaScript, in the app's own bundle, so it brings no manifest of its own; the Expo modules it uses each ship one for the APIs they call, and Expo's build merges those. What the app collects goes in the app's own manifest, and the package's config plugin (in `plugins`, [above](#source-maps)) writes in what the client collects: Device ID, Product Interaction, Other Usage Data, Crash Data, Other Diagnostic Data and Coarse Location, each linked to the person and none used for tracking. Expo writes them into `PrivacyInfo.xcprivacy` at prebuild, beside what `ios.privacyManifests` in `app.json` declares; a type declared there is left as it says. An app that calls `identify` collects the person's own id too, and declares it:
 
 ```json title="app.json"
 {
@@ -202,18 +202,10 @@ On a yes, what the launch holds is kept, its id among it, so the launch's events
 			"privacyManifests": {
 				"NSPrivacyCollectedDataTypes": [
 					{
-						"NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeProductInteraction",
+						"NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeUserID",
 						"NSPrivacyCollectedDataTypeLinked": true,
 						"NSPrivacyCollectedDataTypeTracking": false,
 						"NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAnalytics"]
-					},
-					{
-						"NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
-						"NSPrivacyCollectedDataTypeLinked": true,
-						"NSPrivacyCollectedDataTypeTracking": false,
-						"NSPrivacyCollectedDataTypePurposes": [
-							"NSPrivacyCollectedDataTypePurposeAppFunctionality"
-						]
 					}
 				]
 			}
@@ -221,6 +213,8 @@ On a yes, what the launch holds is kept, its id among it, so the launch's events
 	}
 }
 ```
+
+To declare it all yourself, turn the plugin's part off: `["@plovent/react-native", { "privacyManifest": false }]` in `plugins`.
 
 - **The App Privacy answers** in App Store Connect, for what the client sends, none of it used for tracking:
   - Identifiers: Device ID, for the id the client keeps, and User ID once the app calls `identify`.
