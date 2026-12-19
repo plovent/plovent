@@ -1,5 +1,14 @@
 # @plovent/react-native-replay
 
+## 0.2.0
+
+- **The recorder's JavaScript is here,** where it was in `@plovent/react-native`: what decides when
+  the native module records (remote config, sample rate, minimum duration, linked flag and
+  triggers) and sends its records to `/s/`. The client loads it where the app has this package, so
+  an app that doesn't record carries none of it: 27.1 KB minified less, 8.0 KB gzipped. Needs
+  `@plovent/react-native` 0.4.0 or later; 0.3.0 records with this release's native module as it did
+  with 0.1.x's.
+
 ## 0.1.1
 
 - No change to the recorder: released through the release workflow, so the package's trusted

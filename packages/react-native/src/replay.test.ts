@@ -5,12 +5,14 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { createPloventWith } from "./client.ts";
-import { findReplayModule, REPLAY_PROTOCOL } from "./replay.ts";
+import * as replayPackage from "../../react-native-replay/src/index.ts";
+import { RECORDER_PROTOCOL, recorderOf } from "./recorder.ts";
 import {
 	fakeAppState,
 	fakeDeployment,
 	fakeFrame,
 	fakeHost,
+	fakeRecorder,
 	fakeReplayModule,
 } from "./tests/device.ts";
 
@@ -35,7 +37,7 @@ const setup = async (
 	const appState = fakeAppState();
 	const client = createPloventWith(
 		{ ...OPTIONS, ...options },
-		fakeHost({ fetch: deployment.fetch, replay: native, appState }),
+		fakeHost({ fetch: deployment.fetch, replay: fakeRecorder(native), appState }),
 	);
 	await client.ready();
 	return { native, appState, client };
@@ -203,16 +205,37 @@ describe("session replay", () => {
 	});
 });
 
-describe("findReplayModule", () => {
-	it("finds the module on Expo's global, where it speaks this client's protocol", () => {
+describe("recorderOf", () => {
+	const scope = (module: unknown) => ({ expo: { modules: { PloventReplay: module } } });
+
+	it("records with the package's JavaScript and its native module, where both speak this client's protocol", () => {
 		const native = fakeReplayModule();
-		expect(findReplayModule({ expo: { modules: { PloventReplay: native } } })).toBe(native);
+		expect(replayPackage.protocol).toBe(RECORDER_PROTOCOL);
+		expect(recorderOf(replayPackage, scope(native))).toBeTypeOf("function");
+		// The native module's own protocol, which the package's JavaScript checks.
 		expect(
-			findReplayModule({
-				expo: { modules: { PloventReplay: { ...native, protocol: REPLAY_PROTOCOL + 1 } } },
-			}),
+			recorderOf(replayPackage, scope({ ...native, protocol: replayPackage.REPLAY_PROTOCOL + 1 })),
 		).toBeUndefined();
-		expect(findReplayModule({ expo: { modules: {} } })).toBeUndefined();
-		expect(findReplayModule(undefined)).toBeUndefined();
+		expect(recorderOf(replayPackage, { expo: { modules: {} } })).toBeUndefined();
+		expect(recorderOf(replayPackage, undefined)).toBeUndefined();
+	});
+
+	it("records nothing without the package's JavaScript, or with one that speaks another protocol", () => {
+		const native = fakeReplayModule();
+		expect(recorderOf(undefined, scope(native))).toBeUndefined();
+		expect(
+			recorderOf({ ...replayPackage, protocol: RECORDER_PROTOCOL + 1 }, scope(native)),
+		).toBeUndefined();
+		expect(
+			recorderOf(
+				{
+					protocol: RECORDER_PROTOCOL,
+					recorderFor: () => {
+						throw new Error("broken");
+					},
+				},
+				scope(native),
+			),
+		).toBeUndefined();
 	});
 });

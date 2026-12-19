@@ -1,11 +1,12 @@
 /*
- * Session replay on a device, where the app has `@plovent/react-native-replay`:
- * its native module takes masked screenshots of the app, as posthog-ios takes
- * them, and this decides when, and sends them to `/s/` as PostHog's mobile
- * SDKs send theirs: `$snapshot` events with `$snapshot_source` "mobile" and
- * the session's id as their window's. The client finds the module on Expo's
- * global (`globalThis.expo.modules.PloventReplay`), so an app without it
- * loads nothing of it, and this package keeps no native code of its own.
+ * Session replay on a device: this package's native module takes masked
+ * screenshots of the app, as PostHog's mobile SDKs take them, and this
+ * decides when, and sends them to `/s/` as those SDKs send theirs:
+ * `$snapshot` events with `$snapshot_source` "mobile" and the session's id
+ * as their window's. `@plovent/react-native` loads it where the app has this
+ * package (index.ts), as an extension of its client, and it finds the module
+ * on Expo's global (`globalThis.expo.modules.PloventReplay`). An app without
+ * the package carries none of it, its JavaScript included.
  *
  * What is recorded is decided as `@plovent/browser`'s replay decides it,
  * from its own modules, ported from posthog-js (MIT, (c) PostHog Inc.):

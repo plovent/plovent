@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "rewriteRelativeImportExtensions": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    // The browser's session replay is bundled into dist/core.js over what tsc writes for it
+    // (scripts/build.mjs); its types are read from the browser's own built declarations.
+    "paths": { "@plovent/browser/src/*": ["../browser/dist/*"] }
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}

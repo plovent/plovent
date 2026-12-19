@@ -35,11 +35,12 @@ export default {
 			// (`astro:content`) likewise: its build makes them. React Native and Expo's modules,
 			// which `@plovent/react-native` takes from the app it runs in, Metro bundling them
 			// there: React Native itself (never installed here; packages/react-native/src/types),
-			// and the optional ones, each required in a `try` and gone without where not installed.
+			// and the optional ones, each required in a `try` and gone without where not installed,
+			// `@plovent/react-native-replay` among them (an optional peer, linked only in an app).
 			to: {
 				couldNotResolve: true,
 				pathNot:
-					"^(?:virtual|astro):|^(?:react-native|expo-router|expo-file-system|expo-application|expo-device|expo-localization|@react-native-async-storage/async-storage)$",
+					"^(?:virtual|astro):|^(?:react-native|expo-router|expo-file-system|expo-application|expo-device|expo-localization|@react-native-async-storage/async-storage|@plovent/react-native-replay)$",
 			},
 		},
 		{

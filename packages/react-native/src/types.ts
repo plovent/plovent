@@ -5,10 +5,23 @@
 
 import type { ConsentSetting, PloventConsent } from "./consent.ts";
 import type { PloventErrorsOptions } from "./errors.ts";
-import type { PloventReplayOptions } from "./replay.ts";
 import type { StorageKind } from "./storage.ts";
 
-export type { PloventReplayOptions } from "./replay.ts";
+/** Session replay's options; each as posthog-react-native's replay plugin has it by default. */
+export interface PloventReplayOptions {
+	/** Text fields, and React Native's text, masked: on unless false. */
+	maskAllTextInputs?: boolean;
+	/** Images masked, but for symbols and the app's own assets: on unless false. */
+	maskAllImages?: boolean;
+	/** Views drawn by another process, such as the system's pickers, on iOS: masked unless false. */
+	maskAllSandboxedViews?: boolean;
+	/** Where the person touches the screen: recorded unless false. */
+	captureTouches?: boolean;
+	/** The least time between screenshots: 1000 milliseconds unless set. */
+	throttleDelayMs?: number;
+	/** Screenshots at this share of the screen's pixels, 0.1 to 1; one pixel a point unless set. */
+	screenshotScale?: number;
+}
 
 /** A flag's value: what its rule served, or its default; null where it failed or names no group. */
 export type FlagValue = boolean | string | number | { [key: string]: JsonType } | null;

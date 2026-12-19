@@ -7,8 +7,8 @@
 import { AppState, Dimensions, Linking, Platform } from "react-native";
 import type { Host } from "./client.ts";
 import type { ErrorUtilsLike, HermesLike } from "./errors.ts";
-import { optionalModules } from "./optional.ts";
-import { findReplayModule } from "./replay.ts";
+import { optionalModules, optionalRecorder } from "./optional.ts";
+import { recorderOf } from "./recorder.ts";
 
 /** React Native's error handler and Hermes's own, on the global object where the app has them. */
 interface NativeGlobals {
@@ -21,9 +21,9 @@ const globalsOf = (scope: NativeGlobals): Pick<Host, "errorUtils" | "hermes"> =>
 	...(scope.HermesInternal ? { hermes: scope.HermesInternal } : {}),
 });
 
-/** `@plovent/react-native-replay`'s module, which Expo puts on its global, where the app has it. */
+/** `@plovent/react-native-replay`'s recorder, its native module on Expo's global, where the app has it. */
 const replayOf = (scope: unknown): Pick<Host, "replay"> => {
-	const replay = findReplayModule(scope);
+	const replay = recorderOf(optionalRecorder(), scope);
 	return replay ? { replay } : {};
 };
 

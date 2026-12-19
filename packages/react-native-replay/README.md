@@ -1,9 +1,10 @@
 # @plovent/react-native-replay
 
 Session replay for [`@plovent/react-native`](../react-native): a native
-module that takes masked screenshots of an Expo app's screens, for the
-client to send to your Plovent deployment, where they play in session
-replay beside the person's events.
+module that takes masked screenshots of an Expo app's screens, and the
+JavaScript that decides when and sends them to your Plovent deployment,
+where they play in session replay beside the person's events. Both are
+here, so an app that doesn't record carries none of it.
 
 ```sh
 npx expo install @plovent/react-native-replay
@@ -11,10 +12,11 @@ npx expo prebuild
 ```
 
 It needs a development build (EAS Build runs the prebuild), Expo SDK 58 or
-later, and iOS 16.4 or later or Android 8.0 (API 26) or later: on an older
-Android nothing is recorded. There is nothing
-to call: `@plovent/react-native` finds the module and records whenever the
-project records, and only once the person may be remembered. Its `replay`
+later, `@plovent/react-native` 0.4.0 or later, and iOS 16.4 or later or
+Android 8.0 (API 26) or later: on an older Android nothing is recorded.
+There is nothing to call: `@plovent/react-native` finds the package and
+records whenever the project records, and only once the person may be
+remembered. Its `replay`
 option says what is masked; the
 [Expo guide](https://plovent.com/docs/guides/expo#session-replay) has the
 rest.

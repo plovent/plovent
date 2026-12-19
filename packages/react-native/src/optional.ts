@@ -47,3 +47,13 @@ export function optionalModules(): OptionalModules {
 	}
 	return modules;
 }
+
+/** `@plovent/react-native-replay`'s JavaScript, where the app has the package (recorder.ts). */
+export function optionalRecorder(): unknown {
+	try {
+		return require("@plovent/react-native-replay");
+	} catch {
+		// Not installed: nothing is recorded.
+		return undefined;
+	}
+}

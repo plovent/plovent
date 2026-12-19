@@ -1,5 +1,13 @@
 # @plovent/react-native
 
+## 0.4.0
+
+- **Session replay's JavaScript is in `@plovent/react-native-replay`,** from 0.2.0, with its native
+  module: the client loads it where the app has that package, so an app that doesn't record carries
+  none of it. The client is 27.1 KB minified smaller (176.7 to 149.6 KB with esbuild, 56.4 to
+  48.3 KB gzipped). An app that records needs `@plovent/react-native-replay` 0.2.0 or later, which
+  the client names as an optional peer: with 0.1.x it records nothing.
+
 ## 0.3.0
 
 - **Session replay, on iOS and Android.** Where the app has `@plovent/react-native-replay`, the client has its

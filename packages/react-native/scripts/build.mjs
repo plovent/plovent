@@ -15,16 +15,15 @@
  * Its declarations likewise: what tsc wrote for src/core.ts names the
  * browser's sources (`@plovent/browser/src/*`), which an install of
  * `@plovent/browser` does not export, so dist/core.d.ts is built again into
- * one with the browser's own declarations (its dist/, built first) that it
- * reaches, by Rolldown's declaration plugin, as scripts/build-package.mjs
- * builds a module's that takes in the deployment's packages.
+ * one with the browser's own declarations (scripts/browser-declarations.mjs).
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundleBrowserDeclarations } from "../../../scripts/browser-declarations.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
@@ -65,53 +64,4 @@ await build({
 	],
 });
 
-const browserDeclarations = path.join(root, "../browser/dist");
-const { rolldown } = await import("rolldown");
-const { dts } = await import("rolldown-plugin-dts");
-const declarations = await rolldown({
-	input: { "core.d": path.join(root, "dist/core.d.ts") },
-	logLevel: "warn",
-	plugins: [
-		{
-			name: "plovent-react-native-declarations",
-			resolveId: {
-				order: "pre",
-				handler(id, importer) {
-					if (!importer) return null;
-					// The browser's declaration of a module of its source, as tsc wrote it.
-					if (id.startsWith("@plovent/browser/src/")) {
-						return path
-							.join(browserDeclarations, id.slice("@plovent/browser/src/".length))
-							.replace(/\.ts$/u, ".d.ts");
-					}
-					// Within the browser's declarations: the one beside it, `.ts` or `.js` as tsc kept it.
-					if (id.startsWith(".") && importer.startsWith(browserDeclarations)) {
-						const file = path.resolve(path.dirname(importer), id).replace(/\.[jt]s$/u, ".d.ts");
-						if (existsSync(file)) return file;
-						throw new Error(`no declaration for ${id}, which ${importer} imports`);
-					}
-					return { id, external: true };
-				},
-			},
-		},
-		dts({
-			dtsOnly: true,
-			tsconfig: false,
-			generator: { emit: (_code, file) => ({ error: `${file} has no declaration` }) },
-		}),
-	],
-});
-const { output } = await declarations.write({
-	dir: path.join(root, "dist"),
-	format: "es",
-	entryFileNames: "[name].ts",
-});
-await declarations.close();
-// Rolldown marks each module's part by its path, which names the repository's folders.
-for (const chunk of output) {
-	const file = path.join(root, "dist", chunk.fileName);
-	writeFileSync(
-		file,
-		readFileSync(file, "utf8").replaceAll(/^\/\/#(?:end)?region.*(?:\n|$)/gmu, ""),
-	);
-}
+await bundleBrowserDeclarations(root, "core");

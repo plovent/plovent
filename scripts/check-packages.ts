@@ -27,7 +27,7 @@
  *   node --experimental-strip-types --no-warnings scripts/check-packages.ts [--build]
  *
  * `--build` builds each package's `dist/` first, in the order they are
- * published (the native module's package has none: the app builds it); otherwise they are read as they are, which `scripts/verify.sh`
+ * published; otherwise they are read as they are, which `scripts/verify.sh`
  * has just built. `examples/builds.test.ts` builds them where stale and
  * runs both, and typechecks the example sites against them.
  */
@@ -48,7 +48,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSync } from "rolldown/utils";
-import { BUILT, ORDER } from "./release-site-packages.ts";
+import { ORDER } from "./release-site-packages.ts";
 
 // From the module's path, not a URL: under the Workers' types, which examples/builds.test.ts
 // reads this with, their `URL` is not Node's.
@@ -326,7 +326,7 @@ const buildScriptOf = (dir: string): string =>
 		: join(ROOT, "scripts", "build-package.mjs");
 
 /** Builds each package's `dist/`, in the order they are published: each needs the declarations of those before it. */
-export function buildPackages(names: readonly (typeof ORDER)[number][] = BUILT): void {
+export function buildPackages(names: readonly (typeof ORDER)[number][] = ORDER): void {
 	for (const name of names) {
 		const dir = packageDir(name);
 		execFileSync(process.execPath, [buildScriptOf(dir)], {
@@ -350,7 +350,7 @@ function newestUnder(dir: string): number {
  * every one published after the first of them, which reads its declarations.
  */
 export function ensurePackagesBuilt(): void {
-	const stale = BUILT.findIndex((name) => {
+	const stale = ORDER.findIndex((name) => {
 		const dir = packageDir(name);
 		const built = newestUnder(join(dir, "dist"));
 		if (built === 0) return true;
@@ -369,7 +369,7 @@ export function ensurePackagesBuilt(): void {
 		);
 		return newest > built;
 	});
-	if (stale >= 0) buildPackages(BUILT.slice(stale));
+	if (stale >= 0) buildPackages(ORDER.slice(stale));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

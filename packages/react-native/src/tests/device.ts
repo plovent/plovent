@@ -4,8 +4,10 @@
  * over a fetch, and a host made of them.
  */
 
+import * as replayPackage from "../../../react-native-replay/src/index.ts";
 import type { Host } from "../client.ts";
 import type { AppStateLike } from "../lifecycle.ts";
+import { type RecorderFactory, recorderOf } from "../recorder.ts";
 import type { ExpoFileSystemLike } from "../storage.ts";
 
 /** `expo-file-system`'s `File` and `Paths`, over a map of file names to contents. */
@@ -270,4 +272,11 @@ export function fakeFrame(
 		},
 	});
 	return records;
+}
+
+/** `@plovent/react-native-replay`'s recorder, from its source, over a stand-in native module: as an app's host has it. */
+export function fakeRecorder(native: ReturnType<typeof fakeReplayModule>): RecorderFactory {
+	const recorder = recorderOf(replayPackage, { expo: { modules: { PloventReplay: native } } });
+	if (!recorder) throw new Error("the recorder refused the stand-in module");
+	return recorder;
 }

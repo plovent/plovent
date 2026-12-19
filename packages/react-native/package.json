@@ -1,6 +1,6 @@
 {
   "name": "@plovent/react-native",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Plovent for Expo and React Native: product analytics with the app's screens and life, and the Metro config and config plugin that make a release build's Hermes errors resolve to their source.",
   "keywords": [
     "analytics",
@@ -103,6 +103,7 @@
     "react": "^19.0.0"
   },
   "ploventOptionalPeers": {
+    "@plovent/react-native-replay": ">=0.2.0",
     "@react-native-async-storage/async-storage": "*",
     "expo-application": "*",
     "expo-device": "*",

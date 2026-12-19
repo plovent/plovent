@@ -145,7 +145,7 @@ time it was captured; `await plovent.ready()` says when it is read.
 - **Errors:** the project's suppression rules leave out what they match,
   and past ten of one type, one more every ten seconds is sent.
 - **Session replay:** where the app has `@plovent/react-native-replay`, a
-  native module of its own, the client has it record whenever the project
+  package of its own, native module and JavaScript, the client has it record whenever the project
   records, and only once the person may be remembered, and sends what it
   records to `/s/` as PostHog's mobile SDKs send theirs. The project's
   sample rate, minimum duration, linked flag and event triggers apply, and

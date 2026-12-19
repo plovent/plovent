@@ -156,7 +156,7 @@ pnpm exec plovent-cli hermes upload --directory dist \
 
 ## Session replay
 
-Recordings of the app's screens play in [session replay](/docs/replay) beside the person's events. The recorder is native code, in a package of its own, so an app that doesn't record carries none of it. It needs a development build: Expo Go can't load it.
+Recordings of the app's screens play in [session replay](/docs/replay) beside the person's events. The recorder, its native code and the JavaScript that drives it, is a package of its own, so an app that doesn't record carries none of it. It needs a development build: Expo Go can't load it.
 
 ```sh
 npx expo install @plovent/react-native-replay

@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // The recorder is built with `@plovent/browser`'s session replay from its source (src/core.ts),
+    // which is checked here with the settings it is written for.
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": [],
+    // `@plovent/browser/src/*`, which the repository alone resolves (its `@plovent/source` export).
+    "paths": {
+      "@plovent/browser/src/*": ["../browser/src/*"]
+    },
+    "exactOptionalPropertyTypes": true,
+    "erasableSyntaxOnly": false
+  },
+  "include": ["src/**/*.ts"]
+}

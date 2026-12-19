@@ -56,36 +56,4 @@ export { wrapConsoleError } from "@plovent/browser/src/errors/wrapping.ts";
 export { type FeatureFlags, type FlagsOptions, flags } from "@plovent/browser/src/flags/index.ts";
 export { createPostHogCore } from "@plovent/browser/src/posthog.ts";
 export type { ExtensionToken } from "@plovent/browser/src/common/index.ts";
-// Session replay's decisions and sending, for the native module's recordings (replay.ts).
-export {
-	type ReplayConfig,
-	resolveReplayConfig,
-	type SessionRecordingStatus,
-	type StartReason,
-} from "@plovent/browser/src/replay/config.ts";
-export {
-	decodeSamplingDecision,
-	encodeSamplingDecision,
-} from "@plovent/browser/src/replay/sampling.ts";
-export {
-	registerForSession,
-	SESSION_RECORDING_START_REASON,
-	sessionProperties,
-} from "@plovent/browser/src/replay/session-props.ts";
-export {
-	SAMPLE_RATE_KEY,
-	SAMPLED_KEY,
-	V1RecordingStrategy,
-} from "@plovent/browser/src/replay/strategies.ts";
-export {
-	EVENT_TRIGGER_ACTIVATED_SESSION,
-	EventTriggerMatching,
-	type FlagVariants,
-	LinkedFlagMatching,
-	type TriggerHost,
-	type TriggerType,
-	URL_TRIGGER_ACTIVATED_SESSION,
-	URLTriggerMatching,
-} from "@plovent/browser/src/replay/triggers.ts";
-export { SnapshotSender } from "@plovent/browser/src/replay/upload.ts";
 export { LIBRARY_NAME, version } from "@plovent/browser/src/version.ts";
