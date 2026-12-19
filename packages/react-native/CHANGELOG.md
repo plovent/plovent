@@ -9,7 +9,7 @@
   applies them; URL triggers and the blocklist match the screen's name. `replay` in the options sets
   what is masked, or `false` records nothing; `startSessionRecording`, `stopSessionRecording` and
   `isSessionReplayActive` answer as posthog-react-native's do. Without the module nothing of it
-  runs, but its JavaScript is in the bundle: about 28 KB minified.
+  runs, but its JavaScript is in the bundle: about 18.6 KB minified.
 
 ## 0.2.0
 
