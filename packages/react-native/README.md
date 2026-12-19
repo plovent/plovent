@@ -144,6 +144,18 @@ time it was captured; `await plovent.ready()` says when it is read.
   and `flags: false` asks for none.
 - **Errors:** the project's suppression rules leave out what they match,
   and past ten of one type, one more every ten seconds is sent.
+- **Session replay:** where the app has `@plovent/react-native-replay`, a
+  native module of its own, the client has it record whenever the project
+  records, and only once the person may be remembered, and sends what it
+  records to `/s/` as PostHog's mobile SDKs send theirs. The project's
+  sample rate, minimum duration, linked flag and event triggers apply, and
+  its URL triggers and blocklist match the screen's name. `replay` sets
+  what is masked (`maskAllTextInputs`, `maskAllImages`,
+  `maskAllSandboxedViews`, each on unless false), `captureTouches` and
+  `throttleDelayMs`; `replay: false` records nothing.
+  `stopSessionRecording()`, `startSessionRecording(override)` and
+  `isSessionReplayActive()` answer as posthog-react-native's do. Without the
+  module, nothing of it runs.
 
 ### On the web
 

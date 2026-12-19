@@ -8,6 +8,7 @@ import { AppState, Dimensions, Linking, Platform } from "react-native";
 import type { Host } from "./client.ts";
 import type { ErrorUtilsLike, HermesLike } from "./errors.ts";
 import { optionalModules } from "./optional.ts";
+import { findReplayModule } from "./replay.ts";
 
 /** React Native's error handler and Hermes's own, on the global object where the app has them. */
 interface NativeGlobals {
@@ -20,6 +21,12 @@ const globalsOf = (scope: NativeGlobals): Pick<Host, "errorUtils" | "hermes"> =>
 	...(scope.HermesInternal ? { hermes: scope.HermesInternal } : {}),
 });
 
+/** `@plovent/react-native-replay`'s module, which Expo puts on its global, where the app has it. */
+const replayOf = (scope: unknown): Pick<Host, "replay"> => {
+	const replay = findReplayModule(scope);
+	return replay ? { replay } : {};
+};
+
 export function nativeHost(): Host {
 	return {
 		platform: Platform,
@@ -30,5 +37,6 @@ export function nativeHost(): Host {
 		initialUrl: () => Linking.getInitialURL(),
 		modules: optionalModules(),
 		...globalsOf(globalThis as NativeGlobals),
+		...replayOf(globalThis),
 	};
 }

@@ -36,6 +36,8 @@ export interface Running {
 	consent: () => PloventConsent;
 	/** Hears each change of `consent()`. */
 	onConsent: (listener: (consent: PloventConsent) => void) => { dispose(): void };
+	/** Session replay, where the app has the native module. */
+	replay?: { start(override?: boolean): void; stop(): void; readonly started: boolean };
 }
 
 export interface FacadeSettings {
@@ -119,6 +121,13 @@ export function facade(start: () => Promise<Running>, settings: FacadeSettings):
 			};
 		},
 		hasOptedOut: () => started?.core.hasOptedOut() ?? false,
+		startSessionRecording(override) {
+			run(({ replay }) => replay?.start(override === true));
+		},
+		stopSessionRecording() {
+			run(({ replay }) => replay?.stop());
+		},
+		isSessionReplayActive: () => started?.replay?.started ?? false,
 		flush: () =>
 			runAsync(async ({ core, persist }) => {
 				await core.flush();

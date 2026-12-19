@@ -57,7 +57,7 @@ jobs:
         env:
           NPM_CONFIG_LOGLEVEL: verbose
         run: |
-          for name in browser cli worker vite astro react-native openfeature; do
+          for name in browser cli worker vite astro react-native react-native-replay openfeature; do
             version=$(node -p "require('./packages/$name/package.json').version")
             if [ "$(npm view "@plovent/$name@$version" version 2>/dev/null)" = "$version" ]; then
               echo "@plovent/$name@$version is on npm already"

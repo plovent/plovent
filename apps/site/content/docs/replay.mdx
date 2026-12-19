@@ -84,7 +84,7 @@ The timeline never says text the recording masked, nor anything a visitor typed.
 - **A new recording takes a few minutes to appear.** It is listed once its first rows land in the tables.
 - **Recordings count toward the monthly budget**, and a project over its daily quota records nothing more that day. See [Usage and limits](/docs/volume-limits).
 - **In the player, canvases show as first drawn.**
-- **A mobile app's recording plays too**, from PostHog's iOS and Android SDKs: what they capture as wireframes is drawn as boxes, text and inputs, and screenshots as images, as PostHog's player shows them.
+- **A mobile app's recording plays too**, from PostHog's iOS and Android SDKs: what they capture as wireframes is drawn as boxes, text and inputs, and screenshots as images, as PostHog's player shows them. An Expo app records its screens with `@plovent/react-native-replay`, on iOS for now: see the [Expo guide](/docs/guides/expo#session-replay).
 - **A recording is gone at the start of the day it began plus its retention.** Delete one sooner with `DELETE /v0/recordings/{id}`.
 
 REPLAY.md has how recordings are stored, and API.md §5.8 the recordings question.

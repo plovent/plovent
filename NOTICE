@@ -241,6 +241,36 @@ posthog-python — https://github.com/PostHog/posthog-python
   tag), vendored with the one change it states at its top; its licence is
   beside it, in conformance/adapters/python/LICENSE.
 
+posthog-ios — https://github.com/PostHog/posthog-ios
+  MIT License, Copyright (c) 2023 PostHog
+  packages/react-native-replay/ios/ is a port of its session replay capture,
+  from the 4.5.10 tag (commit 42bb10d1e53548c399c23a610b7b867247bef33e),
+  each file credited at its top with what was changed: the standard capture
+  path of PostHog/Replay/PostHogReplayIntegration.swift, as
+  PloventReplayCapture.swift, and the files of PostHog/Replay/,
+  PostHog/Utils/ and PostHog/ObjCExceptionSupport/ it needs, with
+  PostHog/ApplicationRunLoopPublisher.swift and, cut down,
+  PostHog/AppLifeCycle/ApplicationLifecyclePublisher.swift. Its own notices
+  are kept in the files they cover: PloventGraphicsImageRenderer.swift is in
+  part from sentry-cocoa (MIT, Copyright (c) 2015 Sentry), and
+  UIImage+WebP.swift is adapted from SDWebImageWebPCoder's SDImageWebPCoder.m
+  (MIT, Copyright (c) 2018 Bogdan Poplauschi).
+  The MIT licences' permission notice: Permission is hereby granted, free of
+  charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without
+  restriction, including without limitation the rights to use, copy, modify,
+  merge, publish, distribute, sublicense, and/or sell copies of the Software,
+  and to permit persons to whom the Software is furnished to do so, subject
+  to the following conditions: The above copyright notice and this
+  permission notice shall be included in all copies or substantial portions
+  of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+  KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+  NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+  USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 OpenRouter model prices — https://openrouter.ai/api/v1/models
   packages/ai-costs/src/providers/llm-costs.json and canonical-providers.ts are
   PostHog's generated snapshot of OpenRouter's public model and provider

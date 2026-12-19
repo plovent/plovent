@@ -41,6 +41,7 @@ import { deviceErrors, type ErrorUtilsLike, type HermesLike } from "./errors.ts"
 import { facade, type Running } from "./facade.ts";
 import { type AppStateLike, recordBuild, trackLifecycle } from "./lifecycle.ts";
 import { persistedDelivery } from "./queue.ts";
+import { DeviceReplay, type ReplayModuleLike } from "./replay.ts";
 import { chooseBackend, DeviceStore, type StoreModules, storeName } from "./storage.ts";
 import type { Plovent, PloventOptions } from "./types.ts";
 
@@ -67,6 +68,8 @@ export interface Host {
 	errorUtils?: ErrorUtilsLike;
 	/** Hermes's own, where the app runs on it. */
 	hermes?: HermesLike;
+	/** `@plovent/react-native-replay`'s native module, where the app has it. */
+	replay?: ReplayModuleLike;
 }
 
 const LIBRARY = Object.freeze({ name: LIBRARY_NAME, version });
@@ -213,6 +216,14 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 						hermes: host.hermes,
 						persist: () => queue.persist(),
 					});
+		const replay =
+			host.replay && options.replay !== false
+				? new DeviceReplay(host.replay, options.replay ?? {}, {
+						remembers: () => mode === "full",
+						screenName: () => screenName,
+						debug: options.debug === true,
+					})
+				: undefined;
 		const core = await createPostHogCore(
 			{
 				projectToken: options.projectToken,
@@ -228,7 +239,12 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 				...(options.optOutByDefault && !setting ? { optOutByDefault: true } : {}),
 				...(options.debug ? { debug: true } : {}),
 			},
-			[analytics, ...(featureFlags ? [featureFlags] : []), ...(errors ? [errors] : [])],
+			[
+				analytics,
+				...(featureFlags ? [featureFlags] : []),
+				...(errors ? [errors] : []),
+				...(replay ? [replay] : []),
+			],
 		);
 		core.registerDynamicEventProperties(() => {
 			const screen = screenName === undefined ? {} : { $screen_name: screenName };
@@ -267,6 +283,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 			});
 		};
 		const changed = () => {
+			replay?.refresh();
 			const now = consent();
 			for (const listener of listeners) {
 				try {
@@ -300,6 +317,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 				builds: mode === "full",
 				initialUrl: host.initialUrl,
 				onBackground: () => {
+					replay?.flush();
 					void core.flush().finally(() => void keep());
 					void keep();
 				},
@@ -329,6 +347,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 			storage: store.kind,
 			setScreen: (name) => {
 				screenName = name;
+				replay?.setScreen(name);
 			},
 			optIn() {
 				const before = core.getConsent().choice;
@@ -362,6 +381,7 @@ export function createPloventWith(options: PloventOptions, host: Host): Plovent 
 				listeners.add(listener);
 				return { dispose: () => void listeners.delete(listener) };
 			},
+			...(replay ? { replay } : {}),
 		};
 	};
 

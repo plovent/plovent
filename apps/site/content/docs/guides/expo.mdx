@@ -154,6 +154,34 @@ pnpm exec plovent-cli hermes upload --directory dist \
   --release-name com.example.app --release-version 1.4.0 --build 42
 ```
 
+## Session replay
+
+Recordings of the app's screens play in [session replay](/docs/replay) beside the person's events. The recorder is native code, in a package of its own, so an app that doesn't record carries none of it. It needs a development build: Expo Go can't load it.
+
+```sh
+npx expo install @plovent/react-native-replay
+npx expo prebuild
+```
+
+EAS Build runs the prebuild for you. There is nothing to call: the client finds the recorder and records whenever your project records, which it does unless the deployment's `SESSION_RECORDING` is `false`.
+
+- **A recording is a screenshot of the app at most once a second**, taken when the screen changes, with where the person touched it: a WebP of one pixel a point, a few kilobytes on a simple screen. The recorder pauses while the app is in the background. It is iOS only for now; on Android nothing is recorded.
+- **Text, text fields and images are masked** before the screenshot leaves the device, black boxes in the recording. A secure or password field stays masked whatever you set. To show a view, give it `testID="ph-no-mask"`; to hide one the defaults show, `testID="ph-no-capture"`. `plovent-no-mask` and `plovent-no-capture` work too.
+- **Where a person must be asked for consent, nothing is recorded until they say yes.** A no stops the recorder, and what it held is dropped, unsent.
+- **The project's recording settings apply**: its sample rate, minimum duration, linked flag, and event triggers. URL triggers and the blocklist match the screen's name, as `screen()` gives it.
+
+`replay` in the client's options changes what is masked, or turns it off:
+
+```ts
+export const plovent = createPlovent({
+	projectToken: "phc_…",
+	apiHost: "https://plovent.example.com/posthog",
+	replay: { maskAllImages: false },
+});
+```
+
+`maskAllTextInputs`, `maskAllImages` and `maskAllSandboxedViews` are on unless false, `captureTouches` too; `throttleDelayMs` is the least time between screenshots, 1000 unless set; and `replay: false` records nothing. `plovent.stopSessionRecording()` stops recording until `startSessionRecording()`, and `startSessionRecording(true)` records this session whatever its sample or triggers say.
+
 ## Consent
 
 Where the law asks for consent before an app keeps an id on the device, the client asks first. By default (`consent: "auto"`), the people to ask are those your deployment says must be asked, by their country, as on a website. `consent: "required"` asks everyone, `"none"` no one, and `false` leaves consent to your app.
@@ -193,7 +221,7 @@ On a yes, what the launch holds is kept, its id among it, so the launch's events
 ## The App Store
 
 - **No tracking prompt.** Apple's App Tracking Transparency covers data linked with other companies' data for advertising, or shared with data brokers. Events go to your own deployment, and nowhere else, so the app doesn't call it or need `NSUserTrackingUsageDescription`. The id the client keeps is random, never derived from the device.
-- **The privacy manifest.** The package is JavaScript, in the app's own bundle, so it brings no manifest of its own; the Expo modules it uses each ship one for the APIs they call, and Expo's build merges those. What the app collects goes in the app's own manifest, and the package's config plugin (in `plugins`, [above](#source-maps)) writes in what the client collects: Device ID, Product Interaction, Other Usage Data, Crash Data, Other Diagnostic Data and Coarse Location, each linked to the person and none used for tracking. Expo writes them into `PrivacyInfo.xcprivacy` at prebuild, beside what `ios.privacyManifests` in `app.json` declares; a type declared there is left as it says. An app that calls `identify` collects the person's own id too, and declares it:
+- **The privacy manifest.** The package is JavaScript, in the app's own bundle, so it brings no manifest of its own; the Expo modules it uses each ship one for the APIs they call, and so does `@plovent/react-native-replay`, and Expo's build merges those. What the app collects goes in the app's own manifest, and the package's config plugin (in `plugins`, [above](#source-maps)) writes in what the client collects: Device ID, Product Interaction, Other Usage Data, Crash Data, Other Diagnostic Data and Coarse Location, each linked to the person and none used for tracking. Expo writes them into `PrivacyInfo.xcprivacy` at prebuild, beside what `ios.privacyManifests` in `app.json` declares; a type declared there is left as it says. An app that calls `identify` collects the person's own id too, and declares it:
 
 ```json title="app.json"
 {

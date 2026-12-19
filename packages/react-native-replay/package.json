@@ -1,0 +1,39 @@
+{
+  "name": "@plovent/react-native-replay",
+  "version": "0.1.0",
+  "description": "Session replay for Plovent's Expo and React Native client: a native module that takes masked screenshots of the app, as PostHog's iOS SDK takes them, for @plovent/react-native to send.",
+  "keywords": [
+    "expo",
+    "plovent",
+    "react-native",
+    "session-replay"
+  ],
+  "homepage": "https://plovent.com/docs",
+  "bugs": "https://github.com/plovent/plovent/issues",
+  "license": "Apache-2.0",
+  "author": "Principle Stash Inc.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plovent/plovent.git",
+    "directory": "packages/react-native-replay"
+  },
+  "files": [
+    "ios",
+    "expo-module.config.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/package-notices.mjs copy && node ../../scripts/package-peers.mjs add",
+    "postpack": "node ../../scripts/package-notices.mjs remove && node ../../scripts/package-peers.mjs remove"
+  },
+  "ploventOptionalPeers": {
+    "expo": "*",
+    "react-native": "*"
+  }
+}

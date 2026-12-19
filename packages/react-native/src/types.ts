@@ -5,7 +5,10 @@
 
 import type { ConsentSetting, PloventConsent } from "./consent.ts";
 import type { PloventErrorsOptions } from "./errors.ts";
+import type { PloventReplayOptions } from "./replay.ts";
 import type { StorageKind } from "./storage.ts";
+
+export type { PloventReplayOptions } from "./replay.ts";
 
 /** A flag's value: what its rule served, or its default; null where it failed or names no group. */
 export type FlagValue = boolean | string | number | { [key: string]: JsonType } | null;
@@ -91,6 +94,13 @@ export interface PloventOptions {
 	errors?: false | PloventErrorsOptions;
 	/** Feature flags from `/flags`: on unless false. */
 	flags?: false | PloventFlagsOptions;
+	/**
+	 * Session replay, where the app has `@plovent/react-native-replay`: the
+	 * app's screens as masked screenshots, recorded when the project records,
+	 * as the deployment says, and only once the person may be remembered. On
+	 * unless false.
+	 */
+	replay?: false | PloventReplayOptions;
 	/** Says on the console what the client does. */
 	debug?: boolean;
 }
@@ -146,6 +156,16 @@ export interface Plovent {
 	onFeatureFlags(callback: (flags: Record<string, FlagValue>) => void): () => void;
 	/** Asks `/flags` again. */
 	reloadFeatureFlags(): Promise<void>;
+	/**
+	 * Records again after `stopSessionRecording()`, when the project records;
+	 * with `true`, this session whatever its sample, linked flag and triggers
+	 * say. Needs `@plovent/react-native-replay`.
+	 */
+	startSessionRecording(override?: boolean): void;
+	/** Stops recording, sending what it holds, until `startSessionRecording()`. */
+	stopSessionRecording(): void;
+	/** Whether the app's screens are being recorded. */
+	isSessionReplayActive(): boolean;
 	/** The person's id; undefined until `ready()`. */
 	readonly distinctId: string | undefined;
 	/** The session's id; undefined until `ready()`. */

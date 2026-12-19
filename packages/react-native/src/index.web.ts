@@ -15,6 +15,7 @@ export type {
 	Plovent,
 	PloventFlagsOptions,
 	PloventOptions,
+	PloventReplayOptions,
 } from "./types.ts";
 export type { ConsentSetting, PloventConsent } from "./consent.ts";
 export type { ErrorCaptureConfig, PloventErrorsOptions } from "./errors.ts";

@@ -85,6 +85,8 @@ export interface ServedFlag {
 /** The deployment's `/i/v1/b`, `/flags` and `/array/<token>/config`, answered from memory. */
 export function fakeDeployment() {
 	const events: CapturedEvent[] = [];
+	/** The `$snapshot` events `/s/` took, as sent. */
+	const snapshots: CapturedEvent[] = [];
 	const flagRequests: Array<{ userAgent: string | null; body: Record<string, unknown> }> = [];
 	const state = {
 		online: true,
@@ -128,6 +130,17 @@ export function fakeDeployment() {
 			state.configRequests++;
 			return Response.json({ supportedCompression: [], ...state.config });
 		}
+		if (url.pathname === "/s/") {
+			const raw = new Uint8Array(await new Response(init?.body).arrayBuffer());
+			const gzipped = raw[0] === 0x1f && raw[1] === 0x8b;
+			const text = gzipped
+				? await new Response(
+						new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip")),
+					).text()
+				: new TextDecoder().decode(raw);
+			snapshots.push(...(JSON.parse(text) as CapturedEvent[]));
+			return Response.json({ status: 1 });
+		}
 		if (url.pathname === "/i/v1/b") {
 			state.attempts++;
 			const body = JSON.parse(init?.body as string) as { batch: CapturedEvent[] };
@@ -139,7 +152,7 @@ export function fakeDeployment() {
 		}
 		return new Response("not found", { status: 404 });
 	}) as typeof globalThis.fetch;
-	return { fetch, events, flagRequests, state };
+	return { fetch, events, snapshots, flagRequests, state };
 }
 
 export function fakeHost(overrides: Partial<Host> = {}): Host & {
@@ -187,4 +200,74 @@ export function fakeHermes() {
 			return onUnhandled !== undefined;
 		},
 	};
+}
+
+/** One record as `@plovent/react-native-replay` sends it. */
+export type FakeRecord = { type: number; timestamp: number; data?: unknown };
+
+/** `@plovent/react-native-replay`'s module, which says what the client asked of it and sends what a test gives it. */
+export function fakeReplayModule() {
+	const calls: Array<[string, ...unknown[]]> = [];
+	let listener: ((payload: { records?: unknown }) => void) | undefined;
+	return {
+		protocol: 1,
+		calls,
+		started: false,
+		start(options: unknown) {
+			calls.push(["start", options]);
+			this.started = true;
+		},
+		stop() {
+			calls.push(["stop"]);
+			this.started = false;
+		},
+		newSession() {
+			calls.push(["newSession"]);
+		},
+		setScreenName(name: string | null) {
+			calls.push(["setScreenName", name]);
+		},
+		addListener(_event: "onRecords", next: (payload: { records?: unknown }) => void) {
+			listener = next;
+			return { remove: () => void (listener = undefined) };
+		},
+		/** What the module sends, as Expo hands it to JavaScript. */
+		emit(records: FakeRecord[]) {
+			listener?.({ records });
+		},
+	};
+}
+
+/** A frame as posthog-ios sends it: a meta record where it opens, then the screenshot. */
+export function fakeFrame(
+	timestamp: number,
+	options: { meta?: boolean; href?: string; image?: string } = {},
+) {
+	const records: FakeRecord[] = [];
+	if (options.meta) {
+		records.push({
+			type: 4,
+			timestamp,
+			data: { width: 402, height: 874, ...(options.href ? { href: options.href } : {}) },
+		});
+	}
+	records.push({
+		type: 2,
+		timestamp,
+		data: {
+			initialOffset: { top: 0, left: 0 },
+			wireframes: [
+				{
+					id: 1,
+					x: 0,
+					y: 0,
+					width: 402,
+					height: 874,
+					type: "screenshot",
+					base64: `data:image/webp;base64,${options.image ?? "UklGRg=="}`,
+				},
+			],
+		},
+	});
+	return records;
 }

@@ -1,0 +1,38 @@
+//
+//  UIApplication+.swift
+//  PostHog
+//
+//  Created by Yiannis Josephides on 11/11/2024.
+//
+//  Ported from posthog-ios 4.5.10 (MIT, (c) PostHog Inc.), PostHog/Utils/UIApplication+.swift.
+//
+
+#if os(iOS) || os(tvOS) || os(visionOS)
+    import UIKit
+
+    extension UIApplication {
+        static func getCurrentWindow(filterForegrounded: Bool = true) -> UIWindow? {
+            let windowScenes = UIApplication.shared
+                .connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .filter {
+                    !filterForegrounded || $0.activationState == .foregroundActive
+                }
+
+            for scene in windowScenes {
+                // attempt to retrieve directly from UIWindowScene
+                if let keyWindow = scene.keyWindow {
+                    return keyWindow
+                }
+
+                // check scene.delegate.window property
+                let sceneDelegate = scene.delegate as? UIWindowSceneDelegate
+                if let target = sceneDelegate, let window = target.window {
+                    return window
+                }
+            }
+
+            return nil
+        }
+    }
+#endif

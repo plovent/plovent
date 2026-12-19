@@ -36,6 +36,9 @@ const browserCapture = (
 /** A client that sends nothing: where there is no window to send from. */
 const inert = (): Plovent => ({
 	ready: async () => {},
+	startSessionRecording: () => {},
+	stopSessionRecording: () => {},
+	isSessionReplayActive: () => false,
 	capture: () => {},
 	screen: () => {},
 	identify: async () => {},

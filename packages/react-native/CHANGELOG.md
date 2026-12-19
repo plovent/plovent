@@ -1,5 +1,16 @@
 # @plovent/react-native
 
+## Unreleased
+
+- **Session replay, on iOS.** Where the app has `@plovent/react-native-replay`, the client has its
+  native module record whenever the project records, and only once the person may be remembered,
+  and sends what it records to `/s/` as PostHog's mobile SDKs send theirs. The project's sample
+  rate, minimum duration, linked flag and event triggers apply, as `@plovent/browser`'s replay
+  applies them; URL triggers and the blocklist match the screen's name. `replay` in the options sets
+  what is masked, or `false` records nothing; `startSessionRecording`, `stopSessionRecording` and
+  `isSessionReplayActive` answer as posthog-react-native's do. Without the module nothing of it
+  runs, but its JavaScript is in the bundle: about 28 KB minified.
+
 ## 0.2.0
 
 - **Consent is `"auto"` unless set,** as `@plovent/vite`'s and `@plovent/astro`'s is: a person
