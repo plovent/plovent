@@ -46,7 +46,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm --filter=@plovent/browser --filter=@plovent/cli --filter=@plovent/worker --filter=@plovent/vite --filter=@plovent/astro --filter=@plovent/react-native --filter=@plovent/openfeature run build
+      - run: pnpm --filter=@plovent/browser --filter=@plovent/cli --filter=@plovent/worker --filter=@plovent/vite --filter=@plovent/astro --filter=@plovent/react-native --filter=@plovent/react-native-replay --filter=@plovent/openfeature run build
 
       - name: Pack and check
         run: node --experimental-strip-types --no-warnings scripts/release-site-packages.ts --dry-run
