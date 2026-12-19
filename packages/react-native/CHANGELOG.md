@@ -1,6 +1,6 @@
 # @plovent/react-native
 
-## Unreleased
+## 0.3.0
 
 - **Session replay, on iOS and Android.** Where the app has `@plovent/react-native-replay`, the client has its
   native module record whenever the project records, and only once the person may be remembered,
