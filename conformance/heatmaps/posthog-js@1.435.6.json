@@ -1,0 +1,227 @@
+{
+  "sdk": {
+    "name": "posthog-js",
+    "version": "1.435.6"
+  },
+  "chrome": "Chrome/159.0.8154.108",
+  "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  "recorded_at": 1797698678796,
+  "token": "phc_heatmapsconformance",
+  "did": {
+    "viewport": {
+      "width": 1024,
+      "height": 768
+    },
+    "pages": ["/", "/second", "/second/next"],
+    "clicks": [
+      {
+        "page": "/",
+        "selector": "#cta",
+        "clientX": 160,
+        "clientY": 320,
+        "scrollX": 0,
+        "scrollY": 0,
+        "fixed": false,
+        "times": 1
+      },
+      {
+        "page": "/",
+        "selector": "#menu",
+        "clientX": 80,
+        "clientY": 24,
+        "scrollX": 0,
+        "scrollY": 800,
+        "fixed": true,
+        "times": 1
+      },
+      {
+        "page": "/",
+        "selector": "#rage",
+        "clientX": 704,
+        "clientY": 400,
+        "scrollX": 0,
+        "scrollY": 800,
+        "fixed": false,
+        "times": 3
+      },
+      {
+        "page": "/",
+        "selector": "#next",
+        "clientX": 160,
+        "clientY": 520,
+        "scrollX": 0,
+        "scrollY": 1400,
+        "fixed": false,
+        "times": 1
+      },
+      {
+        "page": "/second",
+        "selector": "#more",
+        "clientX": 384,
+        "clientY": 120,
+        "scrollX": 0,
+        "scrollY": 600,
+        "fixed": false,
+        "times": 1
+      }
+    ],
+    "rests": [
+      {
+        "page": "/",
+        "clientX": 512,
+        "clientY": 400,
+        "scrollX": 0,
+        "scrollY": 0
+      },
+      {
+        "page": "/",
+        "clientX": 300,
+        "clientY": 500,
+        "scrollX": 0,
+        "scrollY": 800
+      }
+    ],
+    "scrolled": {
+      "/": 1500,
+      "/second": 600
+    }
+  },
+  "requests": [
+    {
+      "at": 1797698660570,
+      "method": "GET",
+      "path": "/array/phc_heatmapsconformance/config.js",
+      "query": "",
+      "headers": {
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "answer": {
+        "status": 200,
+        "body": "(function() {\n  window._POSTHOG_REMOTE_CONFIG = window._POSTHOG_REMOTE_CONFIG || {};\n  window._POSTHOG_REMOTE_CONFIG['phc_heatmapsconformance'] = {\n    config: {\"supportedCompression\":[\"gzip\",\"gzip-js\"],\"hasFeatureFlags\":false,\"captureDeadClicks\":false,\"capturePerformance\":false,\"autocapture_opt_out\":false,\"autocaptureExceptions\":true,\"analytics\":{\"endpoint\":\"/i/v0/e/\"},\"elementsChainAsString\":true,\"errorTracking\":{\"autocaptureExceptions\":true,\"suppressionRules\":[]},\"push\":{\"appIds\":[]},\"logs\":{\"captureConsoleLogs\":false},\"sessionRecording\":false,\"heatmaps\":{\"captureMode\":\"all\",\"urlAllowlist\":[],\"urlAllowlistEnforced\":false},\"conversations\":false,\"surveys\":false,\"productTours\":false,\"consent\":{\"required\":true,\"country\":null,\"rule\":{\"required\":[\"AT\",\"BE\",\"BG\",\"HR\",\"CY\",\"CZ\",\"DK\",\"EE\",\"FI\",\"FR\",\"DE\",\"GR\",\"HU\",\"IE\",\"IT\",\"LV\",\"LT\",\"LU\",\"MT\",\"NL\",\"PL\",\"PT\",\"RO\",\"SK\",\"SI\",\"ES\",\"SE\",\"IS\",\"LI\",\"NO\",\"GB\",\"CH\"],\"unknown_country\":true,\"signal\":\"count\",\"visit\":[\"GB\",\"FR\",\"NL\",\"CH\"],\"hash\":[\"FR\",\"CH\"],\"cookie\":[\"GB\",\"IT\",\"ES\",\"NL\"],\"before_answer\":\"hash\"},\"count\":\"hash\",\"before_answer\":\"hash\",\"visit\":false,\"advertising\":false,\"advertising_partners\":[],\"advertising_opt_out\":false}},\n    siteApps: []\n  }\n})();"
+      }
+    },
+    {
+      "at": 1797698660588,
+      "method": "GET",
+      "path": "/static/1.435.6/dead-clicks-autocapture.js",
+      "query": "",
+      "headers": {
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "answer": {
+        "status": 200
+      }
+    },
+    {
+      "at": 1797698660593,
+      "method": "GET",
+      "path": "/static/1.435.6/exception-autocapture.js",
+      "query": "",
+      "headers": {
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "answer": {
+        "status": 200
+      }
+    },
+    {
+      "at": 1797698660585,
+      "method": "POST",
+      "path": "/e/",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "body": "H4sIAAAAAAAAA5VV247bNhD9FUHYhwRY2ZJsXftUpEBbpIs+7AYtUhQETY0sxhSpkNRqL8i/Z0a2E+81iP1gcy6cMzNnhvchHyTbwW1Yh0MnWAfc93xwwujW2J5rAeF5uOFedGH93304jrJB0zjhadmu4oiXDY+KtuJRuSlXUSIEL7MkS5osRz+4Bu3R/GzgW7iWMKFssGYA6yW4sL4Pzwz+hBdcBH9fBv+iGgXsGqyTRqMiiRdJtihIvrFmcmBR+K6zpidYZw1eKoD52wFQ/hu4nTcDKbzs4c5okn64encqYaZtHSCoGIVitBYRstEqtOy8H+rlUhnBVWecr/O0LMoledMRLR6pSDNw32mOcOpwtrR8YiPiZJjxnPuFuZNK8WW2iIM3mKjU3rjul+BP7UEFx8yDJGZJxoq3wa/DoOAf2LyXfpmtisUqD968/+Pq4q/zQMkdBL+D2Jm3wb4IyySrFjF9g0vecisPLicF+15NtD0RK663I4JEiKCjD5enLkcdGyy08mY2Ib0TFkAjSeS2w9zymIp4EE6y8ciRcpZRrwdj/TfTIi9PxQfjJE7XKFZygyEm2FAMPJwSYLFeZYs5H6kRmmcz/8qpVPHNZzXeyE9u+qSOHcYri6rIqzLP40VGIV2zY410nomOaw3UZ9HMyUgtveRK3nGPsdjePUzjNI+SNEqqqySv1+s6xYvy/CN50FDI7WihYQ4cIZy9zOhZjzROMHf8nIcUT2pxwHo6K0VUFHETVeuER6JtYNWsVqu4mZl0IPNP+czZwWbcMrjxoAmSY5QY68F3hq5yt1ogV7QZ3eselMo+D6IxtICzQeN21kgLws/knqVSb1ljei6pQd+1XnpFFWylxWHBs9kha15bK4eCIp6Wj8rTJhixyXOoY4EflwPWUbHBcpTpOo2KSkCWVkmV85kik9SNmZ76ZFEBaRvxFkuY5GmeryuxLrOZb8dAOK32lj2f93M2L1Thke0PN8tD85f3zEO7J1sHhLENQXKee+x0TSTkGwXNw6ZbIPfPI4zAnLzDC2hcaebE6LzpGT0HBxQvoB7wb2e2++W3X+tPSfvKo/BtyxzW9nGx00giFRvMULYSgdctVw4ojDUC02f4bjgsAR5bSVQ76gm+5R6Ykj0S2QJ1hYoxUxCLUVVfiJ89YHX64aUpL+KP4Zf/z0NHTwKnCjxrVqZo9hVmLz5tOAcAAA==",
+      "answer": {
+        "status": 200,
+        "body": "{\"status\":\"Ok\"}"
+      }
+    },
+    {
+      "at": 1797698668613,
+      "method": "POST",
+      "path": "/i/v0/e/",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "body": "H4sIAAAAAAAAE71WW2/bNhT+K8aBH1pAckTdxT0NHbANXbCHtNjQoSAo6sjiLJEaSdlJivz3gbKd2o3TtMAw+0mH5+O5f4efgI+SbfAOKIydYB1yN/DRCq1abQauBEIANXeiA/rXJ5gm2QCFiPC4bJMorEUhwgLjOqywjsOkwkyUKU+zLIMAcIvKAYXl8nAvBDAaPaJxEi3QT7DUFihcc7H4/WbxJwRewLZorNQKKJBoRbJV4eW10TuLBii86YwevFvLBrdSIHN3IwKFn9BunPY2lk4OeK+Vl75/9+ZUwnTbWnRAowCWYjIGlWOT6YFC59xIr656LXjfaetoHpdFeeXR/hMofHHkT0buOsUHb2nWNHzHJouG8fU+9mt9L/ueX2WraPHqmgupnLbdD4tflcN+cYx8QSJGMla8Xvw4jj3+gfVb6a6ypFgl+eLV21/eXf8WLHq5wcXPKDb69WKfhCuSVavI/xc3vOVGHiAnCfucTZJVJ+Keq/XE195xVOH7G7hwxkaDrbydVfy5FQZRsQ7lunNA8yj6LNzJxnVAy1m2lbgbtXGPqkVenooPyiSK0wCWvayBwg5r2H+cNsAqTbLVHI9UFo1jc//dye7vjR62zmSx2067Y4WBkqIq8qrM82yVVYV3r9mwRlrHRMeVQl9o0aj9hdJJ3st77qRWbI+HOIrzkMQhqd6RnKYpjaNVlucfPMJPhVxPBhtm0dojSk+ODRYoKSP/C8Dbk0ocnH0cFl42RVgUURNWKeGhaBtMmiRJoqY86ebvwvDJacFHNxn0UfK6n30zWzTMygaBtry3GMByhzXbSsd7y1B9RQ9vBY5zQo73XlR3ZsLZZ94w0UuxeeHauQxYT2uGtw6Vz51lvgJsQNdpH7O9U6IzWunJwlcRPuf7hPuBwxaNmYlh2UiDwsGjVKo1a/TApTo/PbARa7jjnoWem3zPeLdASR4FcAc0iaMAHDdrdKyVt9g8hndgoDkR8BDMqIzEMyqNXkANerI46C0ekeXenJ+Nc9w+6ZeMFVE6Y0j8krX/F2b4Gv8Li0m0zwlJvjubx+oR8lL5fDOfWf22QjyBfXuMJ9CPDwE4vUH11U18oCDWYMun3vnlOSm/z/zAHCjpSwLBNCzqqAnLOI3DohKYxRWpcj6z6k6qRu+eYjK/1duQt4SHJI/zPK1EWmb1qSFUztyxywN4See5cTzXfXEZn6s/v5rP9Z4sahTaNN4l67ibfCaPBHrOPgY9/J8JJ2RW3uP+6eDXlJis0wPzL6iDF894PWrrOr3evxfW6NfgU5rnYdFWPCzrMgmJELzMSEaa7GyXH9rm+BbyS8wy2aByspUn7bUcjRZoLRvRWK3YaHQr+xM69u4b7pD1cpCOGfRV8cmYW9ACrSrfj3JA6/gwXtyLfsPmH+DhYwDWv6K4u6hWrnJCPsDDv3t7LUprCgAA",
+      "answer": {
+        "status": 200,
+        "body": "{\"status\":\"Ok\"}"
+      }
+    },
+    {
+      "at": 1797698670035,
+      "method": "POST",
+      "path": "/i/v0/e/",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "body": "H4sIAAAAAAAAA+1W32/bNhD+VwzBDy0QOaR+UfKehg7Yhq7YQ1ts6FAQFHmyCcuiSlF2nCD/+46M3TiJnW7oQ19iP9g6fkfeHb/7TjeR6DVfwS6aR/1S8iUItxb9IE3XGLsWnYToIqqFk8to/s9NNI5aIZRQkZRNSmKp6ipmCWviCoiIaZqLvASSSZKhH2ygcwifTvf7oq23pgfrNAzR/CaaGvyJ3gk5+fP95G9cRgPfgB206XCBkhnNZ8zba2u2A1g0vllas/ZhTRVstATudj2g/RcYVs74M6ZOr+HadN768cObYws3TTMABkXQKEdrMUI+2haRS+f6+eVla6Rol2Zw8yIpWXnpvf0jIh4t+ZVeuGUnMJx5FJBWbPmIcXKxuMv9nbnWbSsu8xmZvMJEdefMsPxp8nvnoJ0cMp9QwmnO2evJz33fwl9Qv9XuMk/ZLC0mr97+9uHdHxeTVq9g8ivIlXk9uSvCJc2rGfHfyXvRCKv3LkcFu68mYo/MregWIwaJIUIXf3x/7HJY472FRl8FiF8fpAXokCR6scTcCuKLuDdutXLIkTLYNhq2vbHuK5QV5bF5D6YkydDc6hqP2ELtz8CHYwLMsjSfhXx0h6E5Hvi32lCghu7qrLhus3J3uGHcklWsqMqCYU2Iz3dQK6704Lhciq4Df9FShWx0p50Wrb4WDg/jd/5RQpIipklMqw+0mGfZPCGzvCg+eQ/fFXoxWlB8gMGHGLzM6PgaeUwxefxcRP483cl9sF+bRZSKxYwRFVcZFbFsFKQqTVOiApX2bP5fPmJ0yMneYUw+S1G3ITaLFeSDVphQI9oBEInl5Rvt8IlD9wwOriT0oSCHfU/CnR09WoFQXLZarr6xbbgGqMcFhysHna/dwP0N8DW4pfE5D7tOIqs7Mw6BbGc9fM3vCu4bDhrALvbCMFXagnShDYNVdwuuzFpoT6Wj1b0acSWc8Cp0rvO94iH7aYF3igpJqwT/OGEX4Dj2BWDU+/z2EhQqEd1+vkWLWWHTPKeqezphko0YW+eFcESOhwgP9HpMBshiViMZyiRLYlZJyJOKVoUIHbLVnTLbpz55zCBpYtEggWiRFEVWyazMQ7sdDkKxsjt+upinMOdK+xD7TWF9CD8vsw9xT0QXpLHKhzQ44ZA+c9+CgY0PmWTBu38ZYQTk5zVu4NXKS44cB2fW3E/DfRRnou7x79Is7rR/gS0LTyuuRMyaSsRlXaYxlVKUOc2pyh/o8p4yh7nmBQn5rTBD3egjak1xYkpMn+PYHLAE+Njo9qi1fPhWOOCtXmN3WPC34osRKIjFqCrPR2warM66P6VxaVDLT9HtxakRr0jMirSKq7qmsUyBJWXJVJ6S4xHvi9GC2Hhmv8z4lxn/3TOelb0hO51frVpZf9l6sp2Y8WnyMuNfZvzTQfQyfl/G78nxi3K3wQy+37UVKDgojKbFItMsaOJZhB/eEqsXxJjMioQlGaFZmhYVZTl74roWV/d75yf2vgc83polJEsJJSxPirL07XMiKuQ+9hvWOaFBtc9DHm3PEiTw/ed05Pe7YwjPIR5vnhdP0I/J9nBVjfjmE8ZINcsKPwt+wOtVOUvS//KGlSb4hvX5Ihp85sKT/DQsRdi/aBmF15kRAAA=",
+      "answer": {
+        "status": 200,
+        "body": "{\"status\":\"Ok\"}"
+      }
+    },
+    {
+      "at": 1797698670053,
+      "method": "POST",
+      "path": "/i/v0/e/",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "body": "H4sIAAAAAAAAA41V227jNhD9FUHIwy4Q2brLcp+KLdAW26APyaLFFgVBUSOLMEWqJBXngv33zsh21snG2U0eEg3PkGfOHA4fQz5KtoX7cB2OvWA9cD/w0QmjO2MHrgWEl2HDvejD9T+P4TTJFqFxwtNVl8WRaCGLqk6UEU+qJqqqso6bLM1EVmMe3IL2CL8Y+QZuJewwNlozgvUSXLh+DC8M/gmvuAj+vA7+xmUMsFuwThqNC0m8SIpFRfHGmp0Di8EPvTUD0bpocVMBzN+PgPFfwG29GWnBywEejKbop5sPpxFmus4BkooxKCZrkSGbrEJk7/24Xi6VEVz1xvl1ma6q1dIBitHSHhRE3AsArYzc95ojqXV4grd8xybkzLD6WYcr8yCV4stiEQfvsGipvXH9T8Hv2oMKjioEScySglXvg5/HUcFf0HyUfllk1SIrg3cff7u5+uMyUHILwa8gtuZ9sBdkmRT1Iqbf4Jp33MpDyol4X5VF7ElYcb2ZkCRSBB19uj5NOa6x0UIn72YIrTthATQaRm56rK2MSdBDcCdbj35ZzTHq+2isf4JW5eo0fAAncZpjWMkGj9hBQ2fgx6kZFnlWLOZ6pEZqns1erPmG16pulNo6Wyh37DZuWdXox1VZoSZFQvTaLWul80z0XGugpot2rubgpOfm5qu2QkvHbVTnCY9Eh2ZvsyyLW2o6bSS1OLD4wSRkLr3kSj5wj1WxPdEwjdMyStIoqW+Scp3n6wwp59VnyqCrKDeThZY5cKTFnGUmzwa8PAmqjD8I5JNHZ44eoVQlb9ScYlFB5mSL53RcOUAkystupccvBvoNHNwJGGeex31fhXs7EboF3jKhpNh+Z9u5DdBMGwZ3HjSV5BgJwwbwvSE53b0W6Gptprmf5zNIilkHUgAdCnijaUhctNKC8PM1nKNSb1hrBi7JSl9XvfSKOvB0a73ZosHfmoaHjiChjk/K0wCb0I/zWccOvfQE5FHVoCdWaZ5GVS2gSOukLvns5p3Urdl9m1NEFaRdxDv0UVKmZZnXIl8V89U4HoSDxd6z1wt/DXNGhhfYNwfit/Dzg/E57nRM7jsjjG2JkvPcY6vXdKtm5zzvugVK/2+CCdBLD7gBtZvGg5icNwOjV+zA4gzrEf/tzWY/rfev0QvF337Lngbi4bU5vkd0p9GLLVYoO4nEn2yOL53A8hk+dw4lwM9OkteO60Tfcg9MyQGdbIG6QmLMFkQx6mqRp1/IowOgQMN4blIUyefwy7+XaGJ8zDiJcB72P3R4X/3yBwAA",
+      "answer": {
+        "status": 200,
+        "body": "{\"status\":\"Ok\"}"
+      }
+    },
+    {
+      "at": 1797698673066,
+      "method": "POST",
+      "path": "/i/v0/e/",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "body": "H4sIAAAAAAAAE5VWTW/jNhD9K8bAh13Askl9Sz0VW6AttkEP2UWLFAVBkyOLtURqScpOssh/X1C2Gydx0q598vC90fDN6I2/Ah8U2+Id1DC0grXIfc8HJ4xujO25FggLWHMvWqj/+grjqCTUQCiPyyYhkYxTGhVlVUZlXuQRSYqEkiznZUZhAbhD7aGG+cA3uFO4hwUM1gxovUIH9VeYGwc1XHEx+/169icsQoDt0DplNNRAyZJmyyLE19bsHVqo4UNrTR/KmkvcKYHM3w0INfyEbuvNEA686vHe6BD9/OnDeYSZpnHooSYLmIvRWtSejbaDGlrvh3q16ozgXWucr/O4LMqVQ2G0XGm89SFROIEanqHCycB9q3kfHvqcZPmejQ4t45uDIlfmXnUdX2VLMnt3xYXS3rj2h9mv2mM3O+kxo4TRjBXvZz8OQ4d/4Pqj8qssKZZJPnv38ZdPV78tZp3a4uxnFFvzfnaQZkWzaknCd3bNG27VkXIm46PGNKvOwh3Xm5Fvwh1QR5+v4cIZGyw26naChHMnLKJmLapN66HOCXkM7pX0LdTlFAsTMBjr/4UWeXkePoIpidMFzDu1hhr2uIbDj/OxWKZJtpzuo7RD69k0lTwdxi/ctZtEivL2H37qO9S0qIq8KvOCLmke7uvklknlPBMt1xpD+4XUZzP1dMx5KYuoKIiMqpTySDQSE5kkCZGh8yGR0sJ/F2mutPKKd+qee2U0OxQKMYnziMYRrT7RvE7TOiFLkhY3gRFeSrUZLUrm0LkTy4ye9Q5qWpLwWcCcj94IPvjRYrglX3cTxe7QMqckQt3wzuEC5ntcs53yvHMM9Rs4vBU4THWe8l6EezvipCGXTHRKbP8j7dQGXI8bhrcedbiSY0EY1qNvTZDT3WnRWqPN6OBNRpBi0iEoYLFBaye7mEtlURxewymq9IZJ03Oln5xqvlObYy8OhjKMrr323Aev8WaL+k2TPLaHSWz42Pnga6MOVhOqPrbr+YBgGhVrIqMyTuOoqARmcUWrnE+jvVdamv1LThYVGDcRbyiPaB7neVqJtMzW5w9C7e0du6zCJcwrmjzDvumTL+GvW+VT3LlxHtokjJWhJOe5H4OSpyl+OgIWA/3LiCMyp+7x0PvgFWJ03vQsLLdjFa9UPRjnW7M5+PdhSbHvWXHzweKOvUIVEpOoaEQecVqso6LIK7JO4kQk1Utqx51nTljTdScTfRXABrQCtZ+cmizjvCxpEZM0IZQUWZy94Pb89s3cj+ffnXoqSxjtp81Gk8nTX4c8y59m+cVi3k54hvgf+V4u5pfqy9FO7z7UdElpuQCvfBcYj4TTHjy6w+kPSbByx5RE7VWjUD6622CNQOdChc5oNljTqO7M/cKgWu6RdapXnlkM718Y+8lsHNRV9RAK6dF53g8Xt8O00G7g4e8FuKAG9xdhyZJk5Q08fAOQTYhs8AkAAA==",
+      "answer": {
+        "status": 200,
+        "body": "{\"status\":\"Ok\"}"
+      }
+    },
+    {
+      "at": 1797698677210,
+      "method": "POST",
+      "path": "/i/v0/e/",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+        "origin": "http://localhost:62878"
+      },
+      "body": "H4sIAAAAAAAAA+1X32/bNhD+VwzBDy0Q2aJ+y3saOmAbumIPbbGhw0DQ5MkmLIkaRdlJiv7vu5PlVUkcL8EwoA9JHhIfvzseP959R3/2RKv5Dm68ldduJd+CcLVoO2ma0thaNBK8K28tnNx6qz8+e32vFUIDJsK8jAIfWBb7WbxW/joJpZ8UaSqSJGUKCvSDPTQO4fP5GBdtrTUtWKeh81afvbnBP947IWe/vp/9jsto4HuwnTYNLrBgwZJFRva1NYcOLBrfbK2pKa25gr2WwN1NC2j/AbqdM7TH3Okabk1D1o8f3kwt3JRlB5hUgEbZW4sZ8t5WiNw6166Wy8pIUW1N51ZpmGf5sgMkQy0buHYUiFYQfA9FK61w20ZgZivvvpMVB95j9lxsjoy8M7e6qsQyWQSzV3h83TjTbb+b/dw4qGYnPmYs4Czh2evZ921bwW+wfqvdMomyRZTOXr396cO7X65mld7B7EeQO/N6dqRmyZJiEdDv7L0ohdWjy4TGrxwjdmKuRLPpMUlMERr/4/upy2mNtxZKfT1AaL2TFqDB0tGbLZ4tDYja0XjQymHl5INtr+HQGuv+gWZpPjWPYBaEMZorvcYtDrCmPfDDtCwWcZQshvPoBlNzfKjKXEq3z6vrm02Wx+tmf7p3DJkVWVrkaYZ8p4zSUzuudOe43IqmAbp+qYbTjDV1t8xFrjI/ywLlFzETviwVRCqKokDRzVMg3cgxiyc6YebaaVHpW+HwVPyYqBcGYeqz0GfFB5au4ngV4TXG2SfyoKbUm96C4h10xMXgZXrHa2wjhizjDwJF77A8W4dQOqVYV4OLRQZ5pxXuU4qqA0QivXyvHX7i0FzAwbWEdsjzFPcs3Nme0AqE4rLScvcvYYdrgHW/4dgo0NCROk7E8Brc1hCd3U0jsaob03dDsT3qQVQMPBADWKGAvU1yMVfagjy24WDVzYYrUwtNpTRZHTWKK+EEadNFPRjUEHsgyrFWUT2zELd1wm7AcWwOQMB4yFGdBjq8L39ePUVnnhu8RnagNnvwvlw9z5Ou6pTaF7SaHTb1pVkwViFeQin6ypF899iDA4OnqrzfB4AzYo19kIdx6GeFhCQsWJGKoYMPulHm8NAn8TMIS1+U2DssDdM0LmScJ4McnDZCMbU3/Pxln8M8dvV3sRfHwUP44xPhLm46H47VKI1VlFLnhMPyxtsYm/VupVsg97966AH75xYDUImTJMq+c6bmNMPHLB7JusV/t2ZzHFMblDi4z7gKY+ZneZH7KJOpH0RZxIIkFXnCpkNgLJvTNCYdw/5TeEJd6kl5zXHOSzw+x2HfIQX4sdTVpPUpfSsc8ErX2L0W6FaIjKEEkYyioHrEpkZ26vasNJKaB5+Gmn/wMClIfMsy8wUrAj8VcZpHDN8lUTl9mBAZFQhsnJeXycvL5H97mdSx1WUs0gCKjbkO6jMvk2wRBrTny8vk5WVybzy9DOWXoXx2KKPc7fEE/921Eig4KIymQpKPMvkogCa6RPIGLQ4WYZrnDJ+ZcRSwIEvC5IFvLa4vxv66/uzQQ1pY+9hvyDOLBtV+HHIvfpykZ5O5HHCCeEK8C6P3LlD1+Boahki6CCLa9pt8ctGYQs2n7zEdMSCovs/DcoT9Dbdh5bJgEgAA",
+      "answer": {
+        "status": 200,
+        "body": "{\"status\":\"Ok\"}"
+      }
+    }
+  ]
+}

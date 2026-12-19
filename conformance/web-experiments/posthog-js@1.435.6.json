@@ -1,0 +1,567 @@
+{
+  "sdk": {
+    "name": "posthog-js",
+    "version": "1.435.6"
+  },
+  "chrome": "Chrome/159.0.8154.108",
+  "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  "recorded_at": 1797698942893,
+  "token": "phc_webexperimentsconformance",
+  "project": "p1",
+  "made": {
+    "running": {
+      "name": "Hero copy",
+      "variants": {
+        "control": {
+          "rollout_percentage": 50,
+          "transforms": [
+            {
+              "selector": "#hero h1",
+              "text": "The control's own copy",
+              "html": "The control's own copy"
+            }
+          ]
+        },
+        "test": {
+          "rollout_percentage": 50,
+          "transforms": [
+            {
+              "selector": "#hero h1",
+              "text": "Up, up and away!",
+              "html": "Up, up <em>and</em> away!"
+            },
+            {
+              "selector": "#cta",
+              "css": "background-color: rgb(255, 94, 31); font-size: 20px;"
+            },
+            {
+              "selector": ".lede",
+              "text": "Text alone, which posthog-js never sets"
+            }
+          ]
+        }
+      }
+    },
+    "draft": {
+      "name": "Button copy",
+      "variants": {
+        "control": {
+          "rollout_percentage": 50,
+          "transforms": []
+        },
+        "test": {
+          "rollout_percentage": 50,
+          "transforms": [
+            {
+              "selector": "#cta",
+              "html": "Start free"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "deployment": {
+    "web_experiments": [
+      {
+        "id": 2,
+        "name": "Button copy",
+        "variants": {
+          "control": {
+            "rollout_percentage": 50,
+            "transforms": []
+          },
+          "test": {
+            "rollout_percentage": 50,
+            "transforms": [
+              {
+                "selector": "#cta",
+                "html": "Start free"
+              }
+            ]
+          }
+        },
+        "feature_flag_id": 2,
+        "feature_flag_key": "button-copy-web-experiment-feature-893765a6ae",
+        "start_date": null,
+        "end_date": null,
+        "created_at": 1797698926365,
+        "created_by": "admin",
+        "flag_rule_id": "1b4cc18c-3965-4163-80ca-98f043b3d4f6",
+        "archived": false,
+        "deleted": false
+      },
+      {
+        "id": 1,
+        "name": "Hero copy",
+        "variants": {
+          "control": {
+            "rollout_percentage": 50,
+            "transforms": [
+              {
+                "selector": "#hero h1",
+                "text": "The control's own copy",
+                "html": "The control's own copy"
+              }
+            ]
+          },
+          "test": {
+            "rollout_percentage": 50,
+            "transforms": [
+              {
+                "selector": "#hero h1",
+                "text": "Up, up and away!",
+                "html": "Up, up <em>and</em> away!"
+              },
+              {
+                "selector": "#cta",
+                "css": "background-color: rgb(255, 94, 31); font-size: 20px;"
+              },
+              {
+                "selector": ".lede",
+                "text": "Text alone, which posthog-js never sets"
+              }
+            ]
+          }
+        },
+        "feature_flag_id": 1,
+        "feature_flag_key": "hero-copy-web-experiment-feature-d635365008",
+        "start_date": 1797698926359,
+        "end_date": null,
+        "created_at": 1797698926352,
+        "created_by": "admin",
+        "flag_rule_id": "f1a63125-2e46-41a2-8f5a-7fff7c6bf1ee",
+        "archived": false,
+        "deleted": false
+      }
+    ],
+    "flags": [
+      {
+        "name": "Feature Flag for Experiment Button copy",
+        "active": false,
+        "evaluation_runtime": "all",
+        "evaluation_contexts": [],
+        "filters": {
+          "version": 2,
+          "return_type": "string",
+          "default_value": null,
+          "rules": [
+            {
+              "rule_type": "experiment",
+              "experiment_id": 2,
+              "paused": false,
+              "targeting": {
+                "properties": []
+              },
+              "rollout_percentage": 100,
+              "on_rollout_miss": "continue",
+              "assignment_algorithm": "sha1_60_v1",
+              "variants": [
+                {
+                  "key": "control",
+                  "weight": 50,
+                  "value": "control"
+                },
+                {
+                  "key": "test",
+                  "weight": 50,
+                  "value": "test"
+                }
+              ],
+              "id": "1b4cc18c-3965-4163-80ca-98f043b3d4f6",
+              "seed": "37d67ee9-8528-4e82-aebb-91f44b8845c9"
+            }
+          ]
+        },
+        "id": 2,
+        "key": "button-copy-web-experiment-feature-893765a6ae",
+        "version": 1,
+        "deleted": false,
+        "created_at": 1797698926365,
+        "updated_at": 1797698926365,
+        "created_by": "admin"
+      },
+      {
+        "name": "Feature Flag for Experiment Hero copy",
+        "active": true,
+        "evaluation_runtime": "all",
+        "evaluation_contexts": [],
+        "filters": {
+          "version": 2,
+          "return_type": "string",
+          "default_value": null,
+          "rules": [
+            {
+              "rule_type": "experiment",
+              "experiment_id": 1,
+              "paused": false,
+              "targeting": {
+                "properties": []
+              },
+              "rollout_percentage": 100,
+              "on_rollout_miss": "continue",
+              "assignment_algorithm": "sha1_60_v1",
+              "variants": [
+                {
+                  "key": "control",
+                  "weight": 50,
+                  "value": "control"
+                },
+                {
+                  "key": "test",
+                  "weight": 50,
+                  "value": "test"
+                }
+              ],
+              "id": "f1a63125-2e46-41a2-8f5a-7fff7c6bf1ee",
+              "seed": "48acbf12-4153-4490-a2d4-a776a6e218bf"
+            }
+          ]
+        },
+        "id": 1,
+        "key": "hero-copy-web-experiment-feature-d635365008",
+        "version": 2,
+        "deleted": false,
+        "created_at": 1797698926352,
+        "updated_at": 1797698926359,
+        "created_by": "admin"
+      }
+    ]
+  },
+  "visitors": [
+    {
+      "search": "",
+      "distinct_id": "01a28f34-ba06-7ed6-98ca-882db24f5ccb",
+      "showed": {
+        "headline": {
+          "html": "Original headline",
+          "text": "Original headline"
+        },
+        "lede": {
+          "text": "Original lede"
+        },
+        "cta": {
+          "text": "Sign up",
+          "style": null
+        }
+      },
+      "requests": [
+        {
+          "at": 1797698927118,
+          "method": "GET",
+          "path": "/array/phc_webexperimentsconformance/config.js",
+          "query": "",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "answer": {
+            "status": 200,
+            "body": "(function() {\n  window._POSTHOG_REMOTE_CONFIG = window._POSTHOG_REMOTE_CONFIG || {};\n  window._POSTHOG_REMOTE_CONFIG['phc_webexperimentsconformance'] = {\n    config: {\"supportedCompression\":[\"gzip\",\"gzip-js\"],\"hasFeatureFlags\":true,\"captureDeadClicks\":false,\"capturePerformance\":false,\"autocapture_opt_out\":false,\"autocaptureExceptions\":true,\"analytics\":{\"endpoint\":\"/i/v0/e/\"},\"elementsChainAsString\":true,\"errorTracking\":{\"autocaptureExceptions\":true,\"suppressionRules\":[]},\"push\":{\"appIds\":[]},\"logs\":{\"captureConsoleLogs\":false},\"sessionRecording\":false,\"heatmaps\":false,\"conversations\":false,\"surveys\":false,\"productTours\":false,\"consent\":{\"required\":true,\"country\":null,\"rule\":{\"required\":[\"AT\",\"BE\",\"BG\",\"HR\",\"CY\",\"CZ\",\"DK\",\"EE\",\"FI\",\"FR\",\"DE\",\"GR\",\"HU\",\"IE\",\"IT\",\"LV\",\"LT\",\"LU\",\"MT\",\"NL\",\"PL\",\"PT\",\"RO\",\"SK\",\"SI\",\"ES\",\"SE\",\"IS\",\"LI\",\"NO\",\"GB\",\"CH\"],\"unknown_country\":true,\"signal\":\"count\",\"visit\":[\"GB\",\"FR\",\"NL\",\"CH\"],\"hash\":[\"FR\",\"CH\"],\"cookie\":[\"GB\",\"IT\",\"ES\",\"NL\"],\"before_answer\":\"hash\"},\"count\":\"hash\",\"before_answer\":\"hash\",\"visit\":false,\"advertising\":false,\"advertising_partners\":[],\"advertising_opt_out\":false}},\n    siteApps: []\n  }\n})();"
+          }
+        },
+        {
+          "at": 1797698927133,
+          "method": "GET",
+          "path": "/static/1.435.6/exception-autocapture.js",
+          "query": "",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "answer": {
+            "status": 200
+          }
+        },
+        {
+          "at": 1797698927129,
+          "method": "POST",
+          "path": "/e/",
+          "query": "",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAA5VV227bRhD9FYLwQwKYEu+3PhUp0Bap0Qc7aNGiWCyXQ3ErcpfZXVqWjfx7ZigpkR07RqQHiXPZPWfmzPDB55NkW9j7tT/1gu2ggbsJjBxBOSu06rQZuRLgX/oNd6L3638f/HmWLSaEEY/LLkmDhocQFGmcBVXZVEEokrzicZamYYl5cItnYfjFxDdwK2GHtslovMVJsH794F9o/PGvuPD+vPb+Rjca2C0YK7VCRxSuomxVkL0xemfBoPFdb/RIsC5aPFQAc/sJ0P4L2K3TEzkcsrjXiqwfbt6dW5juOgsIKkSjmI1BhGw2A0b2zk31ej1owYdeW1fnSVLFa8qmR4x44iLPxF2vOMKp/SXS8B2bESdDxgv3K30vh4Gvs1XovUGiUjlt+5+835WDwTsx96KQRRkr3no/T9MAf0HzXrp1lhSrJPfevP/t5uqPS2+QW/B+BbHVb71DEdZRVq1C+nrXvONGHlPOCva1mhh7Zh642swIEiGCCj5cn6ecfGwy0Mm7JYT8VhgAxXqQmx655SEV8WjcydahRsrFRr2etHFfQou8PDcfg6MwTtE8yAavQAHSHfhwLoBVmmSrhY9UCM2xRX9FlQ3bTXHbVy3fN/+LU4fxyKIq8qqs4mIVLYfbdstaaR0TPVcKqNGiXdhIJZ3kg7znDi9jh3w/DuM8iOIgqm6ivE7LOsWTwvIfyqCpkJvZQMssWIK4ZOnZsRF1HCF5/Fz6dJ9U4gj2fFjyoIA2x2ERPCjLuG3itMuEWJgf1fxDOQs7aOYNgzsHiiBZRsTYCK7XdJTdK4FiUXq2388gKgcepGPoAIeD5u2ilQaEW9S9WKXasFaPXFKHvnqddANVEBvpna0S8ugtCuj1PXMsMOLr+Dxgau3P2PXl6lPBn5YnyoIihjhokjwOikpkSZdEMSQdJe2kavXu1Zw8bXnSldmSc7oI4Zk9e74Oz8W8UJUnsa+umsfhLy+ex3HfrCEQ2rQEyTrusPM1iZI3A7SPRWCA0j/OMAOz8h4PoPmlIRSzdXpk9JY4ongB9YR/e705bMPDnv9WxN95S3xZO8c9ftr0NKIozRYZyk4i8LrjgwW6xmiB9BnKyGIJ8LGTJL2Tn+Ab7oANckRhG6CuUDEWIWIxquoT6XUErM44vTT1EU79p/8ufUvvCE4VeDYszjHsM1Y+FQdPBwAA",
+          "answer": {
+            "status": 200,
+            "body": "{\"status\":\"Ok\"}"
+          }
+        },
+        {
+          "at": 1797698927140,
+          "method": "POST",
+          "path": "/flags/",
+          "query": "?v=2",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAE5WTzW7bMBCE32WRo2RbP1FkXvMK6aUXgiJX8sL865KKgwZ+90IoUKQye+iR38wOCHL2E3K4ogcB8aLlDSf8iMjk0Oekg58DO+U1QgWGUiavsyQDAk6Nase56+tJnYb6Bc1Qn0et6nFszdT287PWE1SwcFhjAvF5ryAip+Bl5BCRM+GG4Yk8ZVJWMs7IjAwCngwx6gzVXiW/SBOcIl926ZUZfZYrWxBwyTmK49EGrewlpCyGrju3x68DGwYBO8tXR1T54pVDEPDX5JqdTGFljSD8au1OcmhodUVJKxcVLb4sBp/R56KWkR8TF2X+dQ+npd7+aj+hbZkm1g/YlM0TqwK+lfE8FUNc0vZa4PlWtFuSs/pdvp1CS7qUcnIxh00uPgtGuj7AH8WIpEsBIUbG+fF2XMyQ148/zNIEAm64Lcx2kO/IicJW8ubQd8+HAe4VZHL4M/itid/eXjerwXfS+F/7mLb1UFvn21M71E1bN+e3ZhD9KPqXQ9ON3+H+C2NF+3gTBAAA",
+          "answer": {
+            "status": 200,
+            "body": "{\"flags\":{\"hero-copy-web-experiment-feature-d635365008\":{\"key\":\"hero-copy-web-experiment-feature-d635365008\",\"enabled\":true,\"variant\":\"control\",\"reason\":{\"code\":\"condition_match\",\"condition_index\":0,\"description\":\"Matched condition set 1\"},\"metadata\":{\"id\":1,\"version\":2,\"description\":null,\"payload\":null,\"has_experiment\":true}}},\"errorsWhileComputingFlags\":false,\"requestId\":\"a6284270-545c-4beb-95a8-2b90445e2ce6\",\"evaluatedAt\":1797698927140}"
+          }
+        },
+        {
+          "at": 1797698927145,
+          "method": "GET",
+          "path": "/api/web_experiments/",
+          "query": "?token=phc_webexperimentsconformance&_=1797698927144",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+          },
+          "answer": {
+            "status": 200,
+            "body": "{\"experiments\":[{\"id\":2,\"name\":\"Button copy\",\"created_at\":\"2026-12-19T16:48:46.365000Z\",\"feature_flag_key\":\"button-copy-web-experiment-feature-893765a6ae\",\"variants\":{\"control\":{\"rollout_percentage\":50,\"transforms\":[]},\"test\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#cta\",\"html\":\"Start free\"}]}}},{\"id\":1,\"name\":\"Hero copy\",\"created_at\":\"2026-12-19T16:48:46.352000Z\",\"feature_flag_key\":\"hero-copy-web-experiment-feature-d635365008\",\"variants\":{\"control\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#hero h1\",\"text\":\"The control's own copy\",\"html\":\"The control's own copy\"}]},\"test\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#hero h1\",\"text\":\"Up, up and away!\",\"html\":\"Up, up <em>and</em> away!\"},{\"selector\":\"#cta\",\"css\":\"background-color: rgb(255, 94, 31); font-size: 20px;\"},{\"selector\":\".lede\",\"text\":\"Text alone, which posthog-js never sets\"}]}}}]}"
+          }
+        },
+        {
+          "at": 1797698930119,
+          "method": "POST",
+          "path": "/i/v0/e/",
+          "query": "",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAE+1YS28bNxD+K4uBDgmglbjvR09FCrRFa/SQBC0SBASXnNUSXpEbkivZDvzfC64kW5LtJO6haAGvThx+MxwO5/FBX4ANkl7iNdQwdJxuscGrAY1co3KWa9Vqs2aKI8yhYY53UH/8AuMoBdRAIhaXbZKGDYtZWEQ5D5ucR2FG2rQRLGtQtDAH3KByUMOsReZGg7Tt2Ypy1vcoYA6D0QMaJ9FC/QVm2kINF4wHf7wN/oK5F9ANGiu1ghoisoiyReHljdFbiwZqeNMZvfYezgRuJEfqrgeEGn5Ce+n04DecXOONVl76/t2bYwnVbWvRQU3mMOOjMagcHU0PNXTODfVy2WvO+k5bV+dJUsVLr+2XUMPZlt8ZmOsUW/uTJqRhWzpaNJStdmG40Dey79kyW5Dg1QXjUjltux+CX5XDPjjcPIgIjTJavA5+HIYe/8TmN+mWWVIskjx49dsv7y5+nwe9vMTgZ+SX+nWwC8IyyqoF8b/gLWuZkXuVo4DdRzPKqiNxz9RqZCvvOKrw/Vt4ZI8OBlt5NUH8vuUGUdEO5apzUOeE3Au3UrgO6nKSbSRuB23cHbTIy2PxHhyROJ3DrJcN1LDFBnaL4wRYpEm2mO4jlUXj6JSK21VmcnTESUzKlHw+vDDUUVEVeVVWcbGI0ty7Jy6pkNZR3jGl0D80F2pnUDrJennDnNSK7vQhJnEeRnEYVe+ivE7LOi0WESk/eA1fIHI1GhTUorUHLT06urZQRyXx3xz8eVLxvbNHdUPysECRh1XJWViWsWjitM04b46y+Vk6bHSas2GqMyEta/rJN7NBQ60UCHXLeotzmG2xoRvpWG8pqq/g8IrjMAXkYPdRuDMjTj4zQXkv+eU3zE7PgM24onjlUPnYWepfgK7Rddrf2V4r3hmt9Gjhqxo+5ruA+4LDFo2ZGsNMSIPcwZ1UqhUVes2kOt1l3MkN0uMGZaH+CB0aHXI9XIdbbML7zhjukaHIkyzJM0JK+DQ/63ADu+41E1Nbe46hWo19f3tuzeDnEe0+g1gel2lckDBLMx6mDTZhlbEyjJuKpGmGMcepRPYWls86HrhWzugezlyAGprROa2+aqmskiLPWM7wXP8QkN0Fzzdxw/qRORSUueOqjVJyDm20dtYZNgwoqEE7aGXxcasn0PPzR4viHkG9A0cJeuqdMdpn1LRYS2ulWsEcnL5E9R2jc98oqMCWjb3zI25Ufur4tN43jvMyj7KwiDEOmySPw6LiWdImUYyJH6mzrVRCb7+pk6eCJW2ZtccHoXLmmj5eJo9hniqaU+w3R+Yp/OkBeop7ME6RayO8S9YxN/pIHtrcaY8w6NU/jzgitfIGdwPeDxM+WqfX1BOfvRdPeD1o6zq92k31Ffph9bAZY1ikcRZWZVOFhCd5xeIsTUl5PD73fOTAWPyosVQKVE62EsV9zg1Gc7SWDmisVnQwupX9UU569w1zSHu5lo4a9K/igzElooW6KhdxdTsH3xGtY+vhqQGW5h/gdv4olWvCQuQkLAXBsCVtQUgVJ02TvVC5Fyr3L1C5AddWbCIrumIds6h/gsoVL1Tuhcq9ULl/TOWeY+fhBQ6c66kD/s9cr2OW3sfjrhxOMHddLH4YG2an9nbh/y5BEXCthPRFF1h0QfQgUj4Lohcq+UIl/2tUslgk5OiLvotWFh/g9tMcrKdevrgfwjKyiCLPPv8Gb2GEEnwUAAA=",
+          "answer": {
+            "status": 200,
+            "body": "{\"status\":\"Ok\"}"
+          }
+        }
+      ]
+    },
+    {
+      "search": "",
+      "distinct_id": "01a28f34-ce9e-7c35-9120-b8f00237e0e4",
+      "showed": {
+        "headline": {
+          "html": "Up, up <em>and</em> away!",
+          "text": "Up, up and away!"
+        },
+        "lede": {
+          "text": "Original lede"
+        },
+        "cta": {
+          "text": "Sign up",
+          "style": "background-color: rgb(255, 94, 31); font-size: 20px;"
+        }
+      },
+      "requests": [
+        {
+          "at": 1797698932385,
+          "method": "GET",
+          "path": "/array/phc_webexperimentsconformance/config.js",
+          "query": "",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "answer": {
+            "status": 200,
+            "body": "(function() {\n  window._POSTHOG_REMOTE_CONFIG = window._POSTHOG_REMOTE_CONFIG || {};\n  window._POSTHOG_REMOTE_CONFIG['phc_webexperimentsconformance'] = {\n    config: {\"supportedCompression\":[\"gzip\",\"gzip-js\"],\"hasFeatureFlags\":true,\"captureDeadClicks\":false,\"capturePerformance\":false,\"autocapture_opt_out\":false,\"autocaptureExceptions\":true,\"analytics\":{\"endpoint\":\"/i/v0/e/\"},\"elementsChainAsString\":true,\"errorTracking\":{\"autocaptureExceptions\":true,\"suppressionRules\":[]},\"push\":{\"appIds\":[]},\"logs\":{\"captureConsoleLogs\":false},\"sessionRecording\":false,\"heatmaps\":false,\"conversations\":false,\"surveys\":false,\"productTours\":false,\"consent\":{\"required\":true,\"country\":null,\"rule\":{\"required\":[\"AT\",\"BE\",\"BG\",\"HR\",\"CY\",\"CZ\",\"DK\",\"EE\",\"FI\",\"FR\",\"DE\",\"GR\",\"HU\",\"IE\",\"IT\",\"LV\",\"LT\",\"LU\",\"MT\",\"NL\",\"PL\",\"PT\",\"RO\",\"SK\",\"SI\",\"ES\",\"SE\",\"IS\",\"LI\",\"NO\",\"GB\",\"CH\"],\"unknown_country\":true,\"signal\":\"count\",\"visit\":[\"GB\",\"FR\",\"NL\",\"CH\"],\"hash\":[\"FR\",\"CH\"],\"cookie\":[\"GB\",\"IT\",\"ES\",\"NL\"],\"before_answer\":\"hash\"},\"count\":\"hash\",\"before_answer\":\"hash\",\"visit\":false,\"advertising\":false,\"advertising_partners\":[],\"advertising_opt_out\":false}},\n    siteApps: []\n  }\n})();"
+          }
+        },
+        {
+          "at": 1797698932409,
+          "method": "POST",
+          "path": "/e/",
+          "query": "",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAA5VV227bRhD9FYLwQwKYEi/itU9FCrRFavTBDlqkKBbL5VBciNxldpeWZSP/nhlKSmjHjhHpQeJcds+cOTN88Pko2Q4OfuWPnWB7qOFuBCMHUM4KrVptBq4E+Jd+zZ3o/Oq/B3+aZIMJYcTjok02gQBeB7lIyqDIojKIMrEJoRGhaGPMg1s8C8MvRr6FWwl7tI1G4y1OgvWrB/9C449/xYX397X3L7rRwG7BWKkVOqJwFaWrnOy10XsLBo3vOqMHgnXR4KECmDuMgPbfwO6cHsnhsIp7rcj64ebd0sJ021pAUCEaxWQMImST6TGyc26s1uteC9532roqS5IyXlM2PWLEExd5Ru46xRFO5c+Rhu/ZhDgZVjzXfqXvZd/zdboKvTdYqFRO2+4X70/loPfOlXtRyKKU5W+9X8exh3+gfi/dOk3yVZJ5b97/cXP116XXyx14v4PY6bfekYR1lJarkL7eNW+5kaeUBWHf2MTYhbnnajshSIQIKvhwvUw5+9hooJV3cwj5rTAAinUgtx3WloVE4sm4l41DjRSzjXo9auO+huZZsTSfgqMw3qC5lzVegQKkO/BhKYDVJklXcz1SITTHZv3djVGhi6Y/bMP9LopmgVCH8ci8zLOyKJN4tQkTgtfsWCOtY6LjSgE1WjRzNVJJJ3kv77nDy9gx34/DOAuiOIjKmyirNkWVxqukCD9SBk2F3E4GGmbBEsQ5S0+ODajjCIvHz6VP90klTmAXw1ICDUsalFEcBnXRhmGc5BDCZqHmn8qZq4N62jK4c6AIkmVUGBvAdZqOsgclUCxKT/bHGVTKsQ7SMbSAw0HzdtFIA8LN6p6tUm1ZowcuqUPfvE66nhjERnqLVUIevUMBvb5nTgQjvpZPPaZW/oRdn68+E/6UnjoJcp7XQVHkYQBFUzZFnKYxn8/bS9Xo/as5PItzzouyWF6E8MyBPc/DczEvsPIk9tVV8zj85cXzOO67NQRCm4YgWccddr4iUfK6h+axCAxQ+qcJJmBW3uMBNL80hGKyTg+M3hInFC+gHvFvp7fHbXjc898x/qO3xNe1c9rj501PI4rSbLBC2UoEXrW8t0DXGC2wfIYyskgBPraSpHf2E3zDHbBeDihsA9QVImMWIpJRlp9JrwMgO8P40tSX6Uf/8/+XvqV3BCcGngvbhBmGfQFQXMmxTwcAAA==",
+          "answer": {
+            "status": 200,
+            "body": "{\"status\":\"Ok\"}"
+          }
+        },
+        {
+          "at": 1797698932412,
+          "method": "GET",
+          "path": "/static/1.435.6/exception-autocapture.js",
+          "query": "",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "answer": {
+            "status": 200
+          }
+        },
+        {
+          "at": 1797698932420,
+          "method": "POST",
+          "path": "/flags/",
+          "query": "?v=2",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAE5WTzW7bMBCE32WRo2Trz47Na18hueRCUNRKXlj86XIVBw387oUQoEhl9tAjv5kdEOTsJ0i4ogcF8WL1DXv8iMjk0EuywY+BnfEWoYCBkpC3omkABVVtmtPYdqXFM5bPtj2U57qpyv40VlXTPmOFHRQwcVhiAvV5LyAip+B15BCRhXDF8ESehMysGUdkRgYFTwMxWoFiq5Kf9BCcIZ932YUZveiFZ1BwEYlqv5+DNfMlJFHHtj03++8DKwYFG8t3RzRy8cYhKPhrchGnU1jYIii/zPNGcjjQ4rKSNS4amnxeDF7QS1YT5MfEyQz/uoez2q5/tZ2wc54mtg94yJt7Nhl8y+Oxz4a4ZOdrhssta59Jj+arfBuFpnTJ5Ug2hwfJPgtGuj7An9mIZHMBIUbG8fF2nM3Q148/bKYeFNywh6+DfkdOFNaS17uuPeyOcC9AyOGv4Ncmvr78WK0DvpPF/9rHtK6HWTvfVM2xrJuyPr/UR9Wd1KHZdfXpDe6/AXRM2WgTBAAA",
+          "answer": {
+            "status": 200,
+            "body": "{\"flags\":{\"hero-copy-web-experiment-feature-d635365008\":{\"key\":\"hero-copy-web-experiment-feature-d635365008\",\"enabled\":true,\"variant\":\"test\",\"reason\":{\"code\":\"condition_match\",\"condition_index\":0,\"description\":\"Matched condition set 1\"},\"metadata\":{\"id\":1,\"version\":2,\"description\":null,\"payload\":null,\"has_experiment\":true}}},\"errorsWhileComputingFlags\":false,\"requestId\":\"59ca14a5-490a-4148-bec2-fb67ee58b114\",\"evaluatedAt\":1797698932420}"
+          }
+        },
+        {
+          "at": 1797698932425,
+          "method": "GET",
+          "path": "/api/web_experiments/",
+          "query": "?token=phc_webexperimentsconformance&_=1797698932424",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+          },
+          "answer": {
+            "status": 200,
+            "body": "{\"experiments\":[{\"id\":2,\"name\":\"Button copy\",\"created_at\":\"2026-12-19T16:48:46.365000Z\",\"feature_flag_key\":\"button-copy-web-experiment-feature-893765a6ae\",\"variants\":{\"control\":{\"rollout_percentage\":50,\"transforms\":[]},\"test\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#cta\",\"html\":\"Start free\"}]}}},{\"id\":1,\"name\":\"Hero copy\",\"created_at\":\"2026-12-19T16:48:46.352000Z\",\"feature_flag_key\":\"hero-copy-web-experiment-feature-d635365008\",\"variants\":{\"control\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#hero h1\",\"text\":\"The control's own copy\",\"html\":\"The control's own copy\"}]},\"test\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#hero h1\",\"text\":\"Up, up and away!\",\"html\":\"Up, up <em>and</em> away!\"},{\"selector\":\"#cta\",\"css\":\"background-color: rgb(255, 94, 31); font-size: 20px;\"},{\"selector\":\".lede\",\"text\":\"Text alone, which posthog-js never sets\"}]}}}]}"
+          }
+        },
+        {
+          "at": 1797698935394,
+          "method": "POST",
+          "path": "/i/v0/e/",
+          "query": "",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAE+1YS28bNxD+K4uBDgmglfb96qlIgbZIjR6SoIWDgOCSs1pWK3JDciXbgf97wZVkS7KcxD0ULSD7tDPfDIfDeXzQF6C9IEu8hQr6lpEN1njToxYrlNYwJRulV1QyhCnU1LIWqo9fYBgEhwqCkEZFEyc+Q1b7eRkxv8hY6acswyRGFhV1ClPANUoLFUwapHbQSJqOLgijXYccptBr1aO2Ag1UX2CiDFRwRZn3+zvvT5g6AVmjNkJJqCAMZmE6y5281mpjUEMFb1qtVi7CCce1YEjsbY9QwU9ollb1TmHFCu+UdNIP798cSohqGoMWqmAKEzZojdKSQXdQQWttX83nnWK0a5WxVRbHZTR31u4TKjhROU1PbSvpyp00IjXdkMGgJnSxTcOVuhNdR+fpLPBeXVEmpFWm/cH7VVrsvP3NvTAgYUry196Pfd/hH1i/FXaexvkszrxXb395f/Xb1OvEEr2fkS3Va2+bhHmYlrPA/XvvaEO12JkcJOwxm2FaHog7KhcDXbjAUfof3sEZHek1NuJmhDi9YRpRkhbForVQZUHwKNwIbluoilG2FrjplbYP0DwrDsU7cBhEyRQmnaihgg3WsP04LIBZEqez8T5CGtSWjKVY3A1DnqoSLcvaPs32LwxVmJd5VhZlHM2SKHfh8SXhwljCWioluodmXG4dCitoJ+6oFUqSrT1EQZT5YeSH5fswq5KiSqNZXATXzsI1iFgMGjkxaMzeSg2WrAxUYRG4vym484Rku2AP+qZEP2dx6pdhFPh10QRBFOcYYHJQzS+yoYNVjPZjn3FhaN2Nsek1amIER6ga2hmcwmSDNVkLSztDUH4FhzcM+zEhe79n4VYPOMZMOWGdYMtvuB2fAethQfDGonS5M8S9AFmhbZW7s7mVrNVKqsHAVy1czrcJdw2HDWo9DoYJFxqZhQepkAvC1YoKeaylzIo1ksMBZaD6CC1q5TPV3/obrP3HyejvkD7P4jTO0iAo4NP0ZML19LZTlI9j7SWOKjl03f2pN42fBzS7CkpLRsOEpn5SBtRPwqTwa2SR39RZjpgWdRiO1bDzMH/R8WDRWDg5HyqoB2uV/KqboozzLKUZxVP7fTa2tztV4pp2A7XICbWHLZtEwSm0Vsoaq2nfIycaTa+kwfNej6Cn5w8G+SOCuAAOqvM4Oq2VK6fxYyWMEXIBU7BqifI79uZuShCODR066/bbIN3KcTW9mxqnPV7Hfk7z2i+KPPCx4CUvojSNtnndCMnV5ps2NItySouyODwIpdW35HyPnMM81zHH2G/uy2P489vzGPdklyJTmruQjKV2cJncz7jjAaHRmX8ecEBixB1ut7vbJGwwVq2IYz27KJ6JulfGtmqxXekLdJvqScZp7SZx6RdZWPphxpIAOQtYEx3uzh0Z2dMVt2cMERylFY1A/lhzvVYMjSE9aqMk6bVqRHdQky58TS2STqyEJRrdq7hkjIVooCqLWRzfT8GNQ2Ppqn9meyVRfg3307M8jvl5VjK/pg3z0zjhCWdBwQJ24XEXHvcv8DgeRTlnatV8/qtIh21wZ3hcceFxFx534XH/jMe9xMnT6PeE66z3/zPLa6khj8l4aIQjzMP8ip4mhppxsF25X0mQe0xJLly7eQatFz7JlHv/8EIiLyTyv0Yi81mcfBeJLK7h/tMUjCNarqHPwNJZXJTXcP831RKWImcUAAA=",
+          "answer": {
+            "status": 200,
+            "body": "{\"status\":\"Ok\"}"
+          }
+        }
+      ]
+    },
+    {
+      "search": "?__experiment_id=2&__experiment_variant=test",
+      "distinct_id": "01a28f34-e30c-7ec0-ba8d-3b07cc4880c3",
+      "showed": {
+        "headline": {
+          "html": "Up, up <em>and</em> away!",
+          "text": "Up, up and away!"
+        },
+        "lede": {
+          "text": "Original lede"
+        },
+        "cta": {
+          "text": "Start free",
+          "style": "background-color: rgb(255, 94, 31); font-size: 20px;"
+        }
+      },
+      "requests": [
+        {
+          "at": 1797698937615,
+          "method": "GET",
+          "path": "/array/phc_webexperimentsconformance/config.js",
+          "query": "",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "answer": {
+            "status": 200,
+            "body": "(function() {\n  window._POSTHOG_REMOTE_CONFIG = window._POSTHOG_REMOTE_CONFIG || {};\n  window._POSTHOG_REMOTE_CONFIG['phc_webexperimentsconformance'] = {\n    config: {\"supportedCompression\":[\"gzip\",\"gzip-js\"],\"hasFeatureFlags\":true,\"captureDeadClicks\":false,\"capturePerformance\":false,\"autocapture_opt_out\":false,\"autocaptureExceptions\":true,\"analytics\":{\"endpoint\":\"/i/v0/e/\"},\"elementsChainAsString\":true,\"errorTracking\":{\"autocaptureExceptions\":true,\"suppressionRules\":[]},\"push\":{\"appIds\":[]},\"logs\":{\"captureConsoleLogs\":false},\"sessionRecording\":false,\"heatmaps\":false,\"conversations\":false,\"surveys\":false,\"productTours\":false,\"consent\":{\"required\":true,\"country\":null,\"rule\":{\"required\":[\"AT\",\"BE\",\"BG\",\"HR\",\"CY\",\"CZ\",\"DK\",\"EE\",\"FI\",\"FR\",\"DE\",\"GR\",\"HU\",\"IE\",\"IT\",\"LV\",\"LT\",\"LU\",\"MT\",\"NL\",\"PL\",\"PT\",\"RO\",\"SK\",\"SI\",\"ES\",\"SE\",\"IS\",\"LI\",\"NO\",\"GB\",\"CH\"],\"unknown_country\":true,\"signal\":\"count\",\"visit\":[\"GB\",\"FR\",\"NL\",\"CH\"],\"hash\":[\"FR\",\"CH\"],\"cookie\":[\"GB\",\"IT\",\"ES\",\"NL\"],\"before_answer\":\"hash\"},\"count\":\"hash\",\"before_answer\":\"hash\",\"visit\":false,\"advertising\":false,\"advertising_partners\":[],\"advertising_opt_out\":false}},\n    siteApps: []\n  }\n})();"
+          }
+        },
+        {
+          "at": 1797698937634,
+          "method": "POST",
+          "path": "/e/",
+          "query": "",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAA61VbWvcRhD+K0KYkoB1p5fTawmlpNCW1PSDHVpSyrJajU7LSbvq7sqXs8l/74zuLpZjO6FQ+4Ot2Xl55tlnZu99Pkq2g4Nf+WMn2B5q+DiCkQMoZ4VWrTYDVwL8S7/mTnR+9de9P02ywYAw4nHRJpsAkigMch6mQRk1POB122SQZnWcRBgHt5gL3S9GvoVbCXu0jUZjFSfB+tW9f6Hxj3/Fhff7tfcnHqOB3YKxUis8iMJVlK5ystdG7y0YNL7tjB4I1kWDSQUwdxgB7T+B3Tk90oHDLu60Iuv7m7dLC9NtawFBhWgUkzGIkE2mR8/OubFar3steN9p66osScp4/QNjD8Qw2byJv3tkueVGcuXeOLCOKlEoZvsiDZ2M3HWKI/TKX9O34Xs2YU8M2Zl5utJ3su/5Ol2F3iskRSqnbfe996ty0HtnlrwoZFHK8tfej+PYwx9Qv5NunSb5Ksm8V+9+ubn67dLr5Q68n0Hs9GvvSNg6SstVSL/eNW8R9ClkQe4D8+i7MPdcbScEiRBBBe+vlyHnMzYaaOXH2YXOrTAAinUgtx32loVE+Mm4l41DPRWzjXQxauM+u+ZZsTSfnKMw3qC5lzWWQLFSDfxYimW1SdLV3I9UCI0ui8RddmLa20kf0kS1eXtWA6bMyzwrixJpyGLq1zY71kjrmOi4UkCiEM3cjVTSSd7LO+6wGDvG+3EYZ0EUB1F5E2XVpqhSzBSFHyiCJkhuJwMNs2AJ4hylJ8cG1HyEzePPpU/1pBInsIvBCkWQgwiDmhdNkNRhLsSmKEKRLJT/n2Lm7qCetqheB4ogWUaNsQFcpymVPSiBYlF6sl+PoFaOfZCOoQUcJJrNi0YaEPMcHK1SbVmjBy7phh5OnXQ9MYgX6S3WDp3oHQro2zvpRDDia/nUY2jlT3jrc+kz4U92VRPkIi+DIm2LgLdpnWeijIti1sReqkbvvxkj8iRvsyaaJ/pcCOGZA3ueh+d8XmDlC9//dS09Tv3yknrs92RlgdCmIfjWcYcqqUjAvO6heSwYAxT+zwQTMCvvMAHNOg2smKzTA6PX54TihQ5H/LfT2+PmPL4fT2/nK6/P5xV1eh/OLwiNM8q4wQ5lKxF41fLeApUxWmD7DEm0SAF+tpJkej4n+IY7YL0ccAgM0A0SGbNokYyy/ETaHpBzPowvbojsg//p70vf0j1xYuBZtyRCt38BFuo6MqcHAAA=",
+          "answer": {
+            "status": 200,
+            "body": "{\"status\":\"Ok\"}"
+          }
+        },
+        {
+          "at": 1797698937637,
+          "method": "GET",
+          "path": "/static/1.435.6/exception-autocapture.js",
+          "query": "",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "answer": {
+            "status": 200
+          }
+        },
+        {
+          "at": 1797698937645,
+          "method": "POST",
+          "path": "/flags/",
+          "query": "?v=2",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAE5WTy27bMBBF/2UQdCXZsqTYDoGgi/5CuumGoMiRPbD46HBkBw3874UQoE1sdtGlzr06IKWZN5B4wgAK0tHqCw74mpDJY5BsYxgjexMsQgWOslCwosmBgmZj2v3Y9TV2ja13aJt6MHtXd0Ozs7bf7xvbQQUHjnPKoN6uFSTkHINOHBOyEC4YHiiQkJk044jMyKDgwRGjFahuUwoH7aI3FMotOzNjED3zBAqOIkmt11O0ZjrGLGrbdU/t+qvWf++oyT23Xz6Rs2EyQZ4F8yf5ogAFN7qPjWTkGIxHULD+yGfxOseZLYIK8zTdRB4dzb4YWeOToUMohzEIBilmgnxvPBj3r3N4q+3yX2/fsFOZZrZ32JXLA5sCvpTxOBQlPtvpVOByKdYn0qN5H9SbhA75WPJI0cNOip8FE53u4M+iItuSIKbEON6fjosOfXr9wyYaQMEFB3h/0GfkTHFZiM2q7x5XW7hWIOTxVwzLJH5/+bZUHZ7J4n/tbl62wSwz3zbttt609ebpZbNV/V497lbbvvsB198n3EajPwQAAA==",
+          "answer": {
+            "status": 200,
+            "body": "{\"flags\":{\"hero-copy-web-experiment-feature-d635365008\":{\"key\":\"hero-copy-web-experiment-feature-d635365008\",\"enabled\":true,\"variant\":\"test\",\"reason\":{\"code\":\"condition_match\",\"condition_index\":0,\"description\":\"Matched condition set 1\"},\"metadata\":{\"id\":1,\"version\":2,\"description\":null,\"payload\":null,\"has_experiment\":true}}},\"errorsWhileComputingFlags\":false,\"requestId\":\"1de9a5a3-9074-42be-9413-98264b2fabf7\",\"evaluatedAt\":1797698937645}"
+          }
+        },
+        {
+          "at": 1797698937648,
+          "method": "GET",
+          "path": "/api/web_experiments/",
+          "query": "?token=phc_webexperimentsconformance&_=1797698937648",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+          },
+          "answer": {
+            "status": 200,
+            "body": "{\"experiments\":[{\"id\":2,\"name\":\"Button copy\",\"created_at\":\"2026-12-19T16:48:46.365000Z\",\"feature_flag_key\":\"button-copy-web-experiment-feature-893765a6ae\",\"variants\":{\"control\":{\"rollout_percentage\":50,\"transforms\":[]},\"test\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#cta\",\"html\":\"Start free\"}]}}},{\"id\":1,\"name\":\"Hero copy\",\"created_at\":\"2026-12-19T16:48:46.352000Z\",\"feature_flag_key\":\"hero-copy-web-experiment-feature-d635365008\",\"variants\":{\"control\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#hero h1\",\"text\":\"The control's own copy\",\"html\":\"The control's own copy\"}]},\"test\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#hero h1\",\"text\":\"Up, up and away!\",\"html\":\"Up, up <em>and</em> away!\"},{\"selector\":\"#cta\",\"css\":\"background-color: rgb(255, 94, 31); font-size: 20px;\"},{\"selector\":\".lede\",\"text\":\"Text alone, which posthog-js never sets\"}]}}}]}"
+          }
+        },
+        {
+          "at": 1797698937649,
+          "method": "GET",
+          "path": "/api/web_experiments/",
+          "query": "?token=phc_webexperimentsconformance&_=1797698937648",
+          "headers": {
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+          },
+          "answer": {
+            "status": 200,
+            "body": "{\"experiments\":[{\"id\":2,\"name\":\"Button copy\",\"created_at\":\"2026-12-19T16:48:46.365000Z\",\"feature_flag_key\":\"button-copy-web-experiment-feature-893765a6ae\",\"variants\":{\"control\":{\"rollout_percentage\":50,\"transforms\":[]},\"test\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#cta\",\"html\":\"Start free\"}]}}},{\"id\":1,\"name\":\"Hero copy\",\"created_at\":\"2026-12-19T16:48:46.352000Z\",\"feature_flag_key\":\"hero-copy-web-experiment-feature-d635365008\",\"variants\":{\"control\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#hero h1\",\"text\":\"The control's own copy\",\"html\":\"The control's own copy\"}]},\"test\":{\"rollout_percentage\":50,\"transforms\":[{\"selector\":\"#hero h1\",\"text\":\"Up, up and away!\",\"html\":\"Up, up <em>and</em> away!\"},{\"selector\":\"#cta\",\"css\":\"background-color: rgb(255, 94, 31); font-size: 20px;\"},{\"selector\":\".lede\",\"text\":\"Text alone, which posthog-js never sets\"}]}}}]}"
+          }
+        },
+        {
+          "at": 1797698940621,
+          "method": "POST",
+          "path": "/i/v0/e/",
+          "query": "",
+          "headers": {
+            "content-type": "text/plain",
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            "origin": "http://localhost:63392"
+          },
+          "body": "H4sIAAAAAAAAE+1YbW/bNhD+K8LBGFrAsvVivQ7FMHTANnTBPrTFhhQFQZEni7VMqiRlJyny3wfKdiM7SdsM+7ACTj7peHc8Pvf2wJ+AdoKs8BpK6BpGtljhVYdarFFaw5SslV5TyRCmUFHLGijffYK+FxxKCEIa5XW88DGOIz9jBfOLimV+jkFOizqP82ABU8ANSgslTGqkttdI6pYuCaNtixym0GnVobYCDZSfYKIMlHBBmffna+9vmDoB2aA2QkkoIQxmYTLLnLzSamtQQwkvG63WLsIJx41gSOx1h1DCL2hWVnXuwIo13ijppG/fvBxLiKprgxbKYAoT1muN0pJet1BCY21XzuetYrRtlLFlGsdFNP+JkDuMiOAvoh+OJBuqBZX2hUVj3U3OFEo4ceNOOmobSdcuqrn71nRLeoOa0OUOsgt1I9qWzpNZ4D27oExIq0zzo/e7tNh6B5S8MCBhQrLn3s9d1+JfWL0Sdp7E2SxOvWevfntz8cfUa8UKvV+RrdRzbwfYPEyKWeD+vde0plrsTUbg3iEfJsVI3FK57OnSBY7Sf/saHjgjncZaXA0q7twwjShJg2LZWCjTILgTbgW3DZT5INsI3HZK28+qWZqPxXvlMIgWU5i0ooIStljB7mNcLLNFnMyG9whpULtkQQlJF26uoyv9ocm5Fbo/VAOUYVZkaZEXcTZLExcdXxEujCWsoVKiqwnG5c6fsIK24oZaoSTZmUMURKkfRn5YvAnTcpGXSTZLw+DSWbheEsteIycGjTlYqd6StYEyzAP3NwV3n5BsH+uoxQLmZ8gCv6I59+MqyBhb5HnA4lHhP8mG9lYx2g0tyYWhVTvEpjeoiREcoaxpa3AKky1WZCMsbQ1B+QU9vGLYDYAc/D6obnWPQ8yUE9YKtvqK2yENWPVLglcWpcPOEJcBskbbKPdmcy1Zo5VUvYEvWjjMd4C7fsMatR5myIQLjWzo151UyCXhak2FPD6lzIoNkvEsM1C+gwa18pnqrv0tVv7dOPD3mj5P4yROkyDI4f30ZBh29LpVlA8T8CmOStm37e2pN40fezT7Cgo5FjShsV8E2cJfRBX6xSKM/SKP0kUV1bSqh3G69zB/0vVwmHHj+6GEqrdWyS+6cV2WJjSleGp/QGP3utND3NC2pxY5oXbcsekiOVWtlLLGatp1yIlG0ylp8GGvR6qn9/cG+Z0GcQGMqvM4Oq2VK6fhYy2MEXIJU7BqhfIbVux+ShCONe1b61ZhL912cjW9nxqnPR5yP2NZ4edJnfu0TqosZUWU57Uz2grJ1farNiyLszrlYTS+CKXV1+ThHnlI57GOOdb9T1frsevHF+2x3r21i0xp7sI3ltreoX6Yh8fDRKMz/9hjj8SIG9yRBrd0WG+sWhNHpvZRPPLCThnbqOVu+y/RLbX72Qn8jAaJX4Sc+rSqeYpJWkVxOF6ze45zYEFuJxkiOEoraoH8rj47rRgaQzrURknSaVWLdlS/LnxNLZJWrIUlGl0GHRhD0Rooi3wWJ7dTcKPTWLruHtt0SXAJt9MH6WHsZynnPi1Y7CNSRou6WgRhfaaHZ3r4P6OHeV/wzWK7XVTB6oOR6SP0MDzzwzM/PPPDf8cPn+LkfvQHIveg9++ZPTbUjDbF50Y40vk8v6L7wFAzDLYL90MNco8pyYVrN8+g9cJ7SLn8h2dyeian3zM5dZTkm8hpeAm376dgXKpc85+qFWUQzNKwuITbfwASM1V0FhUAAA==",
+          "answer": {
+            "status": 200,
+            "body": "{\"status\":\"Ok\"}"
+          }
+        }
+      ]
+    }
+  ]
+}

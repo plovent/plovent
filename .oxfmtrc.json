@@ -21,6 +21,8 @@
     "conformance/session-replay",
     "conformance/exceptions",
     "conformance/cookieless",
+    "conformance/heatmaps",
+    "conformance/web-experiments",
     "conformance/prompts",
     "packages/replay/src/fixtures",
     "packages/error-tracking/src/fixtures",

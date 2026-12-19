@@ -494,6 +494,46 @@ traffic from France is hashed with the address cut and its events cut to what
 counting needs, capture and `/flags` alike, and from Germany each event is
 kept on its own.
 
+## Heatmaps
+
+PostHog's harness has no heatmaps contracts, so heatmaps are recorded on their
+own, in `heatmaps/`, by `adapters/chrome/posthog-heatmaps.js`
+(`pnpm --dir conformance/adapters posthog-heatmaps`), and replayed by
+`heatmaps.test.ts`. posthog-js 1.435.6 loads `array.js` with `api_host` at
+the page's own `/posthog`, Plovent answering in memory
+(`adapters/chrome/memory-deployment.js`) for a project opted into heatmaps,
+so its remote config turns them on. A page 3000 px tall is clicked at known
+places, on an element that scrolls with it and one fixed to the viewport,
+rage clicked, rested on, scrolled and left by a link; the second page is
+scrolled and left by the History API. Replayed at the time each was sent,
+every point is where posthog-js's `_getProperties` puts it, every capture is
+answered as PostHog's capture answers it, the rows kept are those PostHog's
+ingestion makes (`extract-heatmap-data-step.ts`), scroll depths among them,
+none as events, and the `heatmap` and `scroll_depth` questions answer as
+PostHog's heatmaps API's queries do.
+
+## Web experiments
+
+Recorded on their own too, in `web-experiments/`, by
+`adapters/chrome/posthog-web-experiments.js`
+(`pnpm --dir conformance/adapters posthog-web-experiments`), and replayed by
+`web-experiments.test.ts`. A running experiment and a draft are made through
+the API, as a person makes them; posthog-js 1.435.6, with
+`disable_web_experiments: false`, visits the page in a browser context of its
+own until one visitor is in the control and another in the test variant, then
+follows a preview link of the draft. What the store kept, the experiments and
+their flags, is kept beside the requests, as each flag's split is drawn by a
+seed the store makes at random. Replayed, `/api/web_experiments/` answers as
+PostHog's view and `/flags` as PostHog's flags service, the page each visitor
+saw is the one posthog-js's `_applyTransforms` makes of their variant, and
+the `$feature_flag_called` it sent for each experiment's flag is kept with
+the variant and counted as an exposure.
+
+Both run Plovent in the recorder's own process, through
+`memory-deployment.js`, and Chrome under its own user agent with `Headless`
+taken out of it: posthog-js takes headless Chrome for a bot, and leaves a
+bot's page as it is.
+
 ## Prompts
 
 PostHog's harness has no prompt contracts either, and prompts are fetched,
