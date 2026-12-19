@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Session replay, on iOS.** Where the app has `@plovent/react-native-replay`, the client has its
+- **Session replay, on iOS and Android.** Where the app has `@plovent/react-native-replay`, the client has its
   native module record whenever the project records, and only once the person may be remembered,
   and sends what it records to `/s/` as PostHog's mobile SDKs send theirs. The project's sample
   rate, minimum duration, linked flag and event triggers apply, as `@plovent/browser`'s replay

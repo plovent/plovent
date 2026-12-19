@@ -165,8 +165,8 @@ npx expo prebuild
 
 EAS Build runs the prebuild for you. There is nothing to call: the client finds the recorder and records whenever your project records, which it does unless the deployment's `SESSION_RECORDING` is `false`.
 
-- **A recording is a screenshot of the app at most once a second**, taken when the screen changes, with where the person touched it: a WebP of one pixel a point, a few kilobytes on a simple screen. The recorder pauses while the app is in the background. It is iOS only for now; on Android nothing is recorded.
-- **Text, text fields and images are masked** before the screenshot leaves the device, black boxes in the recording. A secure or password field stays masked whatever you set. To show a view, give it `testID="ph-no-mask"`; to hide one the defaults show, `testID="ph-no-capture"`. `plovent-no-mask` and `plovent-no-capture` work too.
+- **A recording is a screenshot of the app at most once a second**, taken when the screen changes, with where the person touched it: a WebP of one pixel a point, a few kilobytes on a simple screen. The recorder pauses while the app is in the background. It records on iOS 16.4 and Android 8.0 or later.
+- **Text, text fields and images are masked** before the screenshot leaves the device, black boxes in the recording. A secure or password field stays masked whatever you set, and so does an Android screen marked secure, recorded as one black box. To show a view, give it `testID="ph-no-mask"`; to hide one the defaults show, `testID="ph-no-capture"`. `plovent-no-mask` and `plovent-no-capture` work too.
 - **Where a person must be asked for consent, nothing is recorded until they say yes.** A no stops the recorder, and what it held is dropped, unsent.
 - **The project's recording settings apply**: its sample rate, minimum duration, linked flag, and event triggers. URL triggers and the blocklist match the screen's name, as `screen()` gives it.
 

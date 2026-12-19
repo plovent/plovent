@@ -1,6 +1,9 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["PloventReplayModule"]
+  },
+  "android": {
+    "modules": ["com.plovent.replay.PloventReplayModule"]
   }
 }

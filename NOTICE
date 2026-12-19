@@ -271,6 +271,21 @@ posthog-ios — https://github.com/PostHog/posthog-ios
   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
   USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+posthog-android — https://github.com/PostHog/posthog-android
+  MIT License, Copyright (c) 2023 PostHog
+  packages/react-native-replay/android/ is a port of its session replay
+  capture, from the android-v4.4.0 tag (commit
+  b0941e35897780cc33828e2e459823f1e28414ad), each file credited at its top
+  with what was changed: the screenshot capture of
+  posthog-android/src/main/java/com/posthog/android/replay/
+  PostHogReplayIntegration.kt, as PloventReplayCapture.kt; the files of
+  replay/internal/ it needs, with replay/ComposeImageMask.kt and
+  replay/ComposeSolidFill.kt; the helpers it uses from
+  internal/PostHogAndroidUtils.kt, internal/MainHandler.kt and
+  internal/ComposeConstants.kt, as internal/Support.kt; and the session
+  replay rules of consumer-rules.pro. Its permission notice is the MIT
+  licence's, as above.
+
 OpenRouter model prices — https://openrouter.ai/api/v1/models
   packages/ai-costs/src/providers/llm-costs.json and canonical-providers.ts are
   PostHog's generated snapshot of OpenRouter's public model and provider
