@@ -2,7 +2,7 @@
  * The project's campaign links (API.md §5.71): each link's key, where it
  * leads, the address to share, how often it was followed over the range,
  * and, once a goal is picked, the conversions credited to the visits it
- * sent. Made, changed and archived here by a person who may (`link:write`);
+ * sent; a link's name opens its clicks in each period of the range. Made, changed and archived here by a person who may (`link:write`);
  * never deleted, since an address may be printed or posted already. With
  * full access: where links answer on the site's own address, and the hosts
  * an agent's link may lead to beside the project's own.
@@ -23,12 +23,14 @@ import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { Breaks, FieldWidth, OneLine, OnPhoneAcross } from "../../components/bits.tsx";
-import { Card, Mono } from "../../components/cards.tsx";
+import { Card, Figures, Mono } from "../../components/cards.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
+import { LineChart } from "../../components/line-chart.tsx";
+import { Panel } from "../../components/panel.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import { ScrollX } from "../../components/table-parts.tsx";
+import { CellButton, ScrollX } from "../../components/table-parts.tsx";
 import {
 	changeLink,
 	changeLinksSettings,
@@ -38,11 +40,12 @@ import {
 	type LinksSettingsChange,
 	mayChange,
 } from "../../lib/api.ts";
-import { formatCount } from "../../lib/format.ts";
-import { answer, eventNames, links as linksQuery, settings } from "../../lib/queries.ts";
+import { formatCount, notesOn } from "../../lib/format.ts";
+import { answer, eventNames, links as linksQuery, notes, settings } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { formatCredit, MODELS } from "../attribution/question.ts";
 import { Approval } from "../errors/issue-actions.tsx";
+import { percentChange } from "../search/search.ts";
 import {
 	clicksByKey,
 	clicksQuestion,
@@ -55,6 +58,7 @@ import {
 	hostProblem,
 	inputOf,
 	landingOf,
+	linkClicksQuestion,
 	type LinksSearch,
 	pathProblem,
 	problemsOf,
@@ -133,9 +137,11 @@ export function Links() {
 							goal={search.goal ?? null}
 							archived={search.archived === true}
 							onEdit={writes ? setEditing : undefined}
+							onOpen={(key) => set({ link: key })}
 						/>
 					</Asked>
 				</Card>
+				<LinkClicks linkKey={search.link} onClose={() => set({ link: undefined })} />
 				{mayChange("full_access") && mayChange("project:write") && (
 					<Asked fallback={<Placeholder height="list" />}>
 						<LinksSettings />
@@ -177,11 +183,14 @@ function LinkTable({
 	goal,
 	archived,
 	onEdit,
+	onOpen,
 }: {
 	goal: string | null;
 	archived: boolean;
 	/** Opens a link's form; absent where the person may not change links. */
 	onEdit: ((link: LinkObject) => void) | undefined;
+	/** Opens a link's clicks in each period of the range, by its key. */
+	onOpen: (key: string) => void;
 }) {
 	const project = useProject();
 	const queryClient = useQueryClient();
@@ -270,7 +279,9 @@ function LinkTable({
 									<Stack gap="2xs" minWidth="0">
 										<Row gap="xs" alignItems="center" flexWrap>
 											<Text weight="medium">
-												<Breaks>{link.key}</Breaks>
+												<CellButton onClick={() => onOpen(link.key)} title="Its clicks over time">
+													<Breaks>{link.key}</Breaks>
+												</CellButton>
 											</Text>
 											{link.archived && <Badge variant="secondary">Archived</Badge>}
 											{link.agent_made && <Badge variant="secondary">Agent's</Badge>}
@@ -569,5 +580,68 @@ function LinksSettings() {
 				</Stack>
 			</Stack>
 		</Card>
+	);
+}
+
+/** A link's clicks in each period of the range, over the page. */
+function LinkClicks({ linkKey, onClose }: { linkKey: string | undefined; onClose: () => void }) {
+	const { interval, long } = useRange();
+	return (
+		<Panel
+			open={linkKey !== undefined}
+			onOpenChange={(open) => {
+				if (!open) onClose();
+			}}
+			title={linkKey ?? ""}
+			description={`Its clicks each ${interval} over the last ${long}, against the ${long} before, without bots, link previews and prefetches.`}
+		>
+			{linkKey !== undefined && (
+				<Asked fallback={<Placeholder height="chart" />}>
+					<ClicksOverTime linkKey={linkKey} />
+				</Asked>
+			)}
+		</Panel>
+	);
+}
+
+function ClicksOverTime({ linkKey }: { linkKey: string }) {
+	const project = useProject();
+	const { from, interval, long } = useRange();
+	const { data } = useSuspenseQuery(
+		answer(project.id, linkClicksQuestion(linkKey, from, interval)),
+	);
+	const periods = data.results?.periods ?? [];
+	const values = data.results?.series[0]?.values ?? [];
+	const before = data.results?.previous?.series[0]?.values;
+	const sum = (counts: readonly number[]) => counts.reduce((total, count) => total + count, 0);
+	const total = sum(values);
+	// What the project noted, a post or a send, beside the clicks it brought.
+	const { data: marked = [] } = useQuery(notes(project.id, periods[0] ?? from));
+	return (
+		<Stack gap="m">
+			<Figures
+				figures={[
+					{
+						key: "clicks",
+						label: "Clicks",
+						value: formatCount(total),
+						change: before ? percentChange(total, sum(before)) : null,
+					},
+				]}
+				against={`the ${long} before`}
+			/>
+			<LineChart
+				label={`Clicks on ${linkKey} each ${interval} over the last ${long}, against the ${long} before`}
+				periods={periods}
+				interval={interval}
+				timeZone={data.meta.timezone}
+				current={values}
+				previous={before}
+				format={formatCount}
+				currentName="Clicks"
+				previousName="Before"
+				notes={notesOn(periods, marked)}
+			/>
+		</Stack>
 	);
 }

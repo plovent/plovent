@@ -1,6 +1,7 @@
 /**
  * The Links page, in the app's router, against a stand-in of the API: each
- * link with its address and its clicks over the range; credit asked only
+ * link with its address and its clicks over the range, and one link's clicks
+ * in each period of it, opened from its name; credit asked only
  * once a goal is picked; a link made, changed and archived with what the
  * API takes and nothing more; a change that waits for approval said; the
  * settings' path and hosts; and no entry in the sidebar where the
@@ -9,7 +10,7 @@
 
 import { afterEach, expect, test, vi } from "vitest";
 
-import { button, click, renderApp, type Sent, type } from "../../lib/stand-in.tsx";
+import { button, click, renderApp, type Sent, type, until } from "../../lib/stand-in.tsx";
 
 const HAS = {
 	project: { id: "shop", name: "Shop" },
@@ -69,7 +70,27 @@ function api(start: { links?: object[]; change?: (sent: Sent) => Response | unde
 			return Response.json(settings);
 		}
 		if (sent.method === "POST" && sent.path === "/query") {
-			const asked = sent.body as { kind: string };
+			const asked = sent.body as { kind: string; interval?: string };
+			if (asked.kind === "trend" && asked.interval === "day") {
+				// One link's clicks each day of the week, and the week before's.
+				const days = (start: number) =>
+					Array.from(
+						{ length: 7 },
+						(_, i) => `2026-12-${String(start + i).padStart(2, "0")}T00:00:00Z`,
+					);
+				const series = (values: number[]) => [
+					{ label: "$link_click", data: values, values, total: 0 },
+				];
+				return Response.json({
+					kind: "trend",
+					results: {
+						periods: days(12),
+						series: series([0, 2, 5, 1, 0, 3, 4]),
+						previous: { periods: days(5), series: series([1, 1, 2, 1, 0, 1, 4]) },
+					},
+					meta: { timezone: "UTC" },
+				});
+			}
 			if (asked.kind === "trend") {
 				return Response.json({
 					kind: "trend",
@@ -177,6 +198,36 @@ test("lists each link with its address and its clicks over the range, and asks n
 	expect(spring?.[3]).toBe("1,234");
 	// A link no one followed has none, said as a number.
 	expect(summer?.[3]).toBe("0");
+});
+
+test("opens a link's clicks each period of the range from its name, against the range before, kept in the URL", async () => {
+	const app = await renderApp(
+		`/links?${new URLSearchParams({ range: JSON.stringify("7d") })}`,
+		api(),
+		HAS,
+	);
+	unmount = app.unmount;
+	await click(button("spring"));
+	expect(app.router.state.location.search).toMatchObject({ link: "spring" });
+	await until(() => document.body.textContent?.includes("against the 7 days before") ?? false);
+	expect(app.sent.filter((one) => one.path === "/query").map((one) => one.body)).toContainEqual({
+		kind: "trend",
+		window: { from: "-7d" },
+		interval: "day",
+		series: [{ event: "$link_click", math: "total" }],
+		filters: [{ type: "event", key: "$link_key", operator: "exact", value: "spring" }],
+		compare: true,
+	});
+	const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement;
+	await until(() => dialog.querySelector("dd") !== null);
+	// 15 clicks this week against 10 the week before.
+	expect([...dialog.querySelectorAll("dt, dd")].map((one) => one.textContent)).toEqual([
+		"Clicks",
+		"15",
+		"+50% against the 7 days before",
+	]);
+	await click(button("Close"));
+	expect(app.router.state.location.search).not.toHaveProperty("link");
 });
 
 test("credits a goal's conversions to the visits each link sent, the goal kept in the URL", async () => {

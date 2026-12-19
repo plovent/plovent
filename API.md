@@ -18887,8 +18887,10 @@ takes: it is never fetched, and the rules above are what hold it.
 **In the app** **[built]**, 2026-12-12: the Links page (§9), in the
 sidebar where the deployment keeps links (`features.links`). It lists each
 link's key, note, destination and first `short_urls` address to copy, with
-its clicks over the range (one `trend` of `$link_click` by `$link_key`) and,
-once a conversion event is picked, the conversions credited to the visits
+its clicks over the range (one `trend` of `$link_click` by `$link_key`);
+its name opens its clicks in each period of the range against the range
+before (a `trend` of `$link_click` with `$link_key` exact, `compare: true`),
+kept in the page's address as `link`; and, once a conversion event is picked, the conversions credited to the visits
 it sent (`attribution` by `link`, under the project's own model); archived
 links where asked. A person holding `link:write` makes a link (the address
 it will land on shown as they type), changes its destination, tags or note,

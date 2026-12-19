@@ -1,13 +1,15 @@
 /**
  * Campaign links as the Links page reads and writes them (API.md §5.71):
  * the search its URL keeps, a link's draft and what is wrong with it, the
- * address a draft would land on, the questions the page asks of clicks and
- * credit, and the option a site pastes to follow links on its own address.
+ * address a draft would land on, the questions the page asks of clicks (each
+ * link's over the range, and one link's each period of it) and credit, and the
+ * option a site pastes to follow links on its own address.
  */
 
 import * as v from "valibot";
 
 import type { AnswerTo, LinkEdit, LinkInput, LinkObject, Question } from "../../lib/api.ts";
+import type { Interval } from "../../lib/format.ts";
 
 /** The search the Links page keeps. What doesn't parse is dropped, so a shared link always opens. */
 export const LinksSearch = v.object({
@@ -15,6 +17,8 @@ export const LinksSearch = v.object({
 	goal: v.fallback(v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(400))), undefined),
 	/** Archived links listed too. */
 	archived: v.fallback(v.optional(v.literal(true)), undefined),
+	/** The link whose clicks over the range are open, by its key. */
+	link: v.fallback(v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))), undefined),
 });
 export type LinksSearch = v.InferOutput<typeof LinksSearch>;
 
@@ -141,6 +145,20 @@ export const clicksQuestion = (from: string): Question<"trend"> => ({
 	series: [{ event: "$link_click", math: "total" }],
 	breakdowns: [{ type: "event", property: "$link_key" }],
 	breakdown_limit: 1000,
+});
+
+/** The question whose answer is one link's clicks in each period of the range, and of the range before. */
+export const linkClicksQuestion = (
+	key: string,
+	from: string,
+	interval: Interval,
+): Question<"trend"> => ({
+	kind: "trend",
+	window: { from },
+	interval,
+	series: [{ event: "$link_click", math: "total" }],
+	filters: [{ type: "event", key: "$link_key", operator: "exact", value: key }],
+	compare: true,
 });
 
 /** Each link's clicks, by key, from the answer. */
