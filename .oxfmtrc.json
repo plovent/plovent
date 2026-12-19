@@ -19,6 +19,7 @@
     "conformance/corpus",
     "conformance/flag-rules",
     "conformance/session-replay",
+    "conformance/exceptions",
     "conformance/prompts",
     "packages/replay/src/fixtures",
     "packages/error-tracking/src/fixtures",

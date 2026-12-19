@@ -1,0 +1,231 @@
+{
+  "sdk": {
+    "name": "posthog-js",
+    "version": "1.435.6"
+  },
+  "chrome": "Chrome/159.0.8154.108",
+  "recorded_at": 1797698888670,
+  "token": "phc_exceptionsconformance",
+  "did": {
+    "errors": [
+      {
+        "type": "TypeError",
+        "value": "the cart is empty",
+        "function": "total",
+        "how": "thrown from a click, uncaught",
+        "times": 2
+      },
+      {
+        "type": "RangeError",
+        "value": "the order was never paid: A-1001",
+        "function": "settle",
+        "how": "a promise rejected, unhandled",
+        "times": 1
+      },
+      {
+        "type": "Error",
+        "value": "the coupon was refused: SPRING",
+        "function": "applyCoupon",
+        "how": "posthog.captureException",
+        "times": 1
+      }
+    ]
+  },
+  "app": {
+    "source_file": "src/checkout.ts",
+    "source": "interface Item {\n\tprice: number;\n}\n\ndeclare const posthog: { captureException(error: unknown): void };\n\nfunction checkout(items: Item[]): number {\n\treturn total(items);\n}\n\nfunction total(items: Item[]): number {\n\tif (items.length === 0) {\n\t\tthrow new TypeError(\"the cart is empty\");\n\t}\n\treturn items.reduce((sum, item) => sum + item.price, 0);\n}\n\nfunction refund(order: string): Promise<number> {\n\treturn Promise.resolve(order).then(settle);\n}\n\nfunction settle(order: string): number {\n\tthrow new RangeError(\"the order was never paid: \" + order);\n}\n\nfunction applyCoupon(code: string): void {\n\tposthog.captureException(new Error(\"the coupon was refused: \" + code));\n}\n\ndocument.getElementById(\"checkout\")?.addEventListener(\"click\", () => {\n\tcheckout([]);\n});\n\ndocument.getElementById(\"refund\")?.addEventListener(\"click\", () => {\n\tvoid refund(\"A-1001\");\n});\n\ndocument.getElementById(\"coupon\")?.addEventListener(\"click\", () => {\n\tapplyCoupon(\"SPRING\");\n});\n",
+    "script_path": "/assets/checkout-4f2a9c.js",
+    "script": "(()=>{function r(e){return o(e)}function o(e){if(e.length===0)throw new TypeError(\"the cart is empty\");return e.reduce((n,t)=>n+t.price,0)}function c(e){return Promise.resolve(e).then(u)}function u(e){throw new RangeError(\"the order was never paid: \"+e)}function i(e){posthog.captureException(new Error(\"the coupon was refused: \"+e))}document.getElementById(\"checkout\")?.addEventListener(\"click\",()=>{r([])});document.getElementById(\"refund\")?.addEventListener(\"click\",()=>{c(\"A-1001\")});document.getElementById(\"coupon\")?.addEventListener(\"click\",()=>{i(\"SPRING\")});})();\n//# sourceMappingURL=checkout-4f2a9c.js.map\n",
+    "map": "{\n  \"version\": 3,\n  \"sources\": [\"src/checkout.ts\"],\n  \"sourcesContent\": [\"interface Item {\\n\\tprice: number;\\n}\\n\\ndeclare const posthog: { captureException(error: unknown): void };\\n\\nfunction checkout(items: Item[]): number {\\n\\treturn total(items);\\n}\\n\\nfunction total(items: Item[]): number {\\n\\tif (items.length === 0) {\\n\\t\\tthrow new TypeError(\\\"the cart is empty\\\");\\n\\t}\\n\\treturn items.reduce((sum, item) => sum + item.price, 0);\\n}\\n\\nfunction refund(order: string): Promise<number> {\\n\\treturn Promise.resolve(order).then(settle);\\n}\\n\\nfunction settle(order: string): number {\\n\\tthrow new RangeError(\\\"the order was never paid: \\\" + order);\\n}\\n\\nfunction applyCoupon(code: string): void {\\n\\tposthog.captureException(new Error(\\\"the coupon was refused: \\\" + code));\\n}\\n\\ndocument.getElementById(\\\"checkout\\\")?.addEventListener(\\\"click\\\", () => {\\n\\tcheckout([]);\\n});\\n\\ndocument.getElementById(\\\"refund\\\")?.addEventListener(\\\"click\\\", () => {\\n\\tvoid refund(\\\"A-1001\\\");\\n});\\n\\ndocument.getElementById(\\\"coupon\\\")?.addEventListener(\\\"click\\\", () => {\\n\\tapplyCoupon(\\\"SPRING\\\");\\n});\\n\"],\n  \"mappings\": \"MAMA,SAASA,EAASC,EAAuB,CACxC,OAAOC,EAAMD,CAAK,CACnB,CAEA,SAASC,EAAMD,EAAuB,CACrC,GAAIA,EAAM,SAAW,EACpB,MAAM,IAAI,UAAU,mBAAmB,EAExC,OAAOA,EAAM,OAAO,CAACE,EAAKC,IAASD,EAAMC,EAAK,MAAO,CAAC,CACvD,CAEA,SAASC,EAAOC,EAAgC,CAC/C,OAAO,QAAQ,QAAQA,CAAK,EAAE,KAAKC,CAAM,CAC1C,CAEA,SAASA,EAAOD,EAAuB,CACtC,MAAM,IAAI,WAAW,6BAA+BA,CAAK,CAC1D,CAEA,SAASE,EAAYC,EAAoB,CACxC,QAAQ,iBAAiB,IAAI,MAAM,2BAA6BA,CAAI,CAAC,CACtE,CAEA,SAAS,eAAe,UAAU,GAAG,iBAAiB,QAAS,IAAM,CACpET,EAAS,CAAC,CAAC,CACZ,CAAC,EAED,SAAS,eAAe,QAAQ,GAAG,iBAAiB,QAAS,IAAM,CAC7DK,EAAO,QAAQ,CACrB,CAAC,EAED,SAAS,eAAe,QAAQ,GAAG,iBAAiB,QAAS,IAAM,CAClEG,EAAY,QAAQ,CACrB,CAAC\",\n  \"names\": [\"checkout\", \"items\", \"total\", \"sum\", \"item\", \"refund\", \"order\", \"settle\", \"applyCoupon\", \"code\"]\n}\n"
+  },
+  "served": {
+    "config": {
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "captureDeadClicks": false,
+      "capturePerformance": false,
+      "autocapture_opt_out": false,
+      "autocaptureExceptions": true,
+      "analytics": {
+        "endpoint": "/i/v0/e/"
+      },
+      "elementsChainAsString": true,
+      "errorTracking": {
+        "autocaptureExceptions": true,
+        "suppressionRules": []
+      },
+      "push": {
+        "appIds": []
+      },
+      "logs": {
+        "captureConsoleLogs": false
+      },
+      "sessionRecording": false,
+      "heatmaps": false,
+      "conversations": false,
+      "surveys": false,
+      "productTours": false,
+      "siteApps": []
+    }
+  },
+  "requested": [
+    "GET /array/phc_exceptionsconformance/config.js",
+    "POST /e/",
+    "GET /static/1.435.6/exception-autocapture.js",
+    "POST /i/v0/e/"
+  ],
+  "requests": [
+    {
+      "at": 1797698889110,
+      "method": "POST",
+      "path": "/e/",
+      "query": "",
+      "headers": {
+        "sec-ch-ua-platform": "\"macOS\"",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+        "sec-ch-ua": "\"Google Chrome\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\"",
+        "content-type": "text/plain",
+        "sec-ch-ua-mobile": "?0",
+        "accept-language": "en-US,en;q=0.9",
+        "accept": "*/*",
+        "origin": "http://localhost:63334",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+        "referer": "http://localhost:63334/",
+        "accept-encoding": "gzip, deflate, br, zstd"
+      },
+      "body": "H4sIAAAAAAAAA5VV247bNhD9FUHYhwRY2ZJlWZc+FSnQFOmiD7tBixQFQZEji7VEqiRlZXeRf++MbG+82UsQ+8HWXMRzZs4M70M+KLaD27AKh1Yw+Cxg8MpoJ4xujO25FhBehjX3og2rv+/DcVQSg+OEr4omXUerrEijPIEsKjPYRCDzFZdFUddxhnmwB+0x/GLgW9grmNA2WDOA9QpcWN2HFwZ/wisugj+ug7/QjQa2B+sQBDqSeJFki5zstTWTA4vGd601PcG6kPhSAczfDoD2X8DtvBnI4VUPd0aT9ePNu3MLM03jAEHFaBSjtYiQjbbDyNb7oVouOyN41xrnq02apuslZdMjRnzjIs/Afas5wqnCOdLyiY2IkyHjmfuVuVNdx5fZIg7eIFGlvXHtT8Fv2kMXnJgHScySjOVvg5+HoYM/of6g/DJL80W6Cd58eH9z9ftl0KkdBL+C2Jm3wXvgsgPnDsVYJlm5iOkbXPOGW3VMPSvc16pi7Jm543o7IliECjr6eH2ecvKxwUKjPs8h5HfCAmjWgtq2yHETUzGPxklJj1opZhv1fDDWP4Tmm+LcfAxO4tUazZ2q8YgJajoDH86FsFin2WLmozRC82zW4X6776Z94f4tx0l6OSdSp/GVeZlvyqIoykUSpwRP7phUzjPRcq2BGi7kzEZp5RXv1B0n6bNDfriKV5soWUVJeZNsqnVRxVjhYvOJMmg61Ha0IJnDHpyyzOhZj3pOkDx+LkM6T2lxBHs+NHGUp3ES8YyLSNR5mvJMimw9Ezyq+odyZnZQj1ucYQ+aIDlGxFgPvjX0KnerBYpFm9G9nkFUDjxIz9AADgnN3YVUFoSfVT5bld4yaXquqENfvV75jiooWpLqOJvMDpXz+pI5VhVBNXzsPO2FEVs9n3eq8pOaNFEex0XEc1lH0GCnOc95viopaVJamum7OUm+anIJQAvr4SCcXXvLnif/XMwLpfgm9rt75nH4y1vncdyTHQTCWEmQnOce212REnndgXzceQuU/t8IIzCn7vAFNLQ0eWJ03vSMrocjihdQD/i3NdvDKjws+acVf+WKeNg1xyVem7luCrUokZ1qFIKuGt45oCOsEUid4Q3ikD4+Noq0dvITdMs9sE71qGQL1BEqxCxALERZfiGB9oCV6YeXxrxMPoVf/rkMHV0OnNg/F5bEGYb9D2KBUFdEBwAA"
+    },
+    {
+      "at": 1797698892095,
+      "method": "POST",
+      "path": "/i/v0/e/",
+      "query": "",
+      "headers": {
+        "sec-ch-ua-platform": "\"macOS\"",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+        "sec-ch-ua": "\"Google Chrome\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\"",
+        "content-type": "text/plain",
+        "sec-ch-ua-mobile": "?0",
+        "accept-language": "en-US,en;q=0.9",
+        "accept": "*/*",
+        "origin": "http://localhost:63334",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+        "referer": "http://localhost:63334/",
+        "accept-encoding": "gzip, deflate, br, zstd"
+      },
+      "body": "H4sIAAAAAAAAE+2YbW/bNhCA/4pA+EMLSI6oN0raMKDrinbosg1Niw0tCoKiThZridRIyq4T5L8PtJ3EWZ023dACK2R/sY931PF4Lw90gdgg6BI2qERDyym85zBYoaThSjZK90xyQD6qmOUtKt9coHEUNSpRiFmUN3ESRGmFA1LgIqgaqIM8xHEYxowTCJGPYAXSohLNrjdGPhq0GkBbAQaVF2imDCrRKePeb2fen8h3AroCbZxyiXA4x+mcOHml1dqARiV63GrVO79mNawEB2o3A6AS/QRmadXgFqzo4VxJJ3318vGhhKqmMWBRGfpoxketQVo66g6VqLV2KE9OOsVZ1ypjyyyO4+TEWbu/qET/WHIrA7OtZL170lZTszUdDWjKFrvDn6pz0XXsJJ2H3oNTxoW0yrTfeT9LC513dXIPhxSnlDz0Hg1DB39A9VzYkzQm8zjzHjx/9vL0F9/rxBK8p8CX6qH3DFjdgTG7YJzgtJiH7uudsYZpsTc9CNxNVHFaHIg7JhcjW7gDgAxenaEja3TQ0Ij3WxW3brgGkLQFsWgtKrMwvBGuRW1bVOZb2UrAelDaXquSLD8U75VxGCU+mnWiQiVaQ4V2fw4TYZ7E6Xx7HiENaEu3ibjOExN1eZy01btG5+zqplGJSUGyIs/zYo5j4tyrl7QWxlLeMinBXTiv5W5DYQXrxDlzKUp39igKoyzAUYCLlzgrk7wMi3mYZ6+dhSsPsRg11NSAMVdWarS0N6jEeeg+PnLPE5LvnT2omjwMSBzigKWMB7wicczSmqdJdpDVn2XDRqs4G+yowZ2SVd3WN70CTY2oAZUN6wz4aLaGiq6EZZ2hID+id12z9Grfo+pWj7D1mdWUd4IvP7Ht9hqgGhcU3luQLnaGuhugPdhWuTObjeStVlKNBn3UwsV8F3BXeNCA1tsGMauFBm7RtVTIBa1Vz4S8vXpzxk64An9zgfa95OVmgCdaK418tGLd6GS2BY8zbT1hPOgHu0E+6sGlkzC9a2Z72wVI0IIjH7VM1h3U16c3G2lbsIJfS248cNcdXvrIWMaXVjMOB1tqtkY+ajTrXdt8c4GGjlnXoXf1Ur5jK2a4FoM7ViM62LekO1oaMwasOeGt6yWjDZImYgWfv3PxbkbJ7a7oXNf5cbRWyScd9CDt/Hsmldz0ajQ/IB8JSdkwXOVAJyRItb0Mrjr3KwmjS/8r+arv4U+UfzV31D3cyYrLt5eXb2/nIay2rQn2uWfVEuQnxvO+HdEaGjZ21g3UUboZ54pn354+aCZNQMIwDxipqwAaHMaMEUaiwhmthazV+pM2mEQNqQHSwweBtHpDjxfjMZ27SvO27icH9G31u8f1bb0PhjdwpWvnkrHMji6SV830difS4Mz/GmEEasQ57HDCjSw+Gqt66sBq78UdXg/K2FYtdgyxADcSP4x4HBAMaVCkkAVQk4jVeV5VYXo4pPctolLbuAlDRQ3SikYcNJ7ZoBUHY+gA2ihJB61cqt+sO9c1s0A70QtLNbgbcYHYJqBBZZHPE3LpI9dzjWX9cMeIxDF5jVyZfYCKWY4DkqZ1kOc4DSLS8LCJOOE8nlBxQsUvjopJ2iesP+/TnCwzXERHUTFO0gkVJ1ScUHFCxQkVJ1ScUPFfoWJxD06Mk/QOTiRpExCI0yDPSRSkIU6LiJG44tnEiRMnfnFOxEmxKbrEKlL0Ml2Lo5yYbp85ceLEiffnxBdMLo6CotI1aG/NjCdhBdobmKhL71GAwxB/69w43ofFwnyin4l+viX6SbO73pLlURSQOGkCljEeYJ7gpqp5FtfVRD8T/Xxx+nk3Rroxfbsk2WaxDFdH6Ydk8UQ/E/18Fv0cfUOmxkHJLfloaEYDdemd/f7i51+f3h97duH6n1HPf31blqbJV3s9Je5DaEUyEdpEaN8SoZEseo1cRhvHM8weU8PRPCzwa3T5N8TNiVtJJwAA"
+    }
+  ],
+  "suppressing": {
+    "token": "phc_exceptionssuppressingconformance",
+    "did": {
+      "clicked": ["checkout", "refund", "coupon"],
+      "sent": ["TypeError"],
+      "dropped": ["RangeError", "Error"]
+    },
+    "served": {
+      "config": {
+        "supportedCompression": ["gzip", "gzip-js"],
+        "hasFeatureFlags": false,
+        "captureDeadClicks": false,
+        "capturePerformance": false,
+        "autocapture_opt_out": false,
+        "autocaptureExceptions": true,
+        "analytics": {
+          "endpoint": "/i/v0/e/"
+        },
+        "elementsChainAsString": true,
+        "errorTracking": {
+          "autocaptureExceptions": true,
+          "suppressionRules": [
+            {
+              "type": "OR",
+              "values": [
+                {
+                  "key": "$exception_types",
+                  "type": "event",
+                  "operator": "exact",
+                  "value": ["RangeError"]
+                },
+                {
+                  "key": "$exception_values",
+                  "type": "event",
+                  "operator": "icontains",
+                  "value": ["coupon"]
+                }
+              ]
+            }
+          ]
+        },
+        "push": {
+          "appIds": []
+        },
+        "logs": {
+          "captureConsoleLogs": false
+        },
+        "sessionRecording": false,
+        "heatmaps": false,
+        "conversations": false,
+        "surveys": false,
+        "productTours": false,
+        "siteApps": []
+      }
+    },
+    "requested": [
+      "GET /array/phc_exceptionssuppressingconformance/config.js",
+      "POST /e/",
+      "GET /static/1.435.6/exception-autocapture.js",
+      "POST /i/v0/e/"
+    ],
+    "requests": [
+      {
+        "at": 1797698897113,
+        "method": "POST",
+        "path": "/e/",
+        "query": "",
+        "headers": {
+          "sec-ch-ua-platform": "\"macOS\"",
+          "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+          "sec-ch-ua": "\"Google Chrome\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\"",
+          "content-type": "text/plain",
+          "sec-ch-ua-mobile": "?0",
+          "accept-language": "en-US,en;q=0.9",
+          "accept": "*/*",
+          "origin": "http://localhost:63334",
+          "sec-fetch-site": "same-origin",
+          "sec-fetch-mode": "cors",
+          "sec-fetch-dest": "empty",
+          "referer": "http://localhost:63334/",
+          "accept-encoding": "gzip, deflate, br, zstd"
+        },
+        "body": "H4sIAAAAAAAAA5VV227bOBD9FUHIQwtEtm6WLO3TogtsF91gH5JiF10UBEWNLMISqZBUXCfov3dGkVslTdI2ebA9N545PDO88/kg2R6OfukPrWDwScDgpFbWjsNgwFqpdkKrRpueKwH+uV9xJ1q//P/OH0dZY14Y8XjbJGmQpiIK8qZIggI2USC2Ma+bhmc1rzAPbkA5DD8b+A5uJBzQNhg9gHESrF/e+WcaP/wLLrx/Lr3/0I0GdgPGIh50ROEq2qxysldGHywYNL5pje4J1lmNRQUwdxwA7X+A3Ts9kMPJHm61Iuv7qzdLC9NNYwFBhWgUozGIkI2mw8jWuaFcrzsteNdq68osSZJ0vWCFCpEHgx9FkWfgrlUckZX+4yTDD2xE9Ax5mBi50Ley6/h6swq9V9i+VE7b9jfvL+Wg8058eFHIog3LX3u/D0MH/0L1Trr1JslXSea9evf26uLvc6+Te/D+BLHXr723wOsOj72naB1tilVI/94lb7iRc+qCzm9cY+zC3HG1GxEsQgUVvL9cppx8DDts5KcphPxWGADFWpC7FnvMQqJ4Nh5k7VBB28lGShi0cV9D82y7NM/BURinaO5khUccgARFP5byWKXJZjX1IxVCc2xSZw/NsLveXYv+xrpjuD3dP5bMizwrttsiX2F1glfvWS2tY6LlSgHJQNRTN1JJJ3knbznNBrvP9+MwzoIoDqLiKsrKdIsVV+E2/kAZNDNyNxqomaWrn7P06FiPKo+wefw79+k8qcQMdjFKlQjyqMqCKuR5INJNCBmvi4RPDcxa/6WcqTuoxh0OuQNFkCyjxlgPrtVUyh6VQLEoPdqXM6iV+z5Iz9AAjg5N41ktDQg3qXyyouRZrXsu6Ya+eZ10HTEoWpLqOJn0HpXz01toJhjxNXzsHC2OEW99OvpE+HfbqQnysIqCapOGQdVUYcYLaOJi0sxBqloffpgTQRQncVrEy4NwjM2RPc3DUzHPsPIo9lcW0cPM59fSw7iXlhQIbWoCah13qIeSpMqrDuqH0jBAla5HGIFZeYu1aKppNMVone4ZPTAzoGd6GfBrq6djT2/D9/fwwsvydRnNu7/SE5sSxVpjo7KRCLpseGeBjjBaYJ8MHx6LTODPRpIYT36CbrgD1skepW6A7omImBSKRBTFZ1JwD8hMPzy7B4oP/ueP576lN4VT90+FRWGGYV8ASGlja4YHAAA="
+      },
+      {
+        "at": 1797698900093,
+        "method": "POST",
+        "path": "/i/v0/e/",
+        "query": "",
+        "headers": {
+          "sec-ch-ua-platform": "\"macOS\"",
+          "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+          "sec-ch-ua": "\"Google Chrome\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\"",
+          "content-type": "text/plain",
+          "sec-ch-ua-mobile": "?0",
+          "accept-language": "en-US,en;q=0.9",
+          "accept": "*/*",
+          "origin": "http://localhost:63334",
+          "sec-fetch-site": "same-origin",
+          "sec-fetch-mode": "cors",
+          "sec-fetch-dest": "empty",
+          "referer": "http://localhost:63334/",
+          "accept-encoding": "gzip, deflate, br, zstd"
+        },
+        "body": "H4sIAAAAAAAAE71W247bNhD9FWHghwSQZEmWdWtRoE2DpkgXfcgGLRIEBEWNLMYSqZAje70L/3tB27vrTXdzeYn9Ys+FnDkzc4Y3wEfJ1riDCsZOMLwSOJLUytppHA1aK9VKaNVqM3AlEHyoOYkOqvc3ME2ygQqimCdFu0iDNG15kIssC4plkgdpxLMmKkUqmgx8wA0qggpmd3eAD6PRIxqSaKG6gZm2UMEFF97fb7x/wXcCtkFjnXEFcRTGyzB38trorUUDFbzojB5cXLMGN1Igo92IUMHvaNekR6cgOeC1Vk769vLFuYTptrVIUEU+zMRkDCpik+mhgo5orObzXgved9pSlS0Wi3R+Bos7yGmggs+snGbk1Ck+uEs/dzJ8yyaLhvHVEZILfS37ns+XYeQ9u+BCKtK2+8n7UxH23i0eXhyxeMny596v49jjP1i/ljRfLvJwkXnPXr+6vPjL93q5Ru8PFGv93HuFvOnR2iNE83hZhpH7em94y408uZ7BeY91vCzPxD1Xq4mvXC6ogrdv4BEdGw228upg4vRWGETFOpSrjqDKouheuJUNdVAVB9lG4nbUhu5M86w4F5+M4yhJfZj1soYKtljD8c95e4TpYhke8pHKoiF2aM+FaD9JFQ1iwCIS5afb+kMV52WelUVR5mGcZi68Zs0aaYmJjiuFrg1Eo44HSpK8l9fcNS47+kMSJVkQJ0FcXsZZlRZVnIdRkbxzHm5o5Goy2DDrSn/y0hOxwUIVF5H7+ODuk0qcgj2bpVoEeVxnQR3xPBDpMsKMN+WCF2e9/l0+fCIt+EiTQZclr/tDbGaDhlnZIFQt7y36MNtizTaSeG8Zqi/Y3U0yuz33UXMyEx5i5g0TvRTrrxx7KAPW04rhFaFy2FnmKsAGpE67nO1Oic5opScLX/RwmB8Bd4OHLRpzoI1ZIw0KgjupVCvW6IFL9VB7n2Mv3ay/v4ETw1zuRnxpjDbgw4b3k5NRh57ghjxpPRxG2oEPA7p2knZwFHfyXaFCIwX40HHV9NjcZW93ijokKe4k9xG4ckd7HyxxsSbDBZ4dafgWfGgNHxyZvr+BsefkePs4L9VHvuFWGDm6tFrZ44mdniA6bi2SnYvOcclEQdomvBThR4d3OylBx6FzrPPbRKTVyx4HVBT+zJVWu0FP9hfwQSrGx/G2B3qpUOlDMYTu3a80Svb+D4rVfEM8SfHDwtHfEE5W7j/s9x8e9iFuDtSEp94jvUb17fv7xEyswZZPPbmNOym3BN0cnZjqc14RbZBHdRzUyzQK6raOMl5im5QHst1K1ejtV31ijJNFkpbJ+UWoyOzY43P5mM1TU/rQ9ns2+EPPp/f5Q7svbXcU2jQuUEucJofvLds+pCqD7qRPE07IrLzG4yvE7TQxWdIDc0+zU0BP5DJqS51eHd8bK3Q78/91iIO8LRdBics4EEXCm7blWcPr8y1+4pBaH9CUlskGFclWnjHTbDRaoLVsRGO1YqPRbhbu9S50wwlZLwdJzKCrkwPi0KEWqrIIl8XeB0fKlvgwPrFD4zR7B67rrXuPcXrMLInCqIzfwf4/vFPaN8MKAAA="
+      }
+    ]
+  }
+}

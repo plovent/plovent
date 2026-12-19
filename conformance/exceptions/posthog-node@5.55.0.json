@@ -1,0 +1,91 @@
+{
+  "sdk": {
+    "name": "posthog-node",
+    "version": "5.55.0"
+  },
+  "node": "v26.13.1",
+  "recorded_at": 1797698546963,
+  "token": "phc_exceptionsconformance_node",
+  "did": {
+    "runs": ["captured", "rejected"],
+    "errors": [
+      {
+        "type": "Error",
+        "values": ["the invoice could not be sent: INV-1", "the invoice could not be sent: INV-2"],
+        "function": "sendInvoice",
+        "how": "client.captureException",
+        "mechanism": "generic",
+        "handled": true
+      },
+      {
+        "type": "TypeError",
+        "values": ["the card was declined"],
+        "function": "chargeCard",
+        "how": "thrown from a timer, uncaught",
+        "mechanism": "onuncaughtexception",
+        "handled": false
+      },
+      {
+        "type": "RangeError",
+        "values": ["the refund was never settled"],
+        "function": "settleRefund",
+        "how": "a promise rejected, unhandled",
+        "mechanism": "onunhandledrejection",
+        "handled": false
+      }
+    ]
+  },
+  "requests": [
+    {
+      "run": "captured",
+      "at": 1797698547035,
+      "method": "POST",
+      "path": "/batch/",
+      "query": "",
+      "headers": {
+        "user-agent": "posthog-node/5.55.0",
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+        "accept": "*/*",
+        "accept-language": "*",
+        "sec-fetch-mode": "cors",
+        "accept-encoding": "gzip, deflate"
+      },
+      "body": "H4sIAAAAAAAAE+2WXW/bNhSG/wpxEMAOQDuS/C0gG4ohwAKs7dBlu2hgqDR1ZDGVSIGklBiG/vtA+UNyl6QXLZYb+8Y0SZMP33MO+W6BFSL6ihsIoUh5hE8cCyuUNFzJROmcSY6RVDEChRWzPIXwfgtYobQQwsVxPlAotCpQW4EGwm1nKMqEsc3f7KZACOFGa6WBQsWy0v22KRIhKyU4Eq7KLCZSWbJCYlDakNx++GfgA4UcecqkMLlbfr/UGiVqwYFCymScYQyh1SVSMBtpU7SCQ5iwzCCFlkfEEHo1BWMZ/2o149hZUbNHoJBolrtz3G8hERlKlrsxp0MopEUtWXaVMyGvdCkj14hyFZeZU2nfCOG/Q0kpeSNWCL8ChUxIlArC0YgCV5lrjmcUhIxYURy5i4xZF4nD/g+sYoZrUVio6Wt4za7mSPgc2inT+2Z4iE/IS4t/G9Q30urNn0pIS+6ZIbqU75mQyw67P/OP8JOfzs4fzFWmWIy6S3/s6bA/albs+P9QLO4ABtMW0F+8IeFe3Sg75fPHc68FDN4e8Fu+6aLlG70l38fVA3I7HD6Ybnh9b97K5729fBFXeSGacj9KuJh2GMc/wNhezwNWFDsljlCng89qd3LrLFqmUcu0uz5fQXIXPUZcSYtP7loHZjaSk8NmxKC1GX7CpJRx/5JsgQIhhNhUq0ci8ZF8YnKNzRvQ77mrXzdTySMzRGKFer9C3LsECjVQAAoiIf1CK47GDJleV/fBklxfX5MeZ4UttZt83ClRmvS5ksYSEROVkPte84T0KGkaQW/ZTm7Q9IZsYenkaA4VOYkgPI67j0EZ3+7eqL6IHVmhjO3KcJhZE+7eSdJHd8TTndyHZwKlHe7Bbw5B202npMdLY1WOejAOGgWO6+7bh2+D9k7kqErb5ynTa/yN6ZgS3/Ma3QhmBo+bdyb3L8n1L+68Pyu3OtJ0C3PSppf/I+nl8FNlbEgOCYCyGv7+8a87egh4Vpr0nQ2Jf9Jz62q5YllIvEM/SrbKWs3flVbt4xCSHRmF+nKXcp2EPgn9i6nSZvguub98x9dcbEVcf3kulepvCNr4PltQd5uiW0+c6V01xcgd3kkhfa9Yl/Wyrpf0xL5hhZnLgb1tu8jEytlFZWyq1oO9OXS9UYXa7JJiMpxMhp7rFyYyqCvUh+BfrFGJIoqFccHY9dYUrMjRWJYXEELgBdOBHwz8xZ0/DcdBGMyGXhB8Bgpl6ewbeD4L5kmAA4zHOJhNk/FgPhrzgT9ZzPlqPB57c7d7LIwVktvG80GntJqb9X+3scHZxp5t7NnGnm3s2caebezZxp5t7NnGnm3sCzZ2NUtWM0ScvW5jl9Rlro2YfXHD0Weo/wXT4Y9l6RUAAA=="
+    },
+    {
+      "run": "captured",
+      "at": 1797698547124,
+      "method": "POST",
+      "path": "/batch/",
+      "query": "",
+      "headers": {
+        "user-agent": "posthog-node/5.55.0",
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+        "accept": "*/*",
+        "accept-language": "*",
+        "sec-fetch-mode": "cors",
+        "accept-encoding": "gzip, deflate"
+      },
+      "body": "H4sIAAAAAAAAE6WUT2vjMBDFv4oYAk3BztreJmkNPS172NNC6WlDcCfyOFbrSEKSnYbg775M/qcs3UNPCaPRvN+Tn7QFtKp4ow3kYGtZ0LskG5TRXhpdGbdCLanQpiSIYIFB1pDPtkAd6QA5DE79EIF1xpILijzk24ulolE+7LaFjSXI4Xlj6adzxkEEHTYt10JNQqIrxRq9KEk2SlMJEaxI1qiVX/HMw36jWy2xXdbhUr5GXTZUQl5h4ykCv9GhpqDkqXImUiXkSR+BDyjfgkNJF+MdriGCyuGKncy2UKmGNK54jU8iVzqQ09h8C2pFzjOlKdtmZ+NYqVotd2A5n4sk70eH3+djC1vUBvJJeh+BNA3/n0agdIHWnqBtg4E/xFH8FTv00ikboI++zMaf5rdmJNOGS6b78Ykp/QrUOVAxWjt6vSK6XrwmOzCNZI1uST84GjP0ojBH2vkFbvZwpk3PtMG1n8NyaKmQRgd654hCfwsRXIAIT7r8pTujJA1VeSu2EIEQQoTambXQtBa7JA9fOMBq3yikaZtSaBPEgnhCyMVgq8r+haf3HxTOBoc8fs5OdjwFu4P8g9zp8gxv/nlnbljDGh+ubO010W+0FBfeQmjoiapW77U/WntCvbwUc7vWnZymjtxhwl7zoKEqMTwmHt2ym2Vz8fj4KG4k2tA6bmaX/bzv59HVK0EdNRyKw8swOEwpLDlvdGGd4VydMjho1IJvl/GhNsv48EZxtejI+X2KxqPxeJRwXfnCk+vIHWMxWJJRtiiVxwWP5Wof7W6JD7iykEOWZJM4zeL04Tmd5HdZnk1HaZb9gQjalt8QSFLM7quMYioXWTy9+34XY5ak8XiCiUy/J9O0mkAEpfJBaRmK/2x6oCTDNKEqAz4djk6B4TOS/i9IcT4qwgUAAA=="
+    },
+    {
+      "run": "rejected",
+      "at": 1797698547309,
+      "method": "POST",
+      "path": "/batch/",
+      "query": "",
+      "headers": {
+        "user-agent": "posthog-node/5.55.0",
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+        "accept": "*/*",
+        "accept-language": "*",
+        "sec-fetch-mode": "cors",
+        "accept-encoding": "gzip, deflate"
+      },
+      "body": "H4sIAAAAAAAAE62VUWvjOBDHv4oYCnZBzsVO0qSG3svRh33ZhaXcQ0swijSO1TqSkGR3Q/B3P5Q4drK7vXvo+cVmJM38Zuav8QGYkcUb7iEHU/ECf3A0XmrluFaltjumOBZKCwQKG+Z5BfnLAbBF5SGHm2E/UDBWG7ReooP8cLFU1NL54zG/Nwg5fGdqi4/WagsUWlY3wegrJBbLRgnyzhxR2KIlDr2vUQCFHfKKKel2wXfvR6tGVUyJGoXFV+Q9R2+CvGS1Qwpur3yFXvLBMqJJAfm0o+A842/eMo4X/i17BwqlZbuQ0ssBSlmjYruwFkqSS+XRKlb/4eUOrQuYWjT1MZ2zpWzUCSwPBeLo3KR/P5231FKh0pDfpSsKXNfhe0lBqoIZM0CbmvnQkXPwV9Yyx600Hjr6abbQo28qIOnGXzKtFgNT+hmoUVkJM2byekV0vXhN1jNNCv0bvPlypJuPdN42/w4X1IoF18rjj6BNIP3TER5UTmIM+rwlB6DDWnh4LVH5CWfGNxYfz9yn7ZREvHFe79Am8yy6vTjb9d/nt0PfZxPzitkt/sWsoCSdTsOpjmDtcAh+sTm+JQ9/kgOsQ95H+iLUAvIhUqul6C/O9+N9ioNHo53/Od9ujAfr/6tdl5EvGjWbjY1KP9OoUMCLiGSsXjx2y1dWvxOF7+Rpb06jJo7ChOHMnuaLQB7QRHRK/+iTub3iZPB8XcMPaz7GGufaKdhH4yz6XUN6BlmS+DwnmN22L9maPDw8kKhXnIjGLEttScy1cp5IQXRJXqIvX/9O0oiS40cWra8F7O3+F0E7VOKLarXkGEtxJdlfrsK6W3fdml7NdmyxDpLox/lND18YtE6rwlgdVDUMjJtabsIo1M5Xepv0f5ZgLVq07qShxWSxmEyDXbrCoW3RnqVys0UtTSGkY5vgNlg7ehxpzrOdgRyyaXaXpFmS3j+ld/k8y7PlJLvPnoFC04SBD9OUZasywwRxwZNluckSlq7SZH43y3DGNkuR3gMFIZ2Xivvivw5Nxeq+LJeLDEJ1HCpfMP8hyewZun8ALKOjiXgHAAA="
+    }
+  ]
+}

@@ -437,6 +437,34 @@ its own (REPLAY.md §7), in `session-replay/`, and replayed by
   PostHog's does; it is also replayed with the `mobile` its replay
   integration sets.
 
+## Exceptions
+
+PostHog's harness has no error tracking contracts either, so exceptions are
+recorded on their own, in `exceptions/`, and replayed by
+`exceptions.test.ts`, with error tracking bound as a deployment binds it:
+
+- **posthog-js 1.435.6 in headless Chrome**
+  (`adapters/chrome/posthog-exceptions.js`, `pnpm --dir conformance/adapters
+  posthog-exceptions`). A page loads `array.js` with `api_host` at its own
+  `/posthog`; Plovent's remote config turns exception autocapture on, and its
+  script route serves `/static/1.435.6/exception-autocapture.js`. The page's
+  own TypeScript, minified by esbuild with its map named on its last line and
+  not uploaded, throws twice from a click, rejects a promise no one handles
+  and calls `posthog.captureException`. Replayed, every exception is kept,
+  each frame resolved through the map fetched from the script's URL to the
+  file, line, column and function its author wrote; fingerprints are
+  cymbal's `v2`, the two throws share one issue and the other errors are
+  apart. The same page on a project with a suppression rule made through the
+  API, served as remote config serves it, sends only what the rule does not
+  match.
+- **posthog-node 5.55.0** (`adapters/node/posthog-exceptions.js`,
+  `pnpm --dir conformance/adapters posthog-node-exceptions`), two processes
+  of its own: `captureException` twice, then an error thrown from a timer;
+  and a promise rejected that no one handles. Each is sent by its own
+  transport before the process exits. Every frame is kept as cymbal keeps a
+  Node frame without a chunk id, and the two captures, their messages apart,
+  share one issue.
+
 ## Prompts
 
 PostHog's harness has no prompt contracts either, and prompts are fetched,

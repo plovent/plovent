@@ -10,6 +10,8 @@
     "posthog-js": "PORT=8080 node chrome/posthog-js.js",
     "react-native": "PORT=8080 TZ=UTC node react-native/adapter.js",
     "session-replay": "node chrome/session-replay.js",
+    "posthog-exceptions": "node chrome/posthog-exceptions.js",
+    "posthog-node-exceptions": "node node/posthog-exceptions.js",
     "python": "PORT=8080 uv run --quiet python/adapter.py",
     "prompts": "node node/prompts.js"
   },
