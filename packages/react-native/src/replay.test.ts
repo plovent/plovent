@@ -205,6 +205,124 @@ describe("session replay", () => {
 	});
 });
 
+/** A project whose recording these trigger groups decide (remote config's version 2). */
+const grouped = (...triggerGroups: Record<string, unknown>[]) =>
+	recording({ endpoint: "/s/", version: 2, triggerGroups });
+
+/** The checkout group: its screens, on iOS. */
+const CHECKOUT = {
+	id: "checkout",
+	name: "Checkout on iOS",
+	sampleRate: 1,
+	conditions: {
+		matchType: "all",
+		urls: [{ url: "^/checkout", matching: "regex" }],
+		// The fake device is an iPhone: an event's `$os_name` is the app's own.
+		properties: [{ key: "$os_name", type: "event", operator: "exact", value: "iOS" }],
+	},
+};
+
+describe("trigger groups", () => {
+	it("records once a group's screen is named, its condition on the app answered by the app's own", async () => {
+		const deployment = grouped(CHECKOUT);
+		const { native, appState, client } = await setup(deployment);
+		client.screen("/home");
+		expect(started(native)).toHaveLength(1);
+		native.emit(fakeFrame(1_000, { meta: true, href: "/home" }));
+		await background(appState);
+		await client.flush();
+		// Held while no group has matched: the frames before a match go with it, as on a page.
+		expect(deployment.snapshots).toEqual([]);
+		client.screen("/checkout/pay");
+		await vi.waitFor(() => expect(deployment.snapshots).toHaveLength(1));
+		expect(deployment.snapshots[0]?.properties.$snapshot_data).toEqual(
+			fakeFrame(1_000, { meta: true, href: "/home" }),
+		);
+	});
+
+	it("matches a group's screen named before any event", async () => {
+		const deployment = grouped(CHECKOUT);
+		const { native, appState, client } = await setup(deployment);
+		// What the client gave its flags at launch stands for the app until an event names it.
+		client.screen("/checkout");
+		native.emit(fakeFrame(1_000, { meta: true, href: "/checkout" }));
+		await background(appState);
+		await vi.waitFor(() => expect(deployment.snapshots).toHaveLength(1));
+	});
+
+	it("records nothing of a session the matched group's sample leaves out, or a group no condition matches", async () => {
+		const sampledOut = grouped({ ...CHECKOUT, sampleRate: 0 });
+		const out = await setup(sampledOut);
+		out.client.screen("/checkout");
+		out.native.emit(fakeFrame(1_000, { meta: true, href: "/checkout" }));
+		await background(out.appState);
+		await out.client.flush();
+		expect(sampledOut.snapshots).toEqual([]);
+
+		const android = grouped({
+			...CHECKOUT,
+			conditions: {
+				...CHECKOUT.conditions,
+				properties: [{ key: "$os_name", type: "event", operator: "exact", value: "Android" }],
+			},
+		});
+		const other = await setup(android);
+		other.client.screen("/checkout");
+		other.native.emit(fakeFrame(1_000, { meta: true, href: "/checkout" }));
+		await background(other.appState);
+		await other.client.flush();
+		expect(android.snapshots).toEqual([]);
+	});
+
+	it("records on a group's event, as its conditions on the event and the person say", async () => {
+		const deployment = grouped({
+			id: "pro-buyers",
+			name: "Pro purchases by staff",
+			sampleRate: 1,
+			conditions: {
+				matchType: "all",
+				events: [
+					{
+						name: "purchase",
+						properties: [{ key: "plan", type: "event", operator: "exact", value: "pro" }],
+					},
+				],
+				properties: [
+					{ key: "email", type: "person", operator: "icontains", value: "@example.com" },
+				],
+			},
+		});
+		const { native, appState, client } = await setup(deployment);
+		native.emit(fakeFrame(1_000, { meta: true }));
+		client.capture("purchase", { plan: "pro" });
+		await background(appState);
+		await client.flush();
+		// Not yet anyone at example.com.
+		expect(deployment.snapshots).toEqual([]);
+		await client.identify("ada", { email: "ada@example.com" });
+		client.capture("purchase", { plan: "free" });
+		await background(appState);
+		await client.flush();
+		expect(deployment.snapshots).toEqual([]);
+		client.capture("purchase", { plan: "pro" });
+		await vi.waitFor(() => expect(deployment.snapshots).toHaveLength(1));
+	});
+
+	it("records where a group's linked flag is on", async () => {
+		const deployment = grouped({
+			id: "flagged",
+			name: "Beta testers",
+			sampleRate: 1,
+			conditions: { matchType: "all", flag: "beta" },
+		});
+		deployment.state.flags.beta = { value: true };
+		const { native, appState } = await setup(deployment);
+		native.emit(fakeFrame(1_000, { meta: true }));
+		await background(appState);
+		await vi.waitFor(() => expect(deployment.snapshots).toHaveLength(1));
+	});
+});
+
 describe("recorderOf", () => {
 	const scope = (module: unknown) => ({ expo: { modules: { PloventReplay: module } } });
 

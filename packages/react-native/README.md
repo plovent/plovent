@@ -149,7 +149,8 @@ time it was captured; `await plovent.ready()` says when it is read.
   records, and only once the person may be remembered, and sends what it
   records to `/s/` as PostHog's mobile SDKs send theirs. The project's
   sample rate, minimum duration, linked flag and event triggers apply, and
-  its URL triggers and blocklist match the screen's name. `replay` sets
+  its trigger groups from `@plovent/react-native-replay` 0.3.0; its URL
+  triggers, a group's URLs and its blocklist match the screen's name. `replay` sets
   what is masked (`maskAllTextInputs`, `maskAllImages`,
   `maskAllSandboxedViews`, each on unless false), `captureTouches` and
   `throttleDelayMs`; `replay: false` records nothing.

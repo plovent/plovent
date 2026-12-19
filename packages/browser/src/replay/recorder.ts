@@ -678,6 +678,7 @@ export class SessionRecorder implements Recorder {
 						(reason, payload) => this._reportStarted(reason, payload),
 						(tag, payload) => this._tryAddCustomEvent(tag, payload),
 						(triggerType) => this._onTriggerActivated(triggerType),
+						triggerGroups.pageProperties,
 					)
 				: new V1RecordingStrategy(
 						this._triggerHost,

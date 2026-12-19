@@ -52,8 +52,8 @@ The capture is PostHog's own, ported (MIT, (c) PostHog Inc.): posthog-ios
 Left out of the port: posthog-ios's GPU capture mode, its SwiftUI masking
 modifiers, posthog-android's Compose masking modifiers and Logcat capture,
 and the remote config, sampling, triggers, queue and upload around the
-capture, which `@plovent/react-native` does in JavaScript, as
-`@plovent/browser`'s replay does them.
+capture, which this package's JavaScript does, from `@plovent/browser`'s
+replay: trigger groups included, a group's URLs matching the screen's name.
 
 ## The module
 

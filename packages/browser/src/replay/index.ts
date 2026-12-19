@@ -46,13 +46,13 @@ import {
 import { type PartName, partsFor, RecorderParts, REQUIRED_PARTS } from "./parts.ts";
 import {
 	isReplayDebugEvent,
-	PERSON_PROPERTIES_KEY,
 	pendingBufferStorageKey,
 	REPLAY_DEBUG_PROPERTIES_INTERVAL_MS,
 	REQUIRED_REPLAY_PROPERTIES,
 	registerForSession,
 	SDK_DEBUG_RECORDING_SCRIPT_NOT_LOADED,
 	sessionProperties,
+	trackPersonProperties,
 } from "./session-props.ts";
 
 export type {
@@ -169,7 +169,7 @@ class SessionReplayController implements SessionReplayExtension {
 		this._disposables.push(
 			client.registerDynamicEventProperties((context) => this._eventProperties(client, context)),
 		);
-		this._trackPersonProperties(client as Partial<BrowserClient> & Client);
+		this._disposables.push(...trackPersonProperties(client as Partial<BrowserClient> & Client));
 		// Events flow only while capture is allowed, so the first one after consent starts recording,
 		// where the client cannot say when consent changes.
 		this._disposables.push(client.onEvent(() => this._startIfEnabled()));
@@ -398,45 +398,5 @@ class SessionReplayController implements SessionReplayExtension {
 			}
 		}
 		return properties;
-	}
-
-	/**
-	 * The person's properties, as the flags extension keeps them for flags, for
-	 * a trigger group's person conditions: those the client started with, and
-	 * what identifying sets since; a reset forgets them.
-	 */
-	private _trackPersonProperties(client: Partial<BrowserClient> & Client): void {
-		const merge = (
-			set?: Readonly<Record<string, unknown>>,
-			setOnce?: Readonly<Record<string, unknown>>,
-		) => {
-			const kept = client.kv.get<Record<string, unknown>>(PERSON_PROPERTIES_KEY) ?? {};
-			const once: Record<string, unknown> = {};
-			for (const [key, value] of Object.entries(setOnce ?? {})) {
-				if (!(key in kept)) {
-					once[key] = value;
-				}
-			}
-			client.kv.set(PERSON_PROPERTIES_KEY, { ...kept, ...once, ...set });
-		};
-		try {
-			if (Object.keys(client.initialPersonProperties).length > 0) {
-				merge(client.initialPersonProperties as Record<string, unknown>);
-			}
-			if (client.onIdentify) {
-				this._disposables.push(
-					client.onIdentify(({ set, setOnce }) => {
-						if (set || setOnce) {
-							merge(set as Record<string, unknown>, setOnce as Record<string, unknown>);
-						}
-					}),
-				);
-			}
-			if (client.onReset) {
-				this._disposables.push(client.onReset(() => client.kv.remove(PERSON_PROPERTIES_KEY)));
-			}
-		} catch (error) {
-			client.logger.warn("could not keep the person's properties for recording triggers", error);
-		}
 	}
 }

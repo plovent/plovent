@@ -12,7 +12,8 @@
  * from its own modules, ported from posthog-js (MIT, (c) PostHog Inc.):
  * remote config's `sessionRecording` (resolveReplayConfig), and its sample
  * rate, linked flag, event triggers, URL triggers and blocklist, matched
- * against the screen's name, and minimum duration (V1RecordingStrategy).
+ * against the screen's name, and minimum duration (V1RecordingStrategy), or
+ * version 2's trigger groups, each with its own (V2TriggerGroupStrategy).
  * Sending is its `SnapshotSender`, retries and quota pauses included.
  *
  * Differences from posthog-react-native with its replay plugin, which
@@ -20,11 +21,15 @@
  * - Nothing is recorded until the person may be remembered: a launch
  *   counted before their yes (`consent`'s "launch" mode) records nothing,
  *   and a no stops it and drops what it held, unsent.
- * - Version 2 remote config, trigger groups, records nothing yet, as a
- *   browser that could not load them records nothing; the deployment's
- *   version 1 settings are what a mobile project uses.
  * - A screen name counts for URL triggers and the blocklist, where
  *   posthog-ios matches no URL triggers.
+ * - A trigger group's condition on a property of the app or device
+ *   (`$os_name`, `$app_version` and the rest) that a screen's match, or an
+ *   event without it, can't answer is answered by the app's own, as the
+ *   browser's are by the page's; posthog-react-native matches a screen
+ *   against the group's conditions with no event properties, so such a
+ *   condition never holds there. Its person conditions read the person's
+ *   properties as flags evaluate with them, the app's included, as there.
  */
 
 import {
@@ -40,6 +45,8 @@ import {
 	type FeatureFlags,
 	type FlagVariants,
 	LinkedFlagMatching,
+	PERSON_PROPERTIES_KEY,
+	type RecordingStrategy,
 	type RemoteConfigResult,
 	type ReplayConfig,
 	registerForSession,
@@ -53,9 +60,11 @@ import {
 	sessionProperties,
 	type TriggerHost,
 	type TriggerType,
+	trackPersonProperties,
 	URL_TRIGGER_ACTIVATED_SESSION,
 	URLTriggerMatching,
 	V1RecordingStrategy,
+	V2TriggerGroupStrategy,
 } from "./core.ts";
 
 /** The native module's protocol this client speaks: a module that says another is left alone. */
@@ -146,6 +155,37 @@ const TOUCH_INTERVAL_MS = 1000;
 
 const FEATURE_FLAGS = "featureFlags" as ExtensionToken<FeatureFlags>;
 
+/**
+ * What `@plovent/react-native` names every event with of the app and device
+ * (its app.ts), which a trigger group's condition may ask of a screen.
+ */
+const APP_PROPERTIES = [
+	"$app_build",
+	"$app_name",
+	"$app_namespace",
+	"$app_version",
+	"$device_manufacturer",
+	"$device_name",
+	"$device_type",
+	"$is_emulator",
+	"$locale",
+	"$os_name",
+	"$os_version",
+	"$screen_height",
+	"$screen_width",
+	"$timezone",
+] as const;
+
+/** Of those, what it gives its flags as the person's (its client.ts, as posthog-react-native). */
+const FLAG_APP_PROPERTIES = [
+	"$app_version",
+	"$app_build",
+	"$app_namespace",
+	"$os_name",
+	"$os_version",
+	"$device_type",
+] as const;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -176,7 +216,7 @@ export class DeviceReplay implements Extension {
 	private _sender: SnapshotSender | undefined;
 	private _config: ReplayConfig | false | undefined;
 	private _strategyConfig: ReplayConfig | undefined;
-	private _strategy: V1RecordingStrategy | undefined;
+	private _strategy: RecordingStrategy | undefined;
 	private _host: TriggerHost | undefined;
 	private _url: URLTriggerMatching | undefined;
 	private _event: EventTriggerMatching | undefined;
@@ -188,7 +228,8 @@ export class DeviceReplay implements Extension {
 	private _awaitingMeta = false;
 	private _stoppedByApp = false;
 	private _disposed = false;
-	private _warnedTriggerGroups = false;
+	/** What the app named its last event with, of its own (APP_PROPERTIES). */
+	private _appProperties: Record<string, unknown> = {};
 	private _lastTouch = 0;
 	private _flushTimer: ReturnType<typeof setTimeout> | undefined;
 	private _buffer: Buffer | undefined;
@@ -230,7 +271,7 @@ export class DeviceReplay implements Extension {
 				registerForSession(client.kv, this._sessionId, properties),
 			currentUrl: () => this._gates.screenName(),
 			onFeatureFlags: (callback) => this._onFeatureFlags(callback),
-			personProperties: () => undefined,
+			personProperties: () => this._personProperties(client),
 			logger: client.logger,
 		};
 		this._host = host;
@@ -243,8 +284,14 @@ export class DeviceReplay implements Extension {
 		);
 		this._disposables.push({ dispose: () => subscription.remove() });
 		this._disposables.push(client.onRemoteConfig((result) => this._onRemoteConfig(result)));
+		this._disposables.push(...trackPersonProperties(client));
 		// An event can start a session, or follow consent the client did not announce.
-		this._disposables.push(client.onEvent(() => this.refresh()));
+		this._disposables.push(
+			client.onEvent((event) => {
+				this._rememberAppProperties(event.properties);
+				this.refresh();
+			}),
+		);
 		if (client.onConsentChange) {
 			this._disposables.push(client.onConsentChange(() => this.refresh()));
 		}
@@ -332,16 +379,6 @@ export class DeviceReplay implements Extension {
 			this._stopNative();
 			return;
 		}
-		if (config.version === 2 && config.triggerGroups.length > 0) {
-			if (!this._warnedTriggerGroups) {
-				this._warnedTriggerGroups = true;
-				client.logger.warn(
-					"not recording: the project's recording settings use trigger groups, which this client does not follow yet",
-				);
-			}
-			this._stopNative();
-			return;
-		}
 		const session = this._currentSession(client);
 		if (
 			!this._strategy ||
@@ -397,19 +434,31 @@ export class DeviceReplay implements Extension {
 		this._strategyConfig = config;
 		this._strategy?.stop();
 		this._eventHook?.dispose();
-		const strategy = new V1RecordingStrategy(
-			this._host as TriggerHost,
-			this._url as URLTriggerMatching,
-			this._event as EventTriggerMatching,
-			this._linkedFlag as LinkedFlagMatching,
-			(reason, payload) => this._reportStarted(reason, payload),
-			() => {
-				this._flush();
-				this.refresh();
-			},
-			() => this._strategyConfig,
-			() => this._variantKeys(),
-		);
+		const activated = () => {
+			this._flush();
+			this.refresh();
+		};
+		const strategy: RecordingStrategy =
+			config.version === 2 && config.triggerGroups.length > 0
+				? new V2TriggerGroupStrategy(
+						this._host as TriggerHost,
+						this._url as URLTriggerMatching,
+						(reason, payload) => this._reportStarted(reason, payload),
+						// A phone's recording has no custom records: the decision goes to the debug log.
+						(tag, payload) => client.logger.info(`recording: ${tag}`, payload),
+						activated,
+						() => this._ownProperties(client),
+					)
+				: new V1RecordingStrategy(
+						this._host as TriggerHost,
+						this._url as URLTriggerMatching,
+						this._event as EventTriggerMatching,
+						this._linkedFlag as LinkedFlagMatching,
+						(reason, payload) => this._reportStarted(reason, payload),
+						activated,
+						() => this._strategyConfig,
+						() => this._variantKeys(),
+					);
 		this._strategy = strategy;
 		strategy.onRemoteConfig(config);
 		this._eventHook = strategy.setupEventTriggerListeners(
@@ -662,6 +711,39 @@ export class DeviceReplay implements Extension {
 		if (!client) return;
 		registerForSession(client.kv, this._sessionId, { [SESSION_RECORDING_START_REASON]: reason });
 		client.logger.info(`recording: ${reason.replace(/_/gu, " ")}`, payload);
+	}
+
+	private _rememberAppProperties(properties: DeepReadonly<Record<string, unknown>>): void {
+		const kept: Record<string, unknown> = {};
+		for (const key of APP_PROPERTIES) {
+			const value = properties[key];
+			if (value !== undefined && value !== null) kept[key] = value;
+		}
+		if (Object.keys(kept).length > 0) this._appProperties = kept;
+	}
+
+	/**
+	 * What the app names its events with of its own: from its last event, and
+	 * before one, what the client gave its flags at launch.
+	 */
+	private _ownProperties(client: Client): Record<string, unknown> {
+		return {
+			...(client.initialPersonProperties as Record<string, unknown>),
+			...this._appProperties,
+		};
+	}
+
+	/**
+	 * The person's properties as flags evaluate with them: the app's that
+	 * `@plovent/react-native` gives its flags, under what the app set.
+	 */
+	private _personProperties(client: Client): Record<string, unknown> {
+		const own = this._ownProperties(client);
+		const app: Record<string, unknown> = {};
+		for (const key of FLAG_APP_PROPERTIES) {
+			if (own[key] !== undefined) app[key] = own[key];
+		}
+		return { ...app, ...client.kv.get<Record<string, unknown>>(PERSON_PROPERTIES_KEY) };
 	}
 
 	private _onFeatureFlags(callback: (variants: FlagVariants) => void): () => void {

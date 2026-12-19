@@ -1,7 +1,7 @@
 /*
  * What the recorder (recorder.ts) takes from `@plovent/browser`'s session
  * replay, from that package's source: its reading of remote config, its
- * sampling, triggers and strategy, and its sending to `/s/`, ported from
+ * sampling, triggers, trigger groups and strategies, and its sending to `/s/`, ported from
  * posthog-js (MIT, (c) PostHog Inc.). The build bundles this module and those
  * parts into one file (scripts/build.mjs), so the package installs nothing of
  * `@plovent/browser`, and the client it runs in (`@plovent/react-native`)
@@ -26,15 +26,22 @@ export {
 	encodeSamplingDecision,
 } from "@plovent/browser/src/replay/sampling.ts";
 export {
+	PERSON_PROPERTIES_KEY,
 	registerForSession,
 	SESSION_RECORDING_START_REASON,
 	sessionProperties,
+	trackPersonProperties,
 } from "@plovent/browser/src/replay/session-props.ts";
 export {
+	type RecordingStrategy,
 	SAMPLE_RATE_KEY,
 	SAMPLED_KEY,
 	V1RecordingStrategy,
 } from "@plovent/browser/src/replay/strategies.ts";
+export {
+	type OwnProperties,
+	V2TriggerGroupStrategy,
+} from "@plovent/browser/src/replay/trigger-group-strategy.ts";
 export {
 	EVENT_TRIGGER_ACTIVATED_SESSION,
 	EventTriggerMatching,

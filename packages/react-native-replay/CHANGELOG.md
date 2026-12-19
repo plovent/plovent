@@ -1,5 +1,18 @@
 # @plovent/react-native-replay
 
+## 0.3.0
+
+- **Trigger groups.** A project whose recording settings use trigger groups (remote config's
+  version 2) records as its groups say, where 0.2.0 recorded nothing of it: each group's events,
+  screens (its URLs, matched against the screen's name), linked flag, property conditions, sample
+  rate and minimum duration, as `@plovent/browser` follows them on a page and posthog-react-native
+  5.5.0 on a phone. A group's condition on the app or device (`$os_name`, `$app_version` and the
+  rest) that a screen's match, or an event without it, can't answer is answered by the app's own;
+  posthog-react-native matches a screen with no event properties, so there such a condition never
+  holds. Its person conditions read the person's properties as flags evaluate with them. The
+  recorder's JavaScript is 9.6 KB minified larger for it (28.2 to 37.8 KB with esbuild, 9.0 to
+  11.2 KB gzipped).
+
 ## 0.2.0
 
 - **The recorder's JavaScript is here,** where it was in `@plovent/react-native`: what decides when

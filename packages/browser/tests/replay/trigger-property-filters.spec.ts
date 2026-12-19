@@ -13,8 +13,16 @@
  */
 
 import { propertyComparisons } from "../../src/errors/property-matching.ts";
-import { matchTriggerPropertyFilters } from "../../src/replay/trigger-groups.ts";
+import {
+	matchTriggerPropertyFilters as matchWithOwnProperties,
+	pageProperties,
+} from "../../src/replay/trigger-groups.ts";
 import { globals } from "../../src/web/globals.ts";
+
+/** As the page's recorder matches: what an event lacks of the browser, the page's. */
+const matchTriggerPropertyFilters = (
+	...[filters, eventProperties, personProperties]: Parameters<typeof matchWithOwnProperties>
+) => matchWithOwnProperties(filters, eventProperties, personProperties, pageProperties);
 
 const CHROME_MAC =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";

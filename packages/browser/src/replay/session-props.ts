@@ -17,7 +17,8 @@
  * imports rrweb: the replay entry reads them before the recorder loads.
  */
 
-import type { KeyValueStore } from "../common/index.ts";
+import type { BrowserClient } from "../browser-client.ts";
+import type { Client, Disposable, KeyValueStore } from "../common/index.ts";
 
 /**
  * Where a held recording waits in the tab's sessionStorage for the tab's next
@@ -35,6 +36,48 @@ export const SESSION_PROPS_KEY = "session_props";
  * started with, and what identifying set since.
  */
 export const PERSON_PROPERTIES_KEY = "person_properties";
+
+/**
+ * Keeps the person's properties, as the flags extension keeps them for flags,
+ * for a trigger group's person conditions: those the client started with, and
+ * what identifying sets since; a reset forgets them. What it returns stops it.
+ */
+export function trackPersonProperties(client: Partial<BrowserClient> & Client): Disposable[] {
+	const disposables: Disposable[] = [];
+	const merge = (
+		set?: Readonly<Record<string, unknown>>,
+		setOnce?: Readonly<Record<string, unknown>>,
+	) => {
+		const kept = client.kv.get<Record<string, unknown>>(PERSON_PROPERTIES_KEY) ?? {};
+		const once: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(setOnce ?? {})) {
+			if (!(key in kept)) {
+				once[key] = value;
+			}
+		}
+		client.kv.set(PERSON_PROPERTIES_KEY, { ...kept, ...once, ...set });
+	};
+	try {
+		if (Object.keys(client.initialPersonProperties).length > 0) {
+			merge(client.initialPersonProperties as Record<string, unknown>);
+		}
+		if (client.onIdentify) {
+			disposables.push(
+				client.onIdentify(({ set, setOnce }) => {
+					if (set || setOnce) {
+						merge(set as Record<string, unknown>, setOnce as Record<string, unknown>);
+					}
+				}),
+			);
+		}
+		if (client.onReset) {
+			disposables.push(client.onReset(() => client.kv.remove(PERSON_PROPERTIES_KEY)));
+		}
+	} catch (error) {
+		client.logger.warn("could not keep the person's properties for recording triggers", error);
+	}
+	return disposables;
+}
 
 /** Why this session's recording started: every event carries it. */
 export const SESSION_RECORDING_START_REASON = "$session_recording_start_reason";

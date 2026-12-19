@@ -26,12 +26,18 @@ import {
 } from "../../src/replay/triggers.ts";
 import type { TriggerGroup as SessionRecordingTriggerGroup } from "../../src/replay/triggers.ts";
 import {
-	matchTriggerPropertyFilters,
+	matchTriggerPropertyFilters as matchWithOwnProperties,
+	pageProperties,
 	type RecordingTriggersStatusV2,
 	TriggerGroupMatching,
 	triggerGroupsMatchSessionRecordingStatus,
 } from "../../src/replay/trigger-groups.ts";
 import { createMockPostHog } from "./trigger-support.ts";
+
+/** As the page's recorder matches: what an event lacks of the browser, the page's. */
+const matchTriggerPropertyFilters = (
+	...[filters, eventProperties, personProperties]: Parameters<typeof matchWithOwnProperties>
+) => matchWithOwnProperties(filters, eventProperties, personProperties, pageProperties);
 
 const fakePostHog = createMockPostHog({
 	register_for_session: () => {},
