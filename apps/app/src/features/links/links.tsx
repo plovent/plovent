@@ -14,13 +14,20 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { ClipboardText } from "@cloudflare/kumo/components/clipboard-text";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Link } from "@cloudflare/kumo/components/link";
+import { Select } from "@cloudflare/kumo/components/select";
 import { Switch } from "@cloudflare/kumo/components/switch";
 import { Table } from "@cloudflare/kumo/components/table";
 import { PlusIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import {
+	useMutation,
+	useQuery,
+	useQueryClient,
+	useSuspenseInfiniteQuery,
+	useSuspenseQuery,
+} from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 
 import { Breaks, FieldWidth, OneLine, OnPhoneAcross } from "../../components/bits.tsx";
 import { Card, Figures, Mono } from "../../components/cards.tsx";
@@ -43,12 +50,13 @@ import {
 import { formatCount, notesOn } from "../../lib/format.ts";
 import { answer, eventNames, links as linksQuery, notes, settings } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
-import { formatCredit, MODELS } from "../attribution/question.ts";
+import { formatCredit, type Model, MODEL_ORDER, MODELS } from "../attribution/question.ts";
 import { Approval } from "../errors/issue-actions.tsx";
 import { percentChange } from "../search/search.ts";
 import {
 	clicksByKey,
 	clicksQuestion,
+	COUNTED_AT_MOST,
 	creditByKey,
 	creditQuestion,
 	type Draft,
@@ -80,6 +88,9 @@ export function Links() {
 	// The link being made (`new`) or changed, by its id; none while the list alone shows.
 	const [editing, setEditing] = useState<LinkObject | "new" | null>(null);
 	const writes = mayChange("link:write");
+	const [typed, setTyped] = useState("");
+	// Asked once typing pauses; the list asked before stays in sight while the next is read.
+	const searched = useDeferredValue(useSettled(typed.trim()));
 	return (
 		<>
 			<PageHeader
@@ -111,9 +122,19 @@ export function Links() {
 				<Card
 					title="Links"
 					wide
+					stale={searched !== typed.trim()}
 					aside={
 						<Row gap="m" alignItems="center" flexWrap>
-							<Row gap="xs" alignItems="center">
+							<Input
+								aria-label="Search the links"
+								placeholder="Search"
+								size="sm"
+								className="w-48"
+								maxLength={200}
+								value={typed}
+								onChange={(event) => setTyped(event.target.value)}
+							/>
+							<Row gap="xs" alignItems="center" flexWrap>
 								<Text variant="small" tone="muted" wrap="nowrap">
 									Credit conversions of
 								</Text>
@@ -123,6 +144,13 @@ export function Links() {
 										onGoal={(goal) => set({ goal: goal ?? undefined })}
 									/>
 								</Asked>
+								{search.goal !== undefined && (
+									<ModelPicker
+										goal={search.goal}
+										model={search.model}
+										onModel={(model) => set({ model })}
+									/>
+								)}
 							</Row>
 							<Switch
 								label="Show archived"
@@ -135,7 +163,9 @@ export function Links() {
 					<Asked fallback={<Placeholder height="list" />}>
 						<LinkTable
 							goal={search.goal ?? null}
+							model={search.model}
 							archived={search.archived === true}
+							search={searched}
 							onEdit={writes ? setEditing : undefined}
 							onOpen={(key) => set({ link: key })}
 						/>
@@ -176,17 +206,80 @@ function GoalPicker({
 	);
 }
 
+/**
+ * The model credit is read under: the project's own until another is picked,
+ * which the answer already holds, so a pick is never a new question.
+ */
+function ModelPicker({
+	goal,
+	model,
+	onModel,
+}: {
+	goal: string;
+	model: Model | undefined;
+	onModel: (model: Model | undefined) => void;
+}) {
+	const project = useProject();
+	const { from } = useRange();
+	// The table's own question, so the project's model is known without asking again.
+	const { data } = useQuery({
+		...answer(project.id, creditQuestion(goal, from)),
+		throwOnError: false,
+	});
+	const own = data?.results?.order_by.model;
+	const items = MODEL_ORDER.map((value) => ({
+		value,
+		label: value === own ? `${MODELS[value].label} (the project's)` : MODELS[value].label,
+	}));
+	return (
+		<Select
+			aria-label="Credited by"
+			size="sm"
+			value={model ?? own ?? null}
+			placeholder="Model"
+			onValueChange={(next) => {
+				if (typeof next !== "string" || !(next in MODELS)) return;
+				onModel(next === own ? undefined : (next as Model));
+			}}
+			items={items}
+		>
+			{items.map((item) => (
+				<Select.Option key={item.value} value={item.value}>
+					{item.label}
+				</Select.Option>
+			))}
+		</Select>
+	);
+}
+
+/** What is typed, once it has stopped changing for a moment: a search asked once, not at each key. */
+function useSettled(value: string, wait = 250): string {
+	const [settled, setSettled] = useState(value);
+	useEffect(() => {
+		if (value === settled) return;
+		const timer = setTimeout(() => setSettled(value), value === "" ? 0 : wait);
+		return () => clearTimeout(timer);
+	}, [value, settled, wait]);
+	return settled;
+}
+
 /** A destination without its scheme: what a row has room for, the whole address on hover. */
 const shortened = (url: string) => url.replace(/^https:\/\//u, "").replace(/\/$/u, "");
 
 function LinkTable({
 	goal,
+	model: asked,
 	archived,
+	search,
 	onEdit,
 	onOpen,
 }: {
 	goal: string | null;
+	/** The model credit is read under; the project's own where none is named. */
+	model: Model | undefined;
 	archived: boolean;
+	/** Text the key, the destination or the note holds; none for every link. */
+	search: string;
 	/** Opens a link's form; absent where the person may not change links. */
 	onEdit: ((link: LinkObject) => void) | undefined;
 	/** Opens a link's clicks in each period of the range, by its key. */
@@ -195,30 +288,40 @@ function LinkTable({
 	const project = useProject();
 	const queryClient = useQueryClient();
 	const { from, long } = useRange();
-	const { data } = useSuspenseQuery(linksQuery(project.id, archived));
+	const listed = useSuspenseInfiniteQuery(linksQuery(project.id, archived, search));
+	// A deployment that keeps no links answers the first page with none.
+	const kept = listed.data.pages[0] !== null;
+	const links = listed.data.pages.flatMap((page) => page?.links ?? []);
 	// The counts beside the list, never in its way: a link is listed whether or not they answer.
 	const clicked = useQuery({
 		...answer(project.id, clicksQuestion(from)),
-		enabled: data !== null && data.links.length > 0,
+		enabled: links.length > 0,
 		throwOnError: false,
 	});
 	const credited = useQuery({
 		...answer(project.id, creditQuestion(goal ?? "", from)),
-		enabled: goal !== null && data !== null && data.links.length > 0,
+		enabled: goal !== null && links.length > 0,
 		throwOnError: false,
 	});
 	const archive = useMutation({
 		mutationFn: (link: LinkObject) => changeLink(project.id, link.id, { archived: !link.archived }),
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["links", project.id] }),
 	});
-	if (!data)
+	if (!kept)
 		return (
 			<Nothing
 				title="Links are not set up"
 				description="This deployment binds no LIBRARY object, so it keeps no links."
 			/>
 		);
-	if (data.links.length === 0)
+	if (links.length === 0 && search !== "")
+		return (
+			<Nothing
+				title="No links found"
+				description={`No ${archived ? "" : "unarchived "}link's key, destination or note holds “${search}”.`}
+			/>
+		);
+	if (links.length === 0)
 		return (
 			<Nothing
 				title={archived ? "No links" : "No links yet"}
@@ -226,8 +329,11 @@ function LinkTable({
 			/>
 		);
 	const clicks = clicked.data ? clicksByKey(clicked.data) : null;
-	const credit = goal !== null && credited.data ? creditByKey(credited.data) : null;
-	const model = credit ? MODELS[credit.model as keyof typeof MODELS]?.label : undefined;
+	const credit = goal !== null && credited.data ? creditByKey(credited.data, asked) : null;
+	const model = credit ? MODELS[credit.model].label : undefined;
+	// A link missing from an answer this full may have been left out: unknown, not none.
+	const clicksCut = clicks !== null && clicks.size >= COUNTED_AT_MOST;
+	const creditCut = credit !== null && credit.credit.size >= COUNTED_AT_MOST;
 	/** A link's buttons: in their own column, or under its name on a phone. */
 	const actions = (link: LinkObject, edit: (link: LinkObject) => void) => (
 		<>
@@ -272,7 +378,7 @@ function LinkTable({
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{data.links.map((link) => (
+						{links.map((link) => (
 							<Table.Row key={link.id}>
 								{/* Wide enough for a key and a line of its note, whatever the address beside it takes. */}
 								<Table.Cell className="min-w-44 max-sm:min-w-0 max-sm:max-w-0 max-sm:w-full">
@@ -294,7 +400,11 @@ function LinkTable({
 										{/* On a phone, its address and actions here, their columns hidden, so its clicks stay in sight. */}
 										<OnPhoneAcross>
 											<Stack gap="2xs" minWidth="0">
-												<ClipboardText text={link.short_urls[0] ?? ""} />
+												<ClipboardText
+													size="sm"
+													className="w-full"
+													text={link.short_urls[0] ?? ""}
+												/>
 												{onEdit && <Row gap="2xs">{actions(link, onEdit)}</Row>}
 											</Stack>
 										</OnPhoneAcross>
@@ -308,15 +418,23 @@ function LinkTable({
 									<ClipboardText text={link.short_urls[0] ?? ""} />
 								</Table.Cell>
 								<Table.Cell className="text-end tabular-nums">
-									{clicks ? formatCount(clicks.get(link.key) ?? 0) : <Text tone="muted">–</Text>}
+									<Counted
+										value={clicks?.get(link.key)}
+										answered={clicks !== null}
+										cut={clicksCut}
+										format={formatCount}
+										left="Not among the 1,000 most clicked links"
+									/>
 								</Table.Cell>
 								{goal !== null && (
 									<Table.Cell className="text-end tabular-nums">
-										{credit ? (
-											formatCredit(credit.credit.get(link.key) ?? 0)
-										) : (
-											<Text tone="muted">–</Text>
-										)}
+										<Counted
+											value={credit?.credit.get(link.key)}
+											answered={credit !== null}
+											cut={creditCut}
+											format={formatCredit}
+											left="Not among the 1,000 most credited links"
+										/>
 									</Table.Cell>
 								)}
 								{onEdit && (
@@ -331,14 +449,56 @@ function LinkTable({
 					</Table.Body>
 				</Table>
 			</ScrollX>
+			{listed.hasNextPage && (
+				<Row gap="s" alignItems="center" flexWrap>
+					<Button
+						size="sm"
+						variant="secondary"
+						loading={listed.isFetchingNextPage}
+						onClick={() => void listed.fetchNextPage()}
+					>
+						Show older links
+					</Button>
+					<Text variant="small" tone="muted">
+						The newest {formatCount(links.length)} shown.
+					</Text>
+				</Row>
+			)}
+			{listed.isFetchNextPageError && (
+				<Banner variant="error" title="Older links not read" description={listed.error?.message} />
+			)}
 			<Text variant="small" tone="muted" wrap="pretty">
-				{data.more ? "The newest 1,000 links. " : ""}
 				Clicks leave out bots, link previews and prefetches. Credit goes to the visits a link sent,
 				so a link to a page that isn't measured has clicks and no credit.{" "}
 				<Link href={DOCS}>How links are counted</Link>
 			</Text>
 		</Stack>
 	);
+}
+
+/** A link's count in a column: a dash until answered, or where the answer may have left it out. */
+function Counted({
+	value,
+	answered,
+	cut,
+	format,
+	left,
+}: {
+	value: number | undefined;
+	answered: boolean;
+	cut: boolean;
+	format: (n: number) => string;
+	/** Why a link the answer left out has no count. */
+	left: string;
+}) {
+	if (!answered) return <Text tone="muted">–</Text>;
+	if (value === undefined && cut)
+		return (
+			<OneLine title={left}>
+				<Text tone="muted">–</Text>
+			</OneLine>
+		);
+	return <>{format(value ?? 0)}</>;
 }
 
 /** A link made, or one changed: its key is set once and never changed. */
@@ -508,12 +668,38 @@ function LinksSettings() {
 							{wanted === null && kept.site_path !== null ? "Stop listing it" : "Save"}
 						</Button>
 					</Row>
+					{kept.former_site_paths.length > 0 && (
+						<Stack gap="2xs">
+							<Text variant="small" tone="muted" wrap="pretty">
+								Former paths, still answered so that links already shared under them keep working.
+								Remove one once none of those links is out.
+							</Text>
+							{kept.former_site_paths.map((former) => (
+								<Row key={former} gap="s" alignItems="center">
+									<Mono>{former}</Mono>
+									<Button
+										size="sm"
+										variant="ghost"
+										aria-label={`Remove ${former}`}
+										disabled={change.isPending}
+										onClick={() =>
+											change.mutate({
+												former_site_paths: kept.former_site_paths.filter((one) => one !== former),
+											})
+										}
+									>
+										Remove
+									</Button>
+								</Row>
+							))}
+						</Stack>
+					)}
 					{option && (
 						<Stack gap="2xs">
 							<Text variant="small" tone="muted" wrap="pretty">
 								In the site's Plovent options, under <Mono>server</Mono>
 								{kept.former_site_paths.length > 0
-									? ". The former paths keep links already shared working: leave them in for as long as those links are out."
+									? ", the former paths among them: change it there each time a path is added or removed here."
 									: "."}
 							</Text>
 							<ClipboardText text={option} />

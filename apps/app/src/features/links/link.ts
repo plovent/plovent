@@ -10,6 +10,7 @@ import * as v from "valibot";
 
 import type { AnswerTo, LinkEdit, LinkInput, LinkObject, Question } from "../../lib/api.ts";
 import type { Interval } from "../../lib/format.ts";
+import { type Model, MODEL_ORDER } from "../attribution/question.ts";
 
 /** The search the Links page keeps. What doesn't parse is dropped, so a shared link always opens. */
 export const LinksSearch = v.object({
@@ -19,6 +20,8 @@ export const LinksSearch = v.object({
 	archived: v.fallback(v.optional(v.literal(true)), undefined),
 	/** The link whose clicks over the range are open, by its key. */
 	link: v.fallback(v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))), undefined),
+	/** The model credit is read under; the project's own where none is named. */
+	model: v.fallback(v.optional(v.picklist(MODEL_ORDER)), undefined),
 });
 export type LinksSearch = v.InferOutput<typeof LinksSearch>;
 
@@ -144,8 +147,15 @@ export const clicksQuestion = (from: string): Question<"trend"> => ({
 	interval: "total",
 	series: [{ event: "$link_click", math: "total" }],
 	breakdowns: [{ type: "event", property: "$link_key" }],
-	breakdown_limit: 1000,
+	breakdown_limit: COUNTED_AT_MOST,
 });
+
+/**
+ * The most links the clicks and credit questions answer for, the most clicked
+ * or credited first: a link missing from an answer this full may have been
+ * left out rather than have none.
+ */
+export const COUNTED_AT_MOST = 1000;
 
 /** The question whose answer is one link's clicks in each period of the range, and of the range before. */
 export const linkClicksQuestion = (
@@ -178,17 +188,24 @@ export const creditQuestion = (goal: string, from: string): Question<"attributio
 	conversion_goal: { event: goal },
 	breakdown: "link",
 	exclude_unattributed: true,
-	limit: 1000,
+	limit: COUNTED_AT_MOST,
 });
 
-/** Each link's credit under the model the answer is ordered by, the project's own, by key. */
-export function creditByKey(answer: AnswerTo<Question<"attribution">>): {
-	model: string;
+/**
+ * Each link's credit, by key, under the model asked for, else the one the
+ * answer is ordered by: the project's own. Every model's credit is in each
+ * row, so another model is read from the same answer, never asked again.
+ */
+export function creditByKey(
+	answer: AnswerTo<Question<"attribution">>,
+	asked?: Model,
+): {
+	model: Model;
 	credit: Map<string, number>;
 } | null {
 	const results = answer.results;
 	if (!results) return null;
-	const model = results.order_by.model;
+	const model = asked ?? results.order_by.model;
 	const credit = new Map<string, number>();
 	for (const row of results.rows) {
 		if (row.breakdown_value !== null) credit.set(row.breakdown_value, row[model].conversions);

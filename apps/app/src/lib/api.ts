@@ -333,13 +333,22 @@ export const LINKS_AT_ONCE = 1000;
  * asked (API.md §5.71): the first thousand, `more` saying there are others.
  * Null where the deployment keeps none (no library object).
  */
-export async function listLinks(project: string, archived: boolean, signal?: AbortSignal) {
+export async function listLinks(
+	project: string,
+	archived: boolean,
+	search: string,
+	cursor: string | undefined,
+	signal?: AbortSignal,
+) {
+	const asked = new URLSearchParams({ limit: String(LINKS_AT_ONCE) });
+	if (archived) asked.set("archived", "true");
+	if (search !== "") asked.set("search", search);
+	if (cursor !== undefined) asked.set("cursor", cursor);
 	try {
-		const page = await call<{ links: LinkObject[]; next_cursor: string | null }>(
-			`/links?limit=${LINKS_AT_ONCE}${archived ? "&archived=true" : ""}`,
-			{ project, signal },
-		);
-		return { links: page.links, more: page.next_cursor !== null };
+		return await call<{ links: LinkObject[]; next_cursor: string | null }>(`/links?${asked}`, {
+			project,
+			signal,
+		});
 	} catch (error) {
 		if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null;
 		throw error;

@@ -174,6 +174,20 @@ describe("what the list asks", () => {
 				meta: {},
 			} as never),
 		).toEqual({ model: "linear", credit: new Map([["spring", 2.5]]) });
+		// Another model, read from the same answer.
+		expect(
+			creditByKey(
+				{
+					kind: "attribution",
+					results: {
+						order_by: { model: "linear", field: "conversions" },
+						rows: [row("spring", 2.5)],
+					},
+					meta: {},
+				} as never,
+				"last_touch",
+			),
+		).toEqual({ model: "last_touch", credit: new Map([["spring", 99]]) });
 		expect(creditByKey({ kind: "attribution", results: null, meta: {} } as never)).toBeNull();
 	});
 });

@@ -18891,13 +18891,19 @@ its clicks over the range (one `trend` of `$link_click` by `$link_key`);
 its name opens its clicks in each period of the range against the range
 before (a `trend` of `$link_click` with `$link_key` exact, `compare: true`),
 kept in the page's address as `link`; and, once a conversion event is picked, the conversions credited to the visits
-it sent (`attribution` by `link`, under the project's own model); archived
-links where asked. A person holding `link:write` makes a link (the address
+it sent (`attribution` by `link`, under the project's own model or another
+picked, kept as `model` and read from the same answer, which holds every
+model's credit); archived links where asked. The list is searched by the
+API's `search` and read a page of 1,000 at a time by its cursor, the newest
+first; a link missing from a clicks or credit answer as full as the
+question allows (1,000 links) is shown as unknown rather than as none.
+A person holding `link:write` makes a link (the address
 it will land on shown as they type), changes its destination, tags or note,
 and archives it or brings it back; the key is shown and never editable. With
 full access the page also sets `links.site_path`, showing the `links` option
-the site's config takes with every former path in it, and keeps
-`links.agent_hosts` beside the project's own hosts. The app's calls are
+the site's config takes with every former path in it, lets a former path go
+once none of the links shared under it is out (`former_site_paths`), and
+keeps `links.agent_hosts` beside the project's own hosts. The app's calls are
 `GET /v0/links`, `POST /v0/links` (`key`, `url`, the five tags, `note`),
 `PATCH /v0/links/{id}` (the same but `key`, and `archived`), and `links`
 among the fields of its settings change (`packages/api/src/app-calls.ts`).

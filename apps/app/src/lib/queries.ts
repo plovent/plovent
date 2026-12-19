@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import {
 	agentsConnected,
@@ -497,10 +497,13 @@ export const errorSpikes = (project: string) =>
 	});
 
 /** The project's campaign links (API.md §5.71), archived ones among them where asked. */
-export const links = (project: string, archived: boolean) =>
-	queryOptions({
-		queryKey: ["links", project, archived],
-		queryFn: ({ signal }) => listLinks(project, archived, signal),
+export const links = (project: string, archived: boolean, search: string) =>
+	infiniteQueryOptions({
+		queryKey: ["links", project, archived, search],
+		queryFn: ({ pageParam, signal }) => listLinks(project, archived, search, pageParam, signal),
+		initialPageParam: undefined as string | undefined,
+		// None after a page with no cursor, or where the deployment keeps no links.
+		getNextPageParam: (last) => last?.next_cursor ?? undefined,
 		staleTime: 60_000,
 	});
 

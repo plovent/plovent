@@ -1,11 +1,13 @@
 /**
  * The Links page, in the app's router, against a stand-in of the API: each
  * link with its address and its clicks over the range, and one link's clicks
- * in each period of it, opened from its name; credit asked only
- * once a goal is picked; a link made, changed and archived with what the
- * API takes and nothing more; a change that waits for approval said; the
- * settings' path and hosts; and no entry in the sidebar where the
- * deployment keeps no links.
+ * in each period of it, opened from its name; the list searched, and read
+ * past its first page; credit asked only once a goal is picked, and read
+ * under another model from the same answer; a count an answer may have left
+ * out shown as unknown; a link made, changed and archived with what the API
+ * takes and nothing more; a change that waits for approval said; the
+ * settings' path, former paths and hosts; and no entry in the sidebar where
+ * the deployment keeps no links.
  */
 
 import { afterEach, expect, test, vi } from "vitest";
@@ -45,7 +47,16 @@ const SETTINGS = {
 };
 
 /** The stand-in, holding the links and settings a test starts from and what it changes of them. */
-function api(start: { links?: object[]; change?: (sent: Sent) => Response | undefined } = {}) {
+function api(
+	start: {
+		links?: object[];
+		/** The most links a page of the list holds; the API's 1,000 unless a test says. */
+		page?: number;
+		/** A clicks answer as full as the question allows, without `summer`. */
+		clicksFull?: boolean;
+		change?: (sent: Sent) => Response | undefined;
+	} = {},
+) {
 	let kept = start.links ?? [link("spring", { note: "April's issue" }), link("summer")];
 	let settings = SETTINGS;
 	return (sent: Sent) => {
@@ -53,15 +64,30 @@ function api(start: { links?: object[]; change?: (sent: Sent) => Response | unde
 			return Response.json({ events: [{ name: "$pageview" }, { name: "purchase" }] });
 		}
 		if (sent.method === "GET" && sent.path.startsWith("/links?")) {
-			return Response.json({ links: kept, next_cursor: null });
+			const asked = new URLSearchParams(sent.path.slice("/links?".length));
+			const search = asked.get("search")?.toLowerCase();
+			const found = kept.filter(
+				(one) =>
+					search === undefined ||
+					(["key", "url", "note"] as const).some((field) =>
+						((one as Record<string, string | null>)[field] ?? "").toLowerCase().includes(search),
+					),
+			);
+			const from = Number(asked.get("cursor") ?? 0);
+			const to = from + (start.page ?? 1000);
+			return Response.json({
+				links: found.slice(from, to),
+				next_cursor: to < found.length ? String(to) : null,
+			});
 		}
 		if (sent.path === "/project/settings") {
 			if (sent.method === "PATCH") {
 				const { links } = sent.body as { links: Partial<(typeof SETTINGS)["links"]> };
 				const former =
-					links.site_path !== undefined && settings.links.site_path !== null
+					links.former_site_paths ??
+					(links.site_path !== undefined && settings.links.site_path !== null
 						? [settings.links.site_path]
-						: settings.links.former_site_paths;
+						: settings.links.former_site_paths);
 				settings = {
 					...settings,
 					links: { ...settings.links, ...links, former_site_paths: former },
@@ -91,6 +117,15 @@ function api(start: { links?: object[]; change?: (sent: Sent) => Response | unde
 					meta: { timezone: "UTC" },
 				});
 			}
+			if (asked.kind === "trend" && start.clicksFull) {
+				const series = Array.from({ length: 1000 }, (_, i) => ({
+					label: "$link_click",
+					breakdown: [i === 0 ? "spring" : `other${i}`],
+					data: [],
+					total: 1000 - i,
+				}));
+				return Response.json({ kind: "trend", results: { series }, meta: {} });
+			}
 			if (asked.kind === "trend") {
 				return Response.json({
 					kind: "trend",
@@ -106,7 +141,7 @@ function api(start: { links?: object[]; change?: (sent: Sent) => Response | unde
 					kind: "attribution",
 					results: {
 						order_by: { model: "last_touch", field: "conversions" },
-						rows: [{ breakdown_value: "spring", last_touch: credit(7.5) }],
+						rows: [{ breakdown_value: "spring", last_touch: credit(7.5), linear: credit(2.25) }],
 					},
 					meta: {},
 				});
@@ -157,6 +192,8 @@ const field = (label: string) => {
 	if (!input) throw new Error(`no field "${label}" in: ${document.body.textContent}`);
 	return input as HTMLInputElement;
 };
+const searchBox = () =>
+	document.body.querySelector('input[aria-label="Search the links"]') as HTMLInputElement;
 const changes = (sent: readonly Sent[]) =>
 	sent.filter((one) => one.method !== "GET" && one.path !== "/query");
 
@@ -389,7 +426,12 @@ test("names the path links answer under on the site, and says what the site's co
 	type(field("Path on the site"), "/r");
 	await click(button("Save"));
 	expect(app.host.textContent).toContain('links: { path: "/r", former: ["/go"] }');
-	expect(app.host.textContent).toContain("keep links already shared working");
+	expect(app.host.textContent).toContain("links already shared under them keep working");
+	// Once no link under it is out, the former path is let go.
+	await click(button("Remove /go"));
+	expect(changes(app.sent).at(-1)?.body).toEqual({ links: { former_site_paths: [] } });
+	expect(app.host.textContent).toContain('links: { path: "/r" }');
+	expect(app.host.textContent).not.toContain("Former paths");
 });
 
 test("lists the hosts an agent's link may lead to beside the site's own, added to and taken from", async () => {
@@ -405,6 +447,68 @@ test("lists the hosts an agent's link may lead to beside the site's own, added t
 		{ links: { agent_hosts: ["apps.apple.com", "*.partner.com"] } },
 		{ links: { agent_hosts: ["*.partner.com"] } },
 	]);
+});
+
+test("searches the links by what their key, destination or note holds, asking the API", async () => {
+	const app = await renderApp("/links", api(), HAS);
+	unmount = app.unmount;
+	type(searchBox(), "April");
+	await until(() => rows(app.host).length === 1, 1000);
+	expect(app.sent.map((one) => one.path)).toContain("/links?limit=1000&search=April");
+	expect(rows(app.host)[0]?.[0]).toBe("springApril's issue");
+	type(searchBox(), "autumn");
+	await until(() => document.body.textContent?.includes("No links found") ?? false, 1000);
+	expect(document.body.textContent).toContain("holds “autumn”");
+	// Emptied, every link again, at once.
+	type(searchBox(), "");
+	await until(() => rows(app.host).length === 2, 1000);
+});
+
+test("reads past the newest page of links by its cursor", async () => {
+	const app = await renderApp("/links", api({ page: 1 }), HAS);
+	unmount = app.unmount;
+	expect(rows(app.host).map((row) => row[0])).toEqual(["springApril's issue"]);
+	expect(app.host.textContent).toContain("The newest 1 shown.");
+	await click(button("Show older links"));
+	await until(() => rows(app.host).length === 2);
+	expect(app.sent.map((one) => one.path)).toContain("/links?limit=1000&cursor=1");
+	expect(rows(app.host).map((row) => row[0])).toEqual(["springApril's issue", "summer"]);
+	expect(() => button("Show older links")).toThrow();
+});
+
+test("says a link's clicks are unknown where the answer was as full as the question allows", async () => {
+	const app = await renderApp("/links", api({ clicksFull: true }), HAS);
+	unmount = app.unmount;
+	await until(() => rows(app.host)[0]?.[3] === "1,000");
+	// Not among the most clicked 1,000: left out, so not said to be none.
+	expect(rows(app.host)[1]?.[3]).toBe("–");
+	expect(app.host.querySelector('[title="Not among the 1,000 most clicked links"]')).not.toBeNull();
+});
+
+test("reads credit under another model from the same answer, the model kept in the URL", async () => {
+	const app = await renderApp(
+		`/links?${new URLSearchParams({ goal: JSON.stringify("purchase") })}`,
+		api(),
+		HAS,
+	);
+	unmount = app.unmount;
+	await until(() => rows(app.host)[0]?.[4] === "7.5");
+	const picker = document.body.querySelector('[role="combobox"][aria-label="Credited by"]');
+	expect(picker?.textContent).toContain("Last touch");
+	await click(picker as HTMLElement);
+	const linear = () =>
+		[...document.body.querySelectorAll('[role="option"]')].find(
+			(one) => one.textContent?.trim() === "Linear",
+		);
+	await until(() => linear() !== undefined);
+	await click(linear() as HTMLElement);
+	expect(app.router.state.location.search).toMatchObject({ model: "linear" });
+	await until(() => rows(app.host)[0]?.[4] === "2.25");
+	expect(
+		app.sent.filter(
+			(one) => one.path === "/query" && (one.body as { kind: string }).kind === "attribution",
+		),
+	).toHaveLength(1);
 });
 
 test("has no entry in the sidebar where the deployment keeps no links", async () => {
