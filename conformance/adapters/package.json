@@ -12,6 +12,7 @@
     "session-replay": "node chrome/session-replay.js",
     "posthog-exceptions": "node chrome/posthog-exceptions.js",
     "posthog-node-exceptions": "node node/posthog-exceptions.js",
+    "posthog-cookieless": "node chrome/posthog-cookieless.js",
     "python": "PORT=8080 uv run --quiet python/adapter.py",
     "prompts": "node node/prompts.js"
   },

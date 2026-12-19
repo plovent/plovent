@@ -465,6 +465,35 @@ recorded on their own, in `exceptions/`, and replayed by
   Node frame without a chunk id, and the two captures, their messages apart,
   share one issue.
 
+## Cookieless mode
+
+PostHog's harness has no cookieless contracts either, so posthog-js's
+cookieless modes are recorded on their own, in `cookieless/`, by
+`adapters/chrome/posthog-cookieless.js` (`pnpm --dir conformance/adapters
+posthog-cookieless`), and replayed by `cookieless.test.ts`. posthog-js
+1.435.6 loads `array.js` with `api_host` at the page's own `/posthog`,
+Plovent's remote config turning flags on, for five visitors, each in a
+browser context of their own: `cookieless_mode: 'always'` over two pages,
+with a flag read and an event of the site's own; the same, identified by
+`identify` and anonymous again on their next page; `'on_reject'` refused,
+counted cookieless over two pages, then accepted, and a third page; accepted
+before anything was sent cookieless; and refusing by default
+(`opt_out_capturing_by_default`) over two pages, then accepted. Every request
+is kept with its bytes, 55 of them.
+
+Replayed at the time each was sent, each visitor from an address of their
+own, on a day of PostHog's hash and on a day of the current scheme: every
+event under the sentinel is stored under its visitor's daily hash (PostHog's
+exact id on PostHog's day), with PostHog's `$device_id` and a session of the
+server's, without its address or user agent and otherwise as sent; `/flags`
+evaluates each cookieless request under the id its visitor's events are
+under; the identify joins the visitor's hash to the person, and anonymous
+again they are someone new; a yes switches to posthog-js's cookie identity,
+linked to nothing, as PostHog links nothing. Counting by country, the same
+traffic from France is hashed with the address cut and its events cut to what
+counting needs, capture and `/flags` alike, and from Germany each event is
+kept on its own.
+
 ## Prompts
 
 PostHog's harness has no prompt contracts either, and prompts are fetched,

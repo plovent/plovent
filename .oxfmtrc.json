@@ -20,6 +20,7 @@
     "conformance/flag-rules",
     "conformance/session-replay",
     "conformance/exceptions",
+    "conformance/cookieless",
     "conformance/prompts",
     "packages/replay/src/fixtures",
     "packages/error-tracking/src/fixtures",
