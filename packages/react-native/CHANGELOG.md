@@ -7,6 +7,9 @@
   none of it. The client is 27.1 KB minified smaller (176.7 to 149.6 KB with esbuild, 56.4 to
   48.3 KB gzipped). An app that records needs `@plovent/react-native-replay` 0.2.0 or later, which
   the client names as an optional peer: with 0.1.x it records nothing.
+- **An Android release build says what its source map upload did.** The upload's lines went to
+  Gradle's daemon, where no one saw them, so a map that wasn't uploaded went unremarked; they are
+  now the build's own output, as Xcode's build log has them on iOS.
 
 ## 0.3.0
 

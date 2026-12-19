@@ -26,7 +26,9 @@ androidComponents {
                 if (name) command += ["--version-name", name]
                 def code = versionCode?.getOrNull()
                 if (code != null) command += ["--version-code", code.toString()]
-                def process = new ProcessBuilder(command.collect { it.toString() }).directory(new File(ploventProjectRoot)).inheritIO().start()
+                // Through Gradle's logger: what a daemon's child writes to an inherited stdout reaches no one.
+                def process = new ProcessBuilder(command.collect { it.toString() }).directory(new File(ploventProjectRoot)).redirectErrorStream(true).start()
+                process.inputStream.eachLine { line -> bundle.logger.lifecycle(line) }
                 process.waitFor()
             }
         }
