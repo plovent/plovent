@@ -1,6 +1,6 @@
 {
   "name": "@plovent/react-native-replay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Session replay for Plovent's Expo and React Native client: a native module that takes masked screenshots of the app, as PostHog's iOS SDK takes them, for @plovent/react-native to send.",
   "keywords": [
     "expo",
