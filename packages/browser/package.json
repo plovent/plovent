@@ -174,6 +174,144 @@
     "./package.json": "./package.json"
   },
   "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.mjs",
+        "require": "./dist/index.cjs"
+      },
+      "./core": {
+        "types": "./dist/core.d.ts",
+        "import": "./dist/core.mjs",
+        "require": "./dist/core.cjs"
+      },
+      "./analytics": {
+        "types": "./dist/analytics.d.ts",
+        "import": "./dist/analytics.mjs",
+        "require": "./dist/analytics.cjs"
+      },
+      "./web": {
+        "types": "./dist/web/web.d.ts",
+        "import": "./dist/web.mjs",
+        "require": "./dist/web.cjs"
+      },
+      "./replay": {
+        "types": "./dist/replay/index.d.ts",
+        "import": "./dist/replay.mjs",
+        "require": "./dist/replay.cjs"
+      },
+      "./errors": {
+        "types": "./dist/errors/index.d.ts",
+        "import": "./dist/errors.mjs",
+        "require": "./dist/errors.cjs"
+      },
+      "./flags": {
+        "types": "./dist/flags/index.d.ts",
+        "import": "./dist/flags.mjs",
+        "require": "./dist/flags.cjs"
+      },
+      "./autocapture": {
+        "types": "./dist/autocapture/index.d.ts",
+        "import": "./dist/autocapture.mjs",
+        "require": "./dist/autocapture.cjs"
+      },
+      "./heatmaps": {
+        "types": "./dist/heatmaps/index.d.ts",
+        "import": "./dist/heatmaps.mjs",
+        "require": "./dist/heatmaps.cjs"
+      },
+      "./dead-clicks": {
+        "types": "./dist/dead-clicks/index.d.ts",
+        "import": "./dist/dead-clicks.mjs",
+        "require": "./dist/dead-clicks.cjs"
+      },
+      "./tracing": {
+        "types": "./dist/tracing/index.d.ts",
+        "import": "./dist/tracing.mjs",
+        "require": "./dist/tracing.cjs"
+      },
+      "./cookie": {
+        "types": "./dist/cookie/index.d.ts",
+        "import": "./dist/cookie.mjs",
+        "require": "./dist/cookie.cjs"
+      },
+      "./consent": {
+        "types": "./dist/consent-ui/index.d.ts",
+        "import": "./dist/consent.mjs",
+        "require": "./dist/consent.cjs"
+      },
+      "./privacy": {
+        "types": "./dist/privacy/index.d.ts",
+        "import": "./dist/privacy.mjs",
+        "require": "./dist/privacy.cjs"
+      },
+      "./on-demand": {
+        "types": "./dist/on-demand.d.ts",
+        "import": "./dist/on-demand.mjs",
+        "require": "./dist/on-demand.cjs"
+      },
+      "./beacon": {
+        "types": "./dist/beacon.d.ts",
+        "import": "./dist/beacon.mjs",
+        "require": "./dist/beacon.cjs"
+      },
+      "./page-view": {
+        "types": "./dist/web/request-context.d.ts",
+        "import": "./dist/page-view.mjs",
+        "require": "./dist/page-view.cjs"
+      },
+      "./beacon-script": {
+        "types": "./dist/beacon-script.d.ts",
+        "import": "./dist/beacon-script.mjs",
+        "require": "./dist/beacon-script.cjs"
+      },
+      "./tools": {
+        "types": "./dist/tools/index.d.ts",
+        "import": "./dist/tools.mjs",
+        "require": "./dist/tools.cjs"
+      },
+      "./exposures": {
+        "types": "./dist/exposures/index.d.ts",
+        "import": "./dist/exposures.mjs",
+        "require": "./dist/exposures.cjs"
+      },
+      "./exposures/gtm": {
+        "types": "./dist/exposures/gtm.d.ts",
+        "import": "./dist/exposures-gtm.mjs",
+        "require": "./dist/exposures-gtm.cjs"
+      },
+      "./exposures/ga4": {
+        "types": "./dist/exposures/ga4.d.ts",
+        "import": "./dist/exposures-ga4.mjs",
+        "require": "./dist/exposures-ga4.cjs"
+      },
+      "./exposures/segment": {
+        "types": "./dist/exposures/segment.d.ts",
+        "import": "./dist/exposures-segment.mjs",
+        "require": "./dist/exposures-segment.cjs"
+      },
+      "./exposures/statsig": {
+        "types": "./dist/exposures/statsig.d.ts",
+        "import": "./dist/exposures-statsig.mjs",
+        "require": "./dist/exposures-statsig.cjs"
+      },
+      "./exposures/amplitude": {
+        "types": "./dist/exposures/amplitude.d.ts",
+        "import": "./dist/exposures-amplitude.mjs",
+        "require": "./dist/exposures-amplitude.cjs"
+      },
+      "./exposures/heap": {
+        "types": "./dist/exposures/heap.d.ts",
+        "import": "./dist/exposures-heap.mjs",
+        "require": "./dist/exposures-heap.cjs"
+      },
+      "./exposures/adobe": {
+        "types": "./dist/exposures/adobe.d.ts",
+        "import": "./dist/exposures-adobe.mjs",
+        "require": "./dist/exposures-adobe.cjs"
+      },
+      "./package.json": "./package.json"
+    },
     "access": "public"
   },
   "scripts": {
