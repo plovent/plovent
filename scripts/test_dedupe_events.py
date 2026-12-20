@@ -18,15 +18,17 @@ a copy in the same day, one across midnight, one that arrived first though
 its time says later, two exactly alike, a day with too few copies to
 rewrite, today's copies still arriving, and two projects sharing an id; and
 the hours of arrival it reports, for the rollup and counts to be checked
-again. Then the write it must refuse: a day changed after the snapshot it
-read.
+again, under a user agent Cloudflare's edge lets through. Then the write
+it must refuse: a day changed after the snapshot it read.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import io
 import sys
 import tempfile
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -136,7 +138,39 @@ def hour(ms: int) -> str:
     return f"{dt.datetime.fromtimestamp(ms / 1000, dt.UTC):%d %H}"
 
 
+def sent_report() -> dict[str, str]:
+    """The report's request as `report_to` sends it: its headers, by lowercase name."""
+    sent: list[urllib.request.Request] = []
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def urlopen(request, timeout=None):
+        sent.append(request)
+        return Answer(b'{"hours": 1}')
+
+    kept = dedupe_events.urllib.request.urlopen
+    dedupe_events.urllib.request.urlopen = urlopen
+    try:
+        dedupe_events.report_to("https://worker.example/_plovent/copies", "token")([0])
+    finally:
+        dedupe_events.urllib.request.urlopen = kept
+    return {name.lower(): value for name, value in sent[0].header_items()}
+
+
 def main() -> int:
+    # Cloudflare's edge answers urllib's own user agent 403 before the Worker
+    # sees it: the report failed so on plovent-test, 2026-12-19 and -20.
+    headers = sent_report()
+    check(
+        "the report names its own user agent, not urllib's",
+        (headers.get("user-agent"), headers.get("authorization")),
+        (dedupe_events.USER_AGENT, "Bearer token"),
+    )
     with tempfile.TemporaryDirectory(prefix="dedupe-events-") as warehouse:
         spark = session(warehouse, "test-dedupe-events")
         create(spark)

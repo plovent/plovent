@@ -93,6 +93,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 TABLE = "events"
+USER_AGENT = "plovent-dedupe"
 KEY = ["project_id", "event_id"]
 # The order copies are kept in: the first to arrive.
 ARRIVAL = ["__ingest_ts", "ingested_at", "timestamp"]
@@ -258,7 +259,13 @@ def report_to(url: str, token: str) -> Callable[[list[int]], None]:
         request = urllib.request.Request(
             url,
             data=json.dumps(body).encode(),
-            headers={"authorization": f"Bearer {token}", "content-type": "application/json"},
+            headers={
+                "authorization": f"Bearer {token}",
+                "content-type": "application/json",
+                # Cloudflare's edge refuses urllib's own user agent with a 403
+                # before the Worker sees the request, as erase.py found.
+                "user-agent": USER_AGENT,
+            },
             method="POST",
         )
         with urllib.request.urlopen(request, timeout=60) as response:
