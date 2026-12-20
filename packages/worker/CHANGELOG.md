@@ -1,5 +1,10 @@
 # @plovent/worker
 
+## 0.3.1
+
+- **Dependencies:** `@plovent/browser` 0.2.2, whose ids count up within a millisecond. Nothing
+  else changed.
+
 ## 0.3.0
 
 - **What search crawlers got:** each `GET` or `HEAD` by a search engine's crawler (Cloudflare's

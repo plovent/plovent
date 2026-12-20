@@ -1,6 +1,6 @@
 # @plovent/browser
 
-## Unreleased
+## 0.2.2
 
 - **Ids in order:** the ids the client makes in one millisecond (events', sessions', windows')
   count up, as posthog-js's do, where each was random and two of one millisecond fell in either

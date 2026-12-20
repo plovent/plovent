@@ -1,5 +1,10 @@
 # @plovent/astro
 
+## 0.3.1
+
+- **Dependencies:** `@plovent/vite` 0.3.2 and `@plovent/worker` 0.3.1, for `@plovent/browser`
+  0.2.2, whose ids count up within a millisecond. Nothing else changed.
+
 ## 0.3.0
 
 - **The head check:** as the build ends (`astro:build:done`), each prerendered page in the

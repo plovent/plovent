@@ -1,5 +1,12 @@
 # @plovent/react-native
 
+## 0.4.1
+
+- **Ids in order:** the ids the client makes in one millisecond (events', sessions', the
+  anonymous id) count up, as `@plovent/browser` 0.2.2's do, where each was random and two of one
+  millisecond fell in either order. A cookieless event is ordered against an identify of the same
+  millisecond by them.
+
 ## 0.4.0
 
 - **Session replay's JavaScript is in `@plovent/react-native-replay`,** from 0.2.0, with its native

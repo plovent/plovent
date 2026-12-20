@@ -1,5 +1,11 @@
 # @plovent/vite
 
+## 0.3.2
+
+- **Dependencies:** `@plovent/browser` 0.2.2, whose ids count up within a millisecond, so a
+  cookieless flag read just before `identify` stays with the visitor who read it; and
+  `@plovent/worker` 0.3.1. Nothing else changed.
+
 ## 0.3.1
 
 - **Dependencies:** the release and source map uploads are `@plovent/cli` 0.1.0's, a new
