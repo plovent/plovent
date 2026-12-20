@@ -20,6 +20,43 @@ describe("createId", () => {
 		expect(createId()).not.toBe(id);
 	});
 
+	// The server orders a cookieless event against an identify of the same millisecond by them.
+	it("makes a millisecond's ids in the order it made them, as posthog-js does", () => {
+		const at = Date.now() - 60_000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(at);
+		try {
+			const ids = Array.from({ length: 2_000 }, () => createId());
+			expect(new Set(ids).size).toBe(ids.length);
+			expect([...ids].sort()).toEqual(ids);
+			for (const id of ids) {
+				expect(id).toMatch(UUID_V7);
+				expect(Number.parseInt(id.replace(/-/g, "").slice(0, 12), 16)).toBe(at);
+			}
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it("keeps its order through a clock that steps back up to 10 s, and follows one further", () => {
+		const at = Date.now() - 120_000;
+		const timeOf = (id: string) => Number.parseInt(id.replace(/-/g, "").slice(0, 12), 16);
+		const clock = vi.spyOn(Date, "now").mockReturnValue(at);
+		try {
+			const first = createId();
+			clock.mockReturnValue(at - 5_000);
+			const back = createId();
+			expect(back > first).toBe(true);
+			expect(timeOf(back)).toBe(at);
+			clock.mockReturnValue(at - 20_000);
+			expect(timeOf(createId())).toBe(at - 20_000);
+			clock.mockReturnValue(at + 1);
+			const on = createId();
+			expect(timeOf(on)).toBe(at + 1);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	it("returns a UUIDv7 when browser randomness throws", () => {
 		const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
 		const random = vi.spyOn(Math, "random").mockImplementation(() => {

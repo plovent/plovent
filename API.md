@@ -13683,7 +13683,8 @@ is counted with no identifier from the device:
     as PostHog's is. An event is after an identify when it happened after
     it, by the device's own clock where both carry one (else the server's
     corrected time; in the same millisecond, by their order in a batch, else
-    their UUIDv7s), where PostHog counts identifies as they arrive: a flag
+    their UUIDv7s, which posthog-js and Plovent's browser client make in
+    order within one), where PostHog counts identifies as they arrive: a flag
     read just before `identify`, sent after it in posthog-js's next batch,
     stays with the visitor who read it, under the id `/flags` evaluated it
     for. The state — each visitor's sessions and identifies with their

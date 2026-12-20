@@ -1,5 +1,12 @@
 # @plovent/browser
 
+## Unreleased
+
+- **Ids in order:** the ids the client makes in one millisecond (events', sessions', windows')
+  count up, as posthog-js's do, where each was random and two of one millisecond fell in either
+  order. A cookieless event is ordered against an identify of the same millisecond by them, so a
+  flag read just before `identify`, sent after it, stays with the visitor who read it.
+
 ## 0.2.1
 
 - **Events past blockers:** the client sends its events to `/i/v1/b`, where it sent PostHog's
