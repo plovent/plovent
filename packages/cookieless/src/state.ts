@@ -10,9 +10,19 @@
  * their base hash, and a session is keyed by the base hash and `n`, where
  * PostHog keys it by the final hash, which is the same visitor and `n` hashed.
  *
- * One difference: a session's last activity only moves forward. PostHog's
- * takes each event's time, so an event that arrives late, sent again, can
- * move it back and end a session that had not been idle.
+ * Two differences:
+ * - **Identifies are counted by when they happened**, where PostHog's counts
+ *   them as they arrive. posthog-js sends `$identify` at once and the rest
+ *   in batches, so an event captured before the identify and sent after it
+ *   (a flag read on the page, an experiment's exposure) was counted the next
+ *   anonymous visitor's, under an id `/flags` had not evaluated it for.
+ *   Each identify is kept with its time, and an event is after it when the
+ *   device's own clock says so: two events of one page can be a millisecond
+ *   apart, closer than the skew correction of two requests can tell. Where
+ *   either sent no time of the device's, by the server's corrected time.
+ * - **A session's last activity only moves forward.** PostHog's takes each
+ *   event's time, so an event that arrives late, sent again, can move it
+ *   back and end a session that had not been idle.
  */
 
 import { uuidv7 } from "./hash.ts";
@@ -32,8 +42,23 @@ export interface Tracked {
 	kind: "identify" | "anonymous" | "identified";
 	/** The event's uuid: an identify sent twice is counted once. */
 	uuid: string;
-	/** The event's time, epoch ms. */
+	/** The event's time, epoch ms, its clock corrected: the server's. */
 	timestamp: number;
+	/**
+	 * The event's time as the device sent it, epoch ms, uncorrected: what
+	 * orders it against an identify from the same device. Null or absent
+	 * where it sent none.
+	 */
+	clock?: number | null | undefined;
+}
+
+/** An identify as the state keeps it: its uuid and when it happened. */
+export interface Identify {
+	uuid: string;
+	/** Its time, the server's (`Tracked.timestamp`); null for one kept before times were, counted before every event. */
+	at: number | null;
+	/** Its time by the device's clock (`Tracked.clock`); null where it sent none. */
+	clock: number | null;
 }
 
 /** What the state says of an event: its `n`, which the final hash takes, and its session. */
@@ -50,25 +75,56 @@ export interface Session {
 
 /** Where the state is kept: a Durable Object's SQLite (`object.ts`), or memory (`memory.ts`). */
 export interface StateStorage {
-	/** The identifies' uuids kept for each of these visitors. */
-	identifies(bases: readonly string[]): Map<string, Set<string>>;
+	/** The identifies kept for each of these visitors. */
+	identifies(bases: readonly string[]): Map<string, Identify[]>;
 	/** The sessions kept for each of these visitors, by `sessionKey`. */
 	sessions(bases: readonly string[]): Map<string, Session>;
 	/** New identifies, and sessions made or moved on. */
 	write(
-		identifies: ReadonlyArray<{ base: string; uuid: string }>,
+		identifies: ReadonlyArray<{ base: string } & Identify>,
 		sessions: ReadonlyArray<{ base: string; n: number } & Session>,
 	): void;
 }
 
 export const sessionKey = (base: string, n: number) => `${base}\u0000${n}`;
 
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7/iu;
+
 /**
- * Each event's `n` and session, in order, as PostHog's passes compute them:
- * - **`n`** is how many identifies came before: for an `$identify`, the
- *   others kept, itself not counted twice; for an event under the sentinel,
+ * Whether an identify happened before an event: by the device's clock where
+ * both carry one, else by the server's time; an identify kept without a
+ * time, always. In the same millisecond, which a page's flag read and its
+ * identify often share: in one batch, by its order, which is the order a
+ * client captured them in; else by their UUIDv7s, which posthog-js makes in
+ * order within a millisecond; else the identify, kept first, before.
+ * `arrived` is the identify's place in the batch, -1 for one kept before it.
+ */
+function happenedBefore(
+	identify: Identify,
+	arrived: number,
+	event: Tracked,
+	index: number,
+): boolean {
+	if (identify.at === null) return true;
+	const device = identify.clock !== null && typeof event.clock === "number";
+	const its = device ? (identify.clock as number) : identify.at;
+	const theirs = device ? (event.clock as number) : event.timestamp;
+	if (its !== theirs) return its < theirs;
+	if (arrived >= 0) return arrived < index;
+	if (UUID_V7.test(identify.uuid) && UUID_V7.test(event.uuid)) {
+		return identify.uuid.toLowerCase() < event.uuid.toLowerCase();
+	}
+	return true;
+}
+
+/**
+ * Each event's `n` and session, in order:
+ * - **`n`** is how many identifies came before, by when they happened, the
+ *   batch's own among them wherever they are in it: for an `$identify`,
+ *   the others, itself not counted twice; for an event under the sentinel,
  *   all of them, so a visitor who logged out is someone new; for an event
- *   under an identified id, all but the one that identified them.
+ *   under an identified id, all but the one that identified them. PostHog's
+ *   passes count the same by arrival (the header says why not here).
  * - **A session** is kept a visitor and `n`, and a new one is made when
  *   there is none or the last event was more than 30 minutes before: a
  *   UUIDv7 of the event's time.
@@ -82,27 +138,35 @@ export function track(
 	const bases = [...new Set(events.map((event) => event.base))];
 	const identifies = storage.identifies(bases);
 	const sessions = storage.sessions(bases);
-	const newIdentifies: Array<{ base: string; uuid: string }> = [];
-	const moved = new Map<string, { base: string; n: number } & Session>();
-	const tracked: Track[] = [];
-	for (const event of events) {
+	const newIdentifies: Array<{ base: string } & Identify> = [];
+	// Each identify's place in the batch; one kept before it is absent.
+	const arrived = new Map<Identify, number>();
+	for (const [index, event] of events.entries()) {
+		if (event.kind !== "identify") continue;
 		let seen = identifies.get(event.base);
 		if (!seen) {
-			seen = new Set();
+			seen = [];
 			identifies.set(event.base, seen);
 		}
-		let n: number;
-		if (event.kind === "identify") {
-			n = seen.size - (seen.has(event.uuid) ? 1 : 0);
-			if (!seen.has(event.uuid)) {
-				seen.add(event.uuid);
-				newIdentifies.push({ base: event.base, uuid: event.uuid });
-			}
-		} else if (event.kind === "anonymous") {
-			n = seen.size;
-		} else {
-			n = seen.size - 1;
+		if (seen.some((identify) => identify.uuid === event.uuid)) continue;
+		const identify: Identify = {
+			uuid: event.uuid,
+			at: event.timestamp,
+			clock: typeof event.clock === "number" ? event.clock : null,
+		};
+		seen.push(identify);
+		arrived.set(identify, index);
+		newIdentifies.push({ base: event.base, ...identify });
+	}
+	const moved = new Map<string, { base: string; n: number } & Session>();
+	const tracked: Track[] = [];
+	for (const [index, event] of events.entries()) {
+		let before = 0;
+		for (const identify of identifies.get(event.base) ?? []) {
+			if (event.kind === "identify" && identify.uuid === event.uuid) continue;
+			if (happenedBefore(identify, arrived.get(identify) ?? -1, event, index)) before++;
 		}
+		const n = event.kind === "identified" ? Math.max(0, before - 1) : before;
 		const key = sessionKey(event.base, n);
 		const kept = sessions.get(key);
 		let session: Session;

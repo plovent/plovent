@@ -115,6 +115,8 @@ interface Asked {
 	network?: VisitorNetwork | null;
 	requestUserAgent?: string | null;
 	at?: Date;
+	/** The batch's `sent_at`, which corrects each event's clock. */
+	sentAt?: Date;
 	mode?: CookielessMode;
 	using?: CookielessStore;
 	cookie?: boolean;
@@ -131,7 +133,7 @@ async function processBatch(events: WireEvent[], asked: Asked = {}): Promise<Coo
 			ip: asked.ip === undefined ? "1.2.3.4" : asked.ip,
 			network: asked.network ?? null,
 			userAgent: asked.requestUserAgent ?? null,
-			sentAt: null,
+			sentAt: asked.sentAt?.toISOString() ?? null,
 			now: (asked.at ?? now).getTime(),
 			cookie: asked.cookie,
 			truncate: asked.truncate,
@@ -291,6 +293,78 @@ describe("stateful behavior", () => {
 			at: new Date("2025-01-10T11:50:00Z"),
 		});
 		expect(props(after).$session_id).toEqual(props(first).$session_id);
+	});
+
+	/**
+	 * posthog-js sends `$identify` at once and the rest in batches (as its
+	 * recording in conformance/cookieless.test.ts shows), so a flag read just
+	 * before the identify arrives after it. PostHog counts it the next
+	 * anonymous visitor's; here it stays with the visitor who read the flag.
+	 */
+	it("counts an event captured before an identify and sent after it as the visitor who identified", async () => {
+		const read = new Date("2025-01-10T11:00:01.000Z");
+		const identified = new Date("2025-01-10T11:00:01.001Z");
+		const flagRead = cookieless(read, { event: "$feature_flag_called" });
+		const first = await processEvent(event);
+		// The identify, sent at once, 1 ms on the way; the flag read 3 s later in a batch, 20 ms
+		// on the way: corrected, the flag read is the later of the two, by the device's clock not.
+		const identify = await processEvent(
+			{ ...identifyEvent, timestamp: identified.toISOString(), uuid: uuidAt(identified) },
+			{ sentAt: identified, at: new Date(identified.getTime() + 1) },
+		);
+		const sent = new Date(read.getTime() + 3_000);
+		const late = await processEvent(flagRead, {
+			sentAt: sent,
+			at: new Date(sent.getTime() + 20),
+		});
+		expect(props(identify).$anon_distinct_id).toBe(first?.distinct_id);
+		expect(late?.distinct_id).toBe(first?.distinct_id);
+		expect(props(late).$session_id).toBe(props(first).$session_id);
+		// Logged out after: someone new, as before.
+		const after = await processEvent(eventABitLater, { at: aBitLater });
+		expect(after?.distinct_id).not.toBe(first?.distinct_id);
+	});
+
+	it("counts an identify for every event of its batch by when each happened, wherever it is in it", async () => {
+		const first = await processEvent(event);
+		const outcomes = await processBatch(
+			[eventABitLater, identifyEvent, { ...postIdentifyEvent, timestamp: aBitLater.toISOString() }],
+			{ at: aBitLater },
+		);
+		const [loggedOut, identify, identified] = outcomes.map((outcome) =>
+			outcome.kind === "kept" ? outcome.event : undefined,
+		);
+		expect(props(identify).$anon_distinct_id).toBe(first?.distinct_id);
+		// Ten minutes after the identify, though first in the batch: logged out, someone new.
+		expect(loggedOut?.distinct_id).not.toBe(first?.distinct_id);
+		expect(props(loggedOut).$session_id).not.toBe(props(first).$session_id);
+		// Under the id given: the identified visitor's session, the one they began anonymous.
+		expect(props(identified).$session_id).toBe(props(first).$session_id);
+	});
+
+	it("orders an event in the identify's millisecond by its batch, else by the two UUIDv7s", async () => {
+		const at = new Date("2025-01-10T11:00:01.000Z");
+		const uuidWith = (fill: number) => uuidv7(at.getTime(), new Uint8Array(10).fill(fill));
+		const first = await processEvent(event);
+		// Sent apart: posthog-js makes a millisecond's UUIDv7s in order, so the lower is first.
+		await processEvent({ ...identifyEvent, timestamp: at.toISOString(), uuid: uuidWith(0x22) });
+		const earlier = await processEvent(cookieless(at, { uuid: uuidWith(0x11) }));
+		const later = await processEvent(cookieless(at, { uuid: uuidWith(0x33) }));
+		expect(earlier?.distinct_id).toBe(first?.distinct_id);
+		expect(later?.distinct_id).not.toBe(first?.distinct_id);
+		// In one batch, by its order, whatever their uuids.
+		const other = { ip: "5.6.7.8" };
+		const [, before] = await processBatch(
+			[
+				{ ...identifyEvent, timestamp: at.toISOString(), uuid: uuidWith(0x22) },
+				cookieless(at, { uuid: uuidWith(0x11) }),
+			],
+			other,
+		);
+		const anonymous = await processEvent(cookieless(new Date(at.getTime() - 1)), other);
+		expect(before?.kind === "kept" ? before.event.distinct_id : undefined).not.toBe(
+			anonymous?.distinct_id,
+		);
 	});
 
 	it("asks the state once a batch for a day, however many events", async () => {
@@ -587,9 +661,12 @@ describe("the visitor as hashed (identity.ts)", () => {
 			{ ...identifyEvent, properties: { ...props(identifyEvent), $raw_user_agent: CHROME_130 } },
 			{ ip: "172.224.226.9", network: PRIVATE_RELAY },
 		);
-		const before = await processEvent(browsing(now, CHROME_130), {
+		// Logged out a minute after the identify, on the same address and browser.
+		const minuteLater = new Date(now.getTime() + 60_000);
+		const before = await processEvent(browsing(minuteLater, CHROME_130), {
 			ip: "172.224.226.9",
 			network: PRIVATE_RELAY,
+			at: minuteLater,
 		});
 		const after = await processEvent(browsing(aBitLater, CHROME_131), {
 			ip: "172.224.226.200",

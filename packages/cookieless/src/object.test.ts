@@ -2,7 +2,7 @@
 // salts made once a day under the current scheme, kept while their day may be
 // hashed, and deleted after; a salt made before schemes kept through the
 // table's migration as PostHog's; and a visitor-day's state, deleted with its
-// day's salt.
+// day's salt, its identifies kept with their times, through the table's migration.
 
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -245,6 +245,50 @@ describe("the store over the objects", () => {
 			},
 		]);
 		expect(await store.identifies(project, day, base)).toBe(1);
+	});
+
+	it("keeps identifies' times, and counts one kept before times were before every event", async () => {
+		const store = objectCookielessStore(env.COOKIELESS);
+		const project = `p${runs}z${Math.floor(Math.random() * 1e9)}`;
+		const day = today();
+		const base = "AAECAwQFBgcICQoLDA0ODw";
+		const stub = env.COOKIELESS.getByName(stateObjectName(project, day, shardOf(base)));
+		// A visitor-day's object as it was made before identifies kept their times.
+		await runInDurableObject(stub, (_object, state) => {
+			state.storage.sql.exec(`
+				CREATE TABLE identifies (base TEXT NOT NULL, uuid TEXT NOT NULL, PRIMARY KEY (base, uuid));
+				CREATE TABLE sessions (
+					base TEXT NOT NULL, n INTEGER NOT NULL, session_id TEXT NOT NULL, last INTEGER NOT NULL,
+					PRIMARY KEY (base, n)
+				);
+			`);
+			state.storage.sql.exec(
+				"INSERT INTO identifies (base, uuid) VALUES (?, ?)",
+				base,
+				"0192a0b0-0000-7000-8000-000000000001",
+			);
+		});
+		const now = Date.now();
+		const [anonymous, identify] = await store.track(project, day, [
+			// From before any time: the identify kept without one is still before it.
+			{ base, kind: "anonymous", uuid: crypto.randomUUID(), timestamp: now - 60_000, clock: null },
+			{
+				base,
+				kind: "identify",
+				uuid: "0192a0b0-0000-7000-8000-000000000002",
+				timestamp: now,
+				clock: now - 5,
+			},
+		]);
+		expect([anonymous?.n, identify?.n]).toEqual([1, 1]);
+		const kept = await runInDurableObject(stub, (_object, state) =>
+			state.storage.sql.exec("SELECT uuid, at, clock FROM identifies ORDER BY uuid").toArray(),
+		);
+		expect(kept).toEqual([
+			{ uuid: "0192a0b0-0000-7000-8000-000000000001", at: null, clock: null },
+			{ uuid: "0192a0b0-0000-7000-8000-000000000002", at: now, clock: now - 5 },
+		]);
+		expect(await store.identifies(project, day, base)).toBe(2);
 	});
 
 	it("spreads base hashes over every shard", () => {

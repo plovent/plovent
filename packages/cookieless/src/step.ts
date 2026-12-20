@@ -49,6 +49,7 @@ import {
 	cutUserAgent,
 	extractDistinctId,
 	isCookieless,
+	parseWireTime,
 	type WireEvent,
 	withBrowserNamed,
 } from "@plovent/wire-posthog";
@@ -179,6 +180,8 @@ interface Hashed {
 	wire: WireEvent;
 	uuid: string;
 	timestamp: number;
+	/** Its time as the device sent it, uncorrected (`Tracked.clock`). */
+	clock: number | null;
 	zone: string | undefined;
 	day: string;
 	salt: Uint8Array;
@@ -373,6 +376,7 @@ async function processBatch(
 			// An identify is counted once by its uuid, so one sent again must keep it.
 			uuid: text(wire.uuid) ?? crypto.randomUUID(),
 			timestamp,
+			clock: parseWireTime(wire.timestamp),
 			zone,
 			day,
 			salt,
@@ -426,6 +430,7 @@ async function processBatch(
 					kind: event.kind,
 					uuid: event.uuid,
 					timestamp: event.timestamp,
+					clock: event.clock,
 				})),
 			);
 			if (tracked.length !== same.length) {

@@ -488,7 +488,9 @@ exact id on PostHog's day), with PostHog's `$device_id` and a session of the
 server's, without its address or user agent and otherwise as sent; `/flags`
 evaluates each cookieless request under the id its visitor's events are
 under; the identify joins the visitor's hash to the person, and anonymous
-again they are someone new; a yes switches to posthog-js's cookie identity,
+again they are someone new, the flag read just before the identify, which
+posthog-js sends after it, the visitor's who read it (where PostHog, counting
+identifies as they arrive, makes it the next visitor's); a yes switches to posthog-js's cookie identity,
 linked to nothing, as PostHog links nothing. Counting by country, the same
 traffic from France is hashed with the address cut and its events cut to what
 counting needs, capture and `/flags` alike, and from Germany each event is

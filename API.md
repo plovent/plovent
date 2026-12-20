@@ -13680,8 +13680,14 @@ is counted with no identifier from the device:
   - `2`, stateful, the default: sessions end after 30 minutes without an
     event, and `$identify` works, a logged-in visitor's events joined to
     their person; a visitor who logs out on the same device is someone new,
-    as PostHog's is. The state — each visitor's sessions and identifies, by
-    base hash, never their address or user agent — is kept in `COOKIELESS`
+    as PostHog's is. An event is after an identify when it happened after
+    it, by the device's own clock where both carry one (else the server's
+    corrected time; in the same millisecond, by their order in a batch, else
+    their UUIDv7s), where PostHog counts identifies as they arrive: a flag
+    read just before `identify`, sent after it in posthog-js's next batch,
+    stays with the visitor who read it, under the id `/flags` evaluated it
+    for. The state — each visitor's sessions and identifies with their
+    times, by base hash, never their address or user agent — is kept in `COOKIELESS`
     objects a project, day and shard (16 a day), each deleted with its day's
     salt: one call per batch with cookieless events, none for a batch
     without.

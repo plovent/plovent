@@ -32,6 +32,7 @@ import { isCalendarDateValid, saltWindow } from "./hash.ts";
 import { CURRENT_SCHEME, schemeOf } from "./identity.ts";
 import type { CookielessStore, DaySalt } from "./step.ts";
 import {
+	type Identify,
 	type Session,
 	type StateStorage,
 	sessionKey,
@@ -90,10 +91,16 @@ const CARRY_SCHEMA = `
 	);
 `;
 
+/**
+ * An identify's `at` and `clock` are its times (`Identify`): `at` null only
+ * for one kept before times were, which every event counts as before it.
+ */
 const STATE_SCHEMA = `
 	CREATE TABLE IF NOT EXISTS identifies (
-		base TEXT NOT NULL,
-		uuid TEXT NOT NULL,
+		base  TEXT    NOT NULL,
+		uuid  TEXT    NOT NULL,
+		at    INTEGER,
+		clock INTEGER,
 		PRIMARY KEY (base, uuid)
 	);
 	CREATE TABLE IF NOT EXISTS sessions (
@@ -105,9 +112,22 @@ const STATE_SCHEMA = `
 	);
 `;
 
+/**
+ * Added with identifies' times: a visitor-day's object made before keeps
+ * its identifies, their times null, each counted before every event, as
+ * counting by arrival counted it for an event after; it goes with its day.
+ */
+const IDENTIFY_TIME_COLUMNS = [
+	"ALTER TABLE identifies ADD COLUMN at INTEGER",
+	"ALTER TABLE identifies ADD COLUMN clock INTEGER",
+];
+
 export class CookielessDO extends DurableObject {
 	/** Whether this instance has made or brought up to date the `salts` table. */
 	private saltsReady = false;
+
+	/** Whether this instance has given an `identifies` table made before its times. */
+	private identifiesReady = false;
 
 	private sql(): SqlStorage {
 		return objectSql(this.ctx.storage.sql, this.env);
@@ -180,10 +200,25 @@ export class CookielessDO extends DurableObject {
 	async track(day: string, events: readonly Tracked[]): Promise<Track[]> {
 		const window = saltWindow(day);
 		if (!window) throw new Error(`no day ${JSON.stringify(day)} to keep state for`);
+		this.identifiesTable();
 		const tracked = track(new SqlStateStorage(this.sql()), events);
 		// The state goes with the day's salt.
 		if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(window.until);
 		return tracked;
+	}
+
+	/** An `identifies` table made before its times given them, once an instance. */
+	private identifiesTable(): void {
+		if (this.identifiesReady) return;
+		if (this.hasTable("identifies")) {
+			const sql = this.sql();
+			const columns = sql
+				.exec<{ name: string }>("PRAGMA table_info(identifies)")
+				.toArray()
+				.map((column) => column.name);
+			if (!columns.includes("at")) for (const add of IDENTIFY_TIME_COLUMNS) sql.exec(add);
+		}
+		this.identifiesReady = true;
 	}
 
 	/** How many identifies a visitor's base hash has, for `/flags`: read, never written. */
@@ -265,20 +300,20 @@ class SqlStateStorage implements StateStorage {
 		);
 	}
 
-	identifies(bases: readonly string[]): Map<string, Set<string>> {
-		const found = new Map<string, Set<string>>();
+	identifies(bases: readonly string[]): Map<string, Identify[]> {
+		const found = new Map<string, Identify[]>();
 		if (!this.ready()) return found;
 		for (const part of inParts(bases)) {
 			const rows = this.sql
-				.exec<{ base: string; uuid: string }>(
-					`SELECT base, uuid FROM identifies WHERE base IN (${part.map(() => "?").join(", ")})`,
+				.exec<{ base: string; uuid: string; at: number | null; clock: number | null }>(
+					`SELECT base, uuid, at, clock FROM identifies WHERE base IN (${part.map(() => "?").join(", ")})`,
 					...part,
 				)
 				.toArray();
-			for (const { base, uuid } of rows) {
-				const uuids = found.get(base) ?? new Set<string>();
-				uuids.add(uuid);
-				found.set(base, uuids);
+			for (const { base, uuid, at, clock } of rows) {
+				const identifies = found.get(base) ?? [];
+				identifies.push({ uuid, at, clock });
+				found.set(base, identifies);
 			}
 		}
 		return found;
@@ -302,13 +337,19 @@ class SqlStateStorage implements StateStorage {
 	}
 
 	write(
-		identifies: ReadonlyArray<{ base: string; uuid: string }>,
+		identifies: ReadonlyArray<{ base: string } & Identify>,
 		sessions: ReadonlyArray<{ base: string; n: number } & Session>,
 	): void {
 		if (identifies.length === 0 && sessions.length === 0) return;
 		this.sql.exec(STATE_SCHEMA);
-		for (const { base, uuid } of identifies) {
-			this.sql.exec("INSERT OR IGNORE INTO identifies (base, uuid) VALUES (?, ?)", base, uuid);
+		for (const { base, uuid, at, clock } of identifies) {
+			this.sql.exec(
+				"INSERT OR IGNORE INTO identifies (base, uuid, at, clock) VALUES (?, ?, ?, ?)",
+				base,
+				uuid,
+				at,
+				clock,
+			);
 		}
 		for (const { base, n, session, last } of sessions) {
 			this.sql.exec(

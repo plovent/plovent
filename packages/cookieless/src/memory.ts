@@ -8,6 +8,7 @@
 import { isCalendarDateValid } from "./hash.ts";
 import { CURRENT_SCHEME } from "./identity.ts";
 import {
+	type Identify,
 	type Session,
 	type StateStorage,
 	sessionKey,
@@ -19,14 +20,18 @@ import type { CookielessStore, DaySalt } from "./step.ts";
 
 /** A visitor-day's state in memory. */
 export class MemoryStateStorage implements StateStorage {
-	readonly kept = new Map<string, Set<string>>();
+	readonly kept = new Map<string, Identify[]>();
 	readonly sessionsKept = new Map<string, Session>();
 
-	identifies(bases: readonly string[]): Map<string, Set<string>> {
-		const found = new Map<string, Set<string>>();
+	identifies(bases: readonly string[]): Map<string, Identify[]> {
+		const found = new Map<string, Identify[]>();
 		for (const base of bases) {
-			const uuids = this.kept.get(base);
-			if (uuids) found.set(base, new Set(uuids));
+			const identifies = this.kept.get(base);
+			if (identifies)
+				found.set(
+					base,
+					identifies.map((identify) => ({ ...identify })),
+				);
 		}
 		return found;
 	}
@@ -41,13 +46,13 @@ export class MemoryStateStorage implements StateStorage {
 	}
 
 	write(
-		identifies: ReadonlyArray<{ base: string; uuid: string }>,
+		identifies: ReadonlyArray<{ base: string } & Identify>,
 		sessions: ReadonlyArray<{ base: string; n: number } & Session>,
 	): void {
-		for (const { base, uuid } of identifies) {
-			const uuids = this.kept.get(base) ?? new Set<string>();
-			uuids.add(uuid);
-			this.kept.set(base, uuids);
+		for (const { base, ...identify } of identifies) {
+			const kept = this.kept.get(base) ?? [];
+			if (!kept.some((had) => had.uuid === identify.uuid)) kept.push(identify);
+			this.kept.set(base, kept);
 		}
 		for (const { base, n, session, last } of sessions) {
 			this.sessionsKept.set(sessionKey(base, n), { session, last });
@@ -93,6 +98,6 @@ export class MemoryCookielessStore implements CookielessStore {
 	}
 
 	async identifies(project: string, day: string, base: string): Promise<number> {
-		return this.states.get(`${project}\u0000${day}`)?.kept.get(base)?.size ?? 0;
+		return this.states.get(`${project}\u0000${day}`)?.kept.get(base)?.length ?? 0;
 	}
 }

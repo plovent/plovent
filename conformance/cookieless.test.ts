@@ -48,11 +48,12 @@
  * - An `$identify` sent cookieless has its `$anon_distinct_id`, the sentinel,
  *   replaced by the hash, so the visitor's id joins the person identified;
  *   events under the identified id keep it; and the visitor anonymous again
- *   is someone new, `n` one higher. `n` counts the identifies that arrived
- *   before an event, not those that happened before it: posthog-js sends
- *   `$identify` at once and the rest in batches, so an event the page
- *   captured before the identify and sent after it is the new visitor's, in
- *   PostHog and here alike.
+ *   is someone new, `n` one higher. `n` counts the identifies that happened
+ *   before an event, by the device's clock, where PostHog counts those that
+ *   arrived before it: posthog-js sends `$identify` at once and the rest in
+ *   batches, so an event the page captured before the identify and sent
+ *   after it is the new visitor's in PostHog, and here the visitor's who
+ *   captured it, under the id `/flags` evaluated it for.
  * - `/flags` asked for the sentinel evaluates the hash its events are under,
  *   from the request's address, `Origin`, `User-Agent` and the body's
  *   `timezone` and `sent_at`.
@@ -573,16 +574,31 @@ describe.each([
 		const second = sent.findIndex((event, i) => i > identify && event.event === "$pageview");
 		expect(identify).toBeGreaterThan(0);
 		expect(second).toBeGreaterThan(identify);
-		// Each event's `n` as PostHog counts it, by when it arrives, not when it happened: an
-		// event under the sentinel after the identify is the new visitor's, `n` 1, even one the
-		// page captured before it (posthog-js sends `$identify` at once, and the rest in batches),
-		// as `$feature_flag_called` here; one under the id given, the identified visitor's, `n` 0.
-		let identifies = 0;
+		// Each event's `n`, the identifies that happened before it by the page's clock: an event
+		// under the sentinel after the identify is the new visitor's, `n` 1; one under the id given,
+		// the identified visitor's, `n` 0.
+		const identifiedAt = sent
+			.filter((event) => event.event === "$identify")
+			.map((event) => Date.parse(event.timestamp));
 		const ns = sent.map((event) => {
-			if (event.event === "$identify") return identifies++;
-			return event.properties.distinct_id === SENTINEL ? identifies : identifies - 1;
+			const at = Date.parse(event.timestamp);
+			const before = identifiedAt.filter((identified) => identified < at).length;
+			if (event.event === "$identify" || event.properties.distinct_id === SENTINEL) return before;
+			return identifiedAt.filter((identified) => identified <= at).length - 1;
 		});
 		expect(ns.slice(second).every((n) => n === 1)).toBe(true);
+		// posthog-js sends `$identify` at once and the rest in batches: the flag the page read just
+		// before the identify is sent after it, and is the visitor's who read it, where PostHog,
+		// counting identifies as they arrive, makes it the next anonymous visitor's.
+		const flagRead = sent.findIndex(
+			(event, i) =>
+				i > identify &&
+				event.event === "$feature_flag_called" &&
+				event.properties.distinct_id === SENTINEL,
+		);
+		expect(flagRead).toBeGreaterThan(identify);
+		expect(flagRead).toBeLessThan(second);
+		expect(ns[flagRead]).toBe(0);
 		expect(
 			stored.map((event) => [event?.event, event?.distinct_id, propertiesOf(event).$device_id]),
 		).toEqual(
