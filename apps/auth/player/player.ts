@@ -98,6 +98,8 @@ interface Track {
 	/** Whether its Replayer has played its last event, and stopped. */
 	finished: boolean;
 	size: { width: number; height: number } | null;
+	/** The addresses it was at, in order: each from its moment on. */
+	pages: Array<{ at: number; href: string }>;
 }
 
 export class Player {
@@ -115,6 +117,8 @@ export class Player {
 	skip = true;
 	/** Called whenever what the controls show may have changed. */
 	onChange: () => void = () => {};
+	/** Called as playback jumps a stretch without activity, with how long it was. */
+	onSkip: (ms: number) => void = () => {};
 
 	private readonly stage: HTMLElement;
 	private readonly tracks = new Map<string, Track>();
@@ -148,6 +152,34 @@ export class Player {
 			: null;
 	}
 
+	/** The address of the page shown, as the recorder said it; null where it said none. */
+	get href(): string | null {
+		const pages = this.current?.pages ?? [];
+		return pages[Math.max(0, upper(pages, this.position, (page) => page.at) - 1)]?.href ?? null;
+	}
+
+	/** The shown window's size, as recorded. */
+	get viewport(): { width: number; height: number } | null {
+		return this.current?.size ?? null;
+	}
+
+	/** Everything before this has arrived, epoch ms. */
+	get buffered(): number {
+		return this.loadedUntil;
+	}
+
+	/** The stretches skipping jumps, of what has arrived: from the last activity to the next. */
+	idle(): Array<[number, number]> {
+		const stretches: Array<[number, number]> = [];
+		let last = this.activity[0];
+		if (last === undefined) return stretches;
+		for (const at of [...this.activity, ...(this.complete ? [this.end] : [])]) {
+			if (at - last > INACTIVE_MS) stretches.push([last, at]);
+			last = at;
+		}
+		return stretches;
+	}
+
 	/** Events from a block, in time order. */
 	add(lines: readonly Line[]): void {
 		const touched = new Set<Track>();
@@ -160,6 +192,9 @@ export class Player {
 				insertSorted(this.activity, event.timestamp, itself);
 			}
 			this.end = Math.max(this.end, event.timestamp);
+			const href = event.type === META ? (event.data as { href?: unknown } | undefined)?.href : "";
+			if (typeof href === "string" && href !== "")
+				insertSorted(track.pages, { at: event.timestamp, href }, (page) => page.at);
 			if (!track.replayer) continue;
 			// Older than what its Replayer has, which would cast it at once, out of
 			// order: the Replayer is made again from the window's events instead.
@@ -297,10 +332,10 @@ export class Player {
 		const last = this.activity[index - 1];
 		const next = this.activity[index];
 		if (last === undefined || this.position - last < SKIP_AFTER_MS) return;
-		if (next !== undefined && next - last > INACTIVE_MS) this.seek(next);
-		else if (next === undefined && this.complete && this.end - last > INACTIVE_MS) {
-			this.seek(this.end);
-		}
+		const to = next ?? (this.complete ? this.end : undefined);
+		if (to === undefined || to - last <= INACTIVE_MS) return;
+		this.onSkip(to - this.position);
+		this.seek(to);
 	}
 
 	/**
@@ -342,6 +377,7 @@ export class Player {
 				stale: false,
 				finished: false,
 				size: null,
+				pages: [],
 			};
 			this.tracks.set(id, track);
 			this.retitle();

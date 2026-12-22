@@ -328,6 +328,43 @@ async function main() {
 			(await page.locator('#timeline .entry[aria-current="true"]').count()) === 1,
 		);
 
+		check(
+			"an error opens its issue in the app",
+			(await page
+				.locator("#timeline a", { hasText: "Open the issue" })
+				.first()
+				.getAttribute("href")) === "/errors/issue-1?project=default",
+		);
+		const flags = await page.locator("#timeline .entry", { hasText: "new-checkout: true" }).count();
+		check("a flag says its answer", flags > 0, flags);
+		await page.click(".filters button:has-text('Problems')");
+		const visible = () => page.locator("#timeline li:not([hidden]) .kind").allTextContents();
+		const problems = await visible();
+		check(
+			"the panel narrows to its problems",
+			problems.length > 0 && problems.every((kind) => /Error|error/.test(kind)),
+			problems,
+		);
+		await page.fill("#timeline input[type=search]", "no such thing");
+		check("a search of nothing says so", await page.isVisible("#timeline-none"));
+		await page.fill("#timeline input[type=search]", "");
+		await page.click(".filters button:has-text('All')");
+		check("the track marks what happened", (await page.locator("#track .marks i").count()) > 0);
+		check(
+			"the page's address is said",
+			/^https?:/.test((await page.textContent("#address")) ?? ""),
+			await page.textContent("#address"),
+		);
+		await page.hover("#track", { position: { x: 200, y: 14 } });
+		check("the track says the moment under the pointer", await page.isVisible("#track .tip"));
+		await page.keyboard.press("?");
+		check("? lists the keys", await page.isVisible("#keys"));
+		await page.keyboard.press("Escape");
+		await page.click("#over");
+		check("a click on the picture plays it", (await page.textContent("#play")) === "Pause");
+		await page.click("#over");
+		check("and pauses it", (await page.textContent("#play")) === "Play");
+
 		// The second page of the recording: its own full snapshot, rebuilt as the clock passes it.
 		await page.keyboard.press("End");
 		const second = await page.evaluate(() => {
@@ -388,6 +425,45 @@ async function main() {
 			`${took} ms for ${await time()}`,
 		);
 		await page.screenshot({ path: path.join(scratch, "windows.png"), fullPage: true });
+
+		// From the app's list: back to it, and on to the next, which plays.
+		await page.evaluate(
+			(ids) =>
+				sessionStorage.setItem(
+					"plovent.replays",
+					JSON.stringify({ project: "default", back: "/replays?project=default&range=30d", ids }),
+				),
+			[session, WINDOWS_SESSION],
+		);
+		await page.goto(`${ORIGIN}/recordings/${session}?project=default`);
+		await page.waitForFunction(
+			() => document.getElementById("play")?.textContent === "Pause",
+			null,
+			{
+				timeout: 20_000,
+			},
+		);
+		check("opened from the list, it plays", true);
+		check(
+			"and goes back to the list as it was",
+			(await page.getAttribute("#list", "href")) === "/replays?project=default&range=30d",
+		);
+		check("its place in the list is said", (await page.textContent("#place")) === "1 of 2");
+		await Promise.all([page.waitForURL(new RegExp(WINDOWS_SESSION)), page.click("#next")]);
+		check("Next opens the next recording", (await page.textContent("#place")) === "2 of 2");
+		await page.setViewportSize({ width: 390, height: 844 });
+		await sleep(500);
+		const sideways = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+		);
+		check("a phone shows it without scrolling sideways", sideways <= 0, sideways);
+		await page.screenshot({ path: path.join(scratch, "phone.png"), fullPage: true });
+		await page.emulateMedia({ colorScheme: "dark" });
+		await page.setViewportSize({ width: 1360, height: 900 });
+		await sleep(300);
+		await page.screenshot({ path: path.join(scratch, "dark.png"), fullPage: true });
+		await page.emulateMedia({ colorScheme: "light" });
+		await page.evaluate(() => sessionStorage.clear());
 
 		// A long recording: playing before it has all arrived, and never holding the page up as it does.
 		const opened = Date.now();

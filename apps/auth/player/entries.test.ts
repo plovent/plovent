@@ -5,7 +5,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { CLOUDFLARE_TRACES, clock, entriesOf, kindName, tracesUrlOf } from "./entries.ts";
+import { queueOf } from "./queue.ts";
+import { CLOUDFLARE_TRACES, clock, entriesOf, groupOf, kindName, tracesUrlOf } from "./entries.ts";
 
 const START = Date.parse("2026-10-16T09:12:05.000Z");
 
@@ -56,6 +57,34 @@ describe("the timeline's entries", () => {
 		]);
 	});
 
+	it("are said in their kinds' own words, as the API answers them", () => {
+		const said = (item: Record<string, unknown>) =>
+			entriesOf({ entries: [{ time: "2026-10-16T09:12:06.000Z", ...item }] }, START).map(
+				({ kind, label }) => `${groupOf(kind)} | ${kindName(kind)} | ${label}`,
+			)[0];
+		expect(said({ kind: "page", url: "https://shop.example/" })).toBe(
+			"page | Page view | https://shop.example/",
+		);
+		expect(said({ kind: "page", screen: "Cart" })).toBe("page | Page view | Cart");
+		expect(said({ kind: "rage_click", tag: "button" })).toBe("problem | Rage click | button");
+		expect(said({ kind: "exception", type: "TypeError", message: "x is undefined" })).toBe(
+			"problem | Error | TypeError: x is undefined",
+		);
+		expect(said({ kind: "console", level: "warn", message: "slow" })).toBe(
+			"problem | Console warning | slow",
+		);
+		expect(said({ kind: "network", method: "GET", status: 0, url: "/api" })).toBe(
+			"problem | Failed request | GET no answer /api",
+		);
+		expect(said({ kind: "flag", flag: "new-checkout", value: false })).toBe(
+			"event | Flag | new-checkout: false",
+		);
+		expect(said({ kind: "event", event: "signed_up" })).toBe("event | Event | signed_up");
+		expect(said({ kind: "left", url: "https://shop.example/" })).toBe(
+			"page | Left | https://shop.example/",
+		);
+	});
+
 	it("open traces in the project's Cloudflare account where the API names it", () => {
 		const own = "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/observability/traces";
 		expect(tracesUrlOf({ traces: own })).toBe(own);
@@ -78,5 +107,30 @@ describe("times on the player", () => {
 		expect(clock(65_400)).toBe("1:05");
 		expect(clock(3_725_000)).toBe("1:02:05");
 		expect(clock(-5)).toBe("0:00");
+	});
+});
+
+describe("the list a recording was opened from", () => {
+	const kept = (over: Record<string, unknown> = {}) =>
+		JSON.stringify({ project: "shop", back: "/replays?range=30d", ids: ["a", "b", "c"], ...over });
+
+	it("says the recordings either side, and the way back", () => {
+		expect(queueOf(kept(), "b", "shop")).toEqual({
+			back: "/replays?range=30d",
+			previous: "a",
+			next: "c",
+			place: 2,
+			of: 3,
+		});
+		expect(queueOf(kept(), "c", "shop")).toMatchObject({ next: null });
+	});
+
+	it("is none where it is another list's, or not as it should be", () => {
+		expect(queueOf(null, "b", "shop")).toBeNull();
+		expect(queueOf("{", "b", "shop")).toBeNull();
+		expect(queueOf(kept(), "z", "shop")).toBeNull();
+		expect(queueOf(kept(), "b", "other")).toBeNull();
+		expect(queueOf(kept({ back: "//evil.example" }), "b", "shop")).toBeNull();
+		expect(queueOf(kept({ back: "javascript:alert(1)" }), "b", "shop")).toBeNull();
 	});
 });

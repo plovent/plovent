@@ -340,6 +340,7 @@ interface Summary {
 	recording_duration?: number;
 	active_seconds?: number;
 	click_count?: number;
+	keypress_count?: number;
 	console_error_count?: number;
 	start_url?: string | null;
 	snapshot_source?: string;
@@ -360,23 +361,64 @@ function lasted(seconds: number): string {
 const plural = (count: number, one: string, many: string) =>
 	`${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 
-/** What the summary says of a recording, in a sentence: when and where it began, how long, and its clicks and errors. */
+/** A page's address without its scheme, as a title reads it. */
+const shortPage = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+
+/** What the summary says of a recording, under its title: when, how long, and its clicks, keys and errors. */
 function factsOf(summary: Summary): string {
-	const began = summary.start_time
-		? `Started ${escape(when(summary.start_time))}${summary.start_url ? ` on <span class="page">${escape(summary.start_url)}</span>` : ""}`
-		: "";
 	const facts = [
-		began,
+		summary.start_time
+			? `<time datetime="${escape(summary.start_time)}" data-local>${escape(when(summary.start_time))}</time>`
+			: "",
 		typeof summary.recording_duration === "number"
-			? `${began ? "lasted" : "Lasted"} ${lasted(summary.recording_duration)}${summary.ongoing ? ", and is still recording" : ""}`
+			? `${lasted(summary.recording_duration)}${typeof summary.active_seconds === "number" ? `, ${lasted(summary.active_seconds)} active` : ""}`
 			: "",
 		typeof summary.click_count === "number" ? plural(summary.click_count, "click", "clicks") : "",
+		summary.keypress_count ? plural(summary.keypress_count, "key press", "key presses") : "",
 		typeof summary.console_error_count === "number"
-			? plural(summary.console_error_count, "console error", "console errors")
+			? `<span${summary.console_error_count > 0 ? ' class="bad"' : ""}>${plural(summary.console_error_count, "console error", "console errors")}</span>`
 			: "",
+		summary.snapshot_source === "mobile" ? "Mobile app" : "",
+		summary.ongoing ? "Still recording" : "",
 	].filter(Boolean);
-	return facts.length > 0 ? `${facts.join("; ")}.` : "";
+	return `<ul class="facts">${facts.map((fact) => `<li>${fact}</li>`).join("")}</ul>`;
 }
+
+/** The player's icons, drawn here as this page has no script but the player's: 20 by 20, in the text's colour. */
+const icon = (path: string) =>
+	`<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">${path}</svg>`;
+const stroked = (d: string) =>
+	icon(
+		`<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`,
+	);
+const ICONS = {
+	play: icon(
+		`<path class="of-play" d="M6 3.9v12.2c0 .7.8 1.1 1.4.7l9-6.1a.9.9 0 0 0 0-1.4l-9-6.1C6.8 2.8 6 3.2 6 3.9z" fill="currentColor"/><path class="of-pause" d="M5.5 3.5h3v13h-3zM11.5 3.5h3v13h-3z" fill="currentColor"/>`,
+	),
+	back: stroked("M4 4v4h4M4.3 8A6.5 6.5 0 1 1 3.5 11"),
+	forward: stroked("M16 4v4h-4M15.7 8A6.5 6.5 0 1 0 16.5 11"),
+	full: stroked("M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"),
+	link: stroked(
+		"M8.5 11.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-1 1M11.5 8.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l1-1",
+	),
+	previous: stroked("M12 4.5 6.5 10l5.5 5.5"),
+	next: stroked("M8 4.5 13.5 10 8 15.5"),
+};
+
+/** The player's keys, as its dialog lists them. */
+const KEYS: ReadonlyArray<readonly [string, string]> = [
+	["Space or K", "Play or pause"],
+	["← and →", "Five seconds back or on"],
+	["J and L", "Ten seconds back or on"],
+	["P and N", "The entry before or after, in What happened"],
+	["Shift P and Shift N", "The recording before or after, in the list you came from"],
+	["&lt; and &gt;", "Slower or faster"],
+	["S", "Skip inactivity, or play it"],
+	["F", "Full screen"],
+	["C", "Copy a link to this moment"],
+	["Home and End", "The start or the end"],
+	["?", "These keys"],
+];
 
 /** `GET /recordings/{id}`: the player. */
 async function recordingPage(
@@ -392,7 +434,10 @@ async function recordingPage(
 		env,
 		auth,
 		project,
-		withProject(`/recordings/${id}`, project),
+		// Back to the moment named, too, once signed in.
+		asked.at === null || asked.still
+			? withProject(`/recordings/${id}`, project)
+			: `/recordings/${id}?${new URLSearchParams({ ...(project ? { project } : {}), at: String(asked.at) })}`,
 		false,
 	);
 	if ("refused" in seen) return seen.refused;
@@ -402,7 +447,9 @@ async function recordingPage(
 		askApi(env, token, project, `/v0/recordings/${id}/snapshots`),
 	]);
 	const signedIn = `<p class="muted">Signed in as ${escape(seen.user.name)}.</p>`;
-	const crumbs = `<p class="crumbs"><a href="${escape(withProject("/recordings", project))}">Recordings${project ? ` in ${escape(project)}` : ""}</a></p>`;
+	// The app's list, with its filters, for a person whose sign-in reads the app's questions; else this Worker's own.
+	const listed = capOf(seen.user.scopes).includes("query:read") ? "/replays" : "/recordings";
+	const crumbs = `<p class="crumbs"><a id="list" href="${escape(withProject(listed, project))}">${ICONS.previous}${listed === "/replays" ? "Replays" : "Recordings"}</a></p>`;
 	// A summary not read, its body let go.
 	if (summaryAnswer.status !== 200) await summaryAnswer.body?.cancel();
 	if (sourcesAnswer.status === 404) {
@@ -435,7 +482,8 @@ async function recordingPage(
 			? (((await summaryAnswer.json()) as { recording?: Summary }).recording ?? null)
 			: null;
 	if (asked.still) return stillPage(id, project, blocks, asked);
-	const heading = `${crumbs}<h1>Recording <code>${escape(id)}</code></h1><p class="lead">${summary ? factsOf(summary) : "Its summary is not in yet: a recording is listed within minutes of its first block, and plays from its blocks meanwhile."}</p>`;
+	const title = summary?.start_url ? shortPage(summary.start_url) : "Recording";
+	const heading = `<header class="top"><div>${crumbs}<h1 title="${escape(summary?.start_url ?? "")}">${escape(title)}</h1>${summary ? factsOf(summary) : `<p class="lead">Its summary is not in yet: a recording is listed within minutes of its first block, and plays from its blocks meanwhile.</p>`}</div><nav class="queue" id="queue" aria-label="Recordings in the list" hidden><a id="previous" title="Previous recording (Shift P)">${ICONS.previous}<span class="visually-hidden">Previous recording</span></a><span id="place"></span><a id="next" title="Next recording (Shift N)">${ICONS.next}<span class="visually-hidden">Next recording</span></a></nav></header>`;
 	if (blocks.length === 0) {
 		return view("Recording", `${heading}<p>It has nothing to play yet.</p>${signedIn}`);
 	}
@@ -446,26 +494,32 @@ async function recordingPage(
 		.join("");
 	const total = Math.max(0, end - start);
 	return view(
-		"Recording",
+		title === "Recording" ? title : `Recording of ${title}`,
 		`${heading}
-<div class="recording" id="recording" data-session="${escape(id)}" data-project="${escape(project ?? "")}" data-blocks="${escape(JSON.stringify(blocks))}"${asked.at === null ? "" : ` data-at="${asked.at}"`}>
-<div class="player">
-<div class="stage" id="stage"><p class="stage-note" id="stage-note">Loading the recording…<noscript> The player needs JavaScript.</noscript></p></div>
+<div class="recording" id="recording" data-session="${escape(id)}" data-project="${escape(project ?? "")}" data-blocks="${escape(JSON.stringify(blocks))}" data-play="play"${asked.at === null ? "" : ` data-at="${asked.at}"`}>
+<div class="player" id="player">
+<div class="page-bar"><span class="address" id="address"></span><span id="window" hidden></span><span id="viewport"></span></div>
+<div class="stage" id="stage"><p class="stage-note" id="stage-note">Loading the recording…<noscript> The player needs JavaScript.</noscript></p><button type="button" class="over" id="over" tabindex="-1" aria-hidden="true"><span class="big">${ICONS.play}</span></button><p class="flash" id="flash" role="status"></p></div>
 <div class="controls">
-<button type="button" id="play" disabled aria-keyshortcuts="Space K">Play</button>
-<label for="seek" class="visually-hidden">Position</label><input type="range" id="seek" min="0" max="${total}" step="1000" value="0" disabled>
+<div class="track" id="track"><label for="seek" class="visually-hidden">Position</label><input type="range" id="seek" min="0" max="${total}" step="1000" value="0" disabled></div>
+<button type="button" class="plain" id="play" disabled aria-keyshortcuts="Space K">${ICONS.play}<span class="visually-hidden" id="play-label">Play</span></button>
+<button type="button" class="plain" id="back" title="Ten seconds back (J)" aria-label="Ten seconds back">${ICONS.back}</button>
+<button type="button" class="plain" id="forward" title="Ten seconds on (L)" aria-label="Ten seconds on">${ICONS.forward}</button>
 <span class="time" id="time">0:00</span>
-<span><label for="speed">Speed</label> <select id="speed">${speeds}</select></span>
-<span class="check"><input type="checkbox" id="skip" checked><label for="skip">Skip inactivity</label></span>
-<span class="muted" id="window" hidden></span>
 <span class="muted" id="waiting" hidden>Waiting for the rest of the recording</span>
 <span class="muted" id="progress"></span>
+<span class="gap"></span>
+<span class="check"><input type="checkbox" id="skip" checked><label for="skip">Skip inactivity</label></span>
+<span class="speed"><label for="speed">Speed</label> <select id="speed">${speeds}</select></span>
+<button type="button" class="plain" id="link" title="Copy a link to this moment (C)" aria-label="Copy a link to this moment">${ICONS.link}</button>
+<button type="button" class="plain" id="help" title="Keys (?)" aria-label="Keys">?</button>
+<button type="button" class="plain" id="full" title="Full screen (F)" aria-label="Full screen">${ICONS.full}</button>
 </div>
-<p class="muted keys"><kbd>Space</kbd> or <kbd>K</kbd> plays and pauses; <kbd>←</kbd> and <kbd>→</kbd> move five seconds, <kbd>J</kbd> and <kbd>L</kbd> ten; <kbd>Home</kbd> and <kbd>End</kbd> go to the start and the end; <kbd>&lt;</kbd> and <kbd>&gt;</kbd> change the speed.</p>
 </div>
-<aside class="timeline" id="timeline" aria-labelledby="timeline-heading" hidden><h2 id="timeline-heading">What happened</h2><ol></ol></aside>
+<aside class="timeline" id="timeline" aria-labelledby="timeline-heading" hidden><h2 id="timeline-heading">What happened</h2><input type="search" aria-label="Search what happened" placeholder="Search"><div class="filters" role="group" aria-label="Show"></div><p class="muted" id="timeline-none" hidden>Nothing matches.</p><ol></ol></aside>
 </div>
-<p class="muted">It plays as it was recorded, in this page: none of the recorded page's scripts run, and canvases show as first drawn. Signed in as ${escape(seen.user.name)}.</p>`,
+<dialog id="keys" aria-labelledby="keys-heading"><h2 id="keys-heading">Keys</h2><dl>${KEYS.map(([key, what]) => `<div><dt>${key}</dt><dd>${what}</dd></div>`).join("")}</dl><form method="dialog"><button class="secondary">Close</button></form></dialog>
+<p class="muted foot">None of the recorded page's scripts run, and canvases show as first drawn. Session <code>${escape(id)}</code>. Signed in as ${escape(seen.user.name)}.</p>`,
 		200,
 		"recordings",
 	);

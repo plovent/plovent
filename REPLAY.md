@@ -226,6 +226,11 @@ and `test_session_recording_snapshots_api_blob_v2.py`.
   through PostHog's mobile transformer (`apps/auth/player/mobile/`, ported
   at commit 904f80264e6788cdaf4514fd225b71e59b402632), and its screenshots
   are framed as PostHog's player frames them (`mobile/frames.ts`).
+  The position's track marks the timeline's pages, problems and events and
+  the stretches skipping jumps, and the panel beside it narrows by kind and
+  by a search. Opened from one of the app's lists, the player goes back to
+  it as it was, and on to its next recording, by what the list left in the
+  tab's storage (`player/queue.ts`): session ids, and the list's address.
 - **`ongoing`** is a block arriving in the last 5 minutes, as in PostHog.
   Pipelines' five-minute roll keeps a session's latest rows from the table
   until they commit, and with the two equal a session still recording reads

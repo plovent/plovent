@@ -343,18 +343,21 @@ function summaryOf(session: string) {
 
 /** What the session's events say happened: its pages, clicks and console errors. */
 function timelineOf(session: string) {
-	const out: Array<{ timestamp: string; kind: string; label: string }> = [];
+	const out: Array<{ time: string; kind: string } & Record<string, unknown>> = [];
 	for (const event of recorded.get(session) ?? []) {
 		const at = new Date(event.timestamp as number).toISOString();
 		const data = (event.data ?? {}) as Record<string, unknown>;
-		if (event.type === 4)
-			out.push({ timestamp: at, kind: "$pageview", label: String(data.href ?? "") });
+		if (event.type === 4) out.push({ time: at, kind: "page", url: String(data.href ?? "") });
 		if (event.type === 3 && data.source === 2 && data.type === 2) {
-			out.push({ timestamp: at, kind: "click", label: `node ${String(data.id)}` });
+			out.push({ time: at, kind: "click", tag: "button", text: `node ${String(data.id)}` });
 		}
 		const payload = data.payload as { level?: string; payload?: string[] } | undefined;
 		if (event.type === 6 && data.plugin === "rrweb/console@1" && payload?.level === "error") {
-			out.push({ timestamp: at, kind: "console_error", label: (payload.payload ?? []).join(" ") });
+			const message = (payload.payload ?? []).join(" ");
+			out.push({ time: at, kind: "console", level: "error", message });
+			// What the site's own SDK would have sent of it, which the recording alone does not hold.
+			out.push({ time: at, kind: "exception", type: "Error", message, issue_id: "issue-1" });
+			out.push({ time: at, kind: "flag", flag: "new-checkout", value: true });
 		}
 	}
 	return out;
@@ -400,7 +403,7 @@ export default {
 		const { blocks } = await sessionBlocks(store, PROJECT, session);
 		if (blocks.length === 0)
 			return Response.json({ detail: "Recording not found" }, { status: 404 });
-		if (what === "timeline") return Response.json({ timeline: timelineOf(session) });
+		if (what === "timeline") return Response.json({ entries: timelineOf(session) });
 		if (what === "cloudflare") {
 			return Response.json({
 				"session.id": session,

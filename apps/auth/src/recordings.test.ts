@@ -331,10 +331,11 @@ describe("the player", () => {
 	it("shows the recording's facts, escaped, its blocks for the script, and labelled controls", async () => {
 		const { go } = await signedIn([SCOPE]);
 		const html = await (await go(`/recordings/${KNOWN}?project=shop`)).text();
-		expect(html).toContain("Started 2026-10-16 09:12:05 UTC on");
+		expect(html).toContain(`data-local>2026-10-16 09:12:05 UTC</time>`);
 		expect(html).toContain("https://shop.example/&#60;script&#62;");
 		expect(html).not.toContain("<script>");
-		expect(html).toContain("lasted 4s; 1 click; 2 console errors.");
+		expect(html).toContain("<li>1 click</li>");
+		expect(html).toContain(`<li><span class="bad">2 console errors</span></li>`);
 		const blocks = /data-blocks="([^"]*)"/.exec(html)?.[1] as string;
 		expect(JSON.parse(blocks.replaceAll("&#34;", '"'))).toEqual([
 			[AT, AT + 1],
@@ -348,7 +349,12 @@ describe("the player", () => {
 		expect(html).toContain(
 			`<aside class="timeline" id="timeline" aria-labelledby="timeline-heading" hidden>`,
 		);
+		// Back to this Worker's own list, or the app's for a person whose sign-in reads its questions.
 		expect(html).toContain(`href="/recordings?project=shop"`);
+		const reader = await signedIn([SCOPE, "query:read"]);
+		expect(await (await reader.go(`/recordings/${KNOWN}?project=shop`)).text()).toContain(
+			`href="/replays?project=shop"`,
+		);
 	});
 
 	it("asks the API as the person, with a token for the recordings alone", async () => {

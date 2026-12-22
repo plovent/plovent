@@ -8,9 +8,9 @@
 
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
-import { XIcon } from "@phosphor-icons/react";
+import { ArrowClockwiseIcon, XIcon } from "@phosphor-icons/react";
 import { Row, Stack } from "@plovent/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useIsFetching, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -52,10 +52,7 @@ export function Replays() {
 		Boolean(filters.length || filters.failed || filters.page || filters.event) || email !== "";
 	return (
 		<>
-			<PageHeader
-				title="Replays"
-				description="Session recordings: what people did on screen. Each opens in the player."
-			>
+			<PageHeader title="Replays" description="Session recordings: what people did on screen.">
 				<RangeChoice />
 			</PageHeader>
 			<PageBody>
@@ -64,19 +61,24 @@ export function Replays() {
 					wide
 					stale={stale}
 					aside={
-						<Choice
-							label="Sort"
-							value={filters.order ?? "start_time"}
-							choices={ORDERS}
-							onChange={(order) =>
-								set({ order: order === "start_time" ? undefined : (order as Order) })
-							}
-						/>
+						<Row gap="xs" alignItems="center">
+							<Choice
+								quiet
+								label="Sort"
+								value={filters.order ?? "start_time"}
+								choices={ORDERS}
+								onChange={(order) =>
+									set({ order: order === "start_time" ? undefined : (order as Order) })
+								}
+							/>
+							<AskAgain />
+						</Row>
 					}
 				>
 					<Stack gap="m">
-						<Row gap="s" alignItems="end" flexWrap>
+						<Row gap="s" alignItems="center" flexWrap>
 							<Choice
+								quiet
 								label="Length"
 								value={filters.length ?? ANY}
 								choices={{ [ANY]: "Any length", ...labelsOf(LENGTHS) }}
@@ -85,6 +87,7 @@ export function Replays() {
 								}
 							/>
 							<Choice
+								quiet
 								label="Errors"
 								value={filters.failed ?? ANY}
 								choices={{ [ANY]: "With or without errors", ...FAILURES }}
@@ -94,14 +97,14 @@ export function Replays() {
 							/>
 							<TextFilter
 								label="Went to a page"
-								placeholder="/checkout"
+								placeholder="Page, as /checkout"
 								value={filters.page ?? ""}
 								onChange={(page) => set({ page: page || undefined })}
 							/>
 							<SubmitOnEnter onSubmit={() => setEmail(typedEmail.trim())}>
 								<Input
-									label="Person's email"
-									placeholder="Part of an email"
+									aria-label="Person's email, or part of it"
+									placeholder="Person's email"
 									size="sm"
 									type="search"
 									value={typedEmail}
@@ -162,6 +165,26 @@ export function Replays() {
 const labelsOf = <T extends Record<string, { label: string }>>(choices: T) =>
 	Object.fromEntries(Object.entries(choices).map(([key, choice]) => [key, choice.label]));
 
+/** The list asked again, for what was recorded since: live sessions land by the minute. */
+function AskAgain() {
+	const project = useProject();
+	const queryClient = useQueryClient();
+	const key = ["recordings", project.id];
+	const asking = useIsFetching({ queryKey: key }) > 0;
+	return (
+		<Button
+			size="sm"
+			variant="ghost"
+			shape="square"
+			icon={<ArrowClockwiseIcon />}
+			aria-label="Refresh the list"
+			title="Refresh the list"
+			loading={asking}
+			onClick={() => void queryClient.invalidateQueries({ queryKey: key })}
+		/>
+	);
+}
+
 /** Text taken on Enter or on leaving the field, so the list isn't asked again at each key. */
 function TextFilter({
 	label,
@@ -182,7 +205,7 @@ function TextFilter({
 	};
 	return (
 		<Input
-			label={label}
+			aria-label={label}
 			placeholder={placeholder}
 			size="sm"
 			type="search"
