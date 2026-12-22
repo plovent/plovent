@@ -4,6 +4,7 @@
  * and each other call as the test says, keeping every call it was sent.
  */
 
+import { APP_CHANGES } from "@plovent/api/app-calls";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
@@ -29,6 +30,28 @@ const DISCOVERY = {
 	// Who's asking, as discovery always says: a maker's id that's theirs reads "You".
 	token: { id: "oauth:me" },
 };
+
+/**
+ * A change with a field the auth Worker lets the app send nowhere, refused as
+ * it refuses it (`apps/auth/src/changes.ts`): a field the API takes and the
+ * app's calls (`@plovent/api/app-calls`) do not name fails here too.
+ */
+function refusal({ method, path, body }: Sent) {
+	const route = path.replace(/\?.*$/, "");
+	const change = APP_CHANGES.find((one) => one.method === method && one.path.test(route));
+	const others = Object.keys(change && body ? body : {}).filter(
+		(key) => !change?.fields.includes(key as never),
+	);
+	if (others.length === 0) return null;
+	return Response.json(
+		{
+			type: "invalid_request",
+			code: "invalid_value",
+			detail: `The app does not change ${others.join(", ")} here`,
+		},
+		{ status: 400 },
+	);
+}
 
 /** Lets the stand-in answer and React render what it said. */
 export async function settle(times = 8) {
@@ -87,6 +110,8 @@ export async function renderApp(
 					return Response.json({ features: {}, ...(discovery as object) });
 				}
 				sent.push(one);
+				const refused = refusal(one);
+				if (refused) return refused;
 				return (
 					(await answer(one)) ??
 					Response.json(

@@ -71,6 +71,7 @@ const FORM = "(?!(?:submissions|addresses|export|erase)$)[a-z0-9][a-z0-9_-]{0,63
 const FORM_FIELDS = [
 	"name",
 	"fields",
+	"layout",
 	"redirect",
 	"retention_days",
 	"agents",
