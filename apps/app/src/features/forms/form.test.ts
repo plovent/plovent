@@ -2,7 +2,6 @@
 
 import { describe, expect, it } from "vitest";
 
-import { gapAt } from "./drag.ts";
 import {
 	type Block,
 	blockOf,
@@ -15,7 +14,6 @@ import {
 	inTheWay,
 	layoutOf,
 	markupOf,
-	moved,
 	namesOf,
 	nextKey,
 	problemsOf,
@@ -50,14 +48,8 @@ const keys = (blocks: readonly Block[]) => blocks.map((one) => one.key);
 describe("its blocks", () => {
 	const blocks = [block(1, "text"), block(2, "email"), block(3, "date")];
 
-	it("are put in and moved by the gap they land in", () => {
+	it("are put in at the gap they land in", () => {
 		expect(keys(putIn(blocks, block(nextKey(blocks), "url"), 1))).toEqual([1, 4, 2, 3]);
-		expect(keys(moved(blocks, 1, 3))).toEqual([2, 3, 1]);
-		expect(keys(moved(blocks, 3, 0))).toEqual([3, 1, 2]);
-		// The gaps on either side of it are where it stands.
-		expect(keys(moved(blocks, 2, 1))).toEqual([1, 2, 3]);
-		expect(keys(moved(blocks, 2, 2))).toEqual([1, 2, 3]);
-		expect(gapAt(50, [10, 40, 90])).toBe(2);
 	});
 
 	it("are kept as their labels say, each once, until a name is typed", () => {

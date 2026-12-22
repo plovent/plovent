@@ -9,7 +9,7 @@
  */
 
 import { Button } from "@cloudflare/kumo/components/button";
-import { ArrowDownIcon, ArrowUpIcon, PlusIcon } from "@phosphor-icons/react";
+import { PlusIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
@@ -18,6 +18,7 @@ import { useState } from "react";
 import { Card, Kpi, KpiRow } from "../../components/cards.tsx";
 import { Choice } from "../../components/choice.tsx";
 import { EventName } from "../../components/event-name.tsx";
+import { DragEnds, DragList, DragRow, MoveButtons } from "../../components/drag-list.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
 import { ExportMenu } from "../../components/export-menu.tsx";
 import { FunnelSteps } from "../../components/funnel-steps.tsx";
@@ -27,6 +28,7 @@ import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Slot } from "../../components/slot.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { eventLabel } from "../../lib/events.ts";
+import { movedTo, useDragList, useRowKeys } from "../../lib/drag-list.ts";
 import { formatCount, formatDuration, formatPercent } from "../../lib/format.ts";
 import { answer, eventNames } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
@@ -45,7 +47,6 @@ import {
 	WITHIN,
 	type Within,
 	withinOf,
-	withMoved,
 	withStep,
 } from "./steps.ts";
 
@@ -122,7 +123,7 @@ export function Funnels() {
 	);
 }
 
-/** The steps, each a picker of the project's events, in order, to move or take out, and one more to add. */
+/** The steps, each a picker of the project's events, put in order by hand, to change or take out, and one more to add. */
 function StepsChoice({
 	steps,
 	onChange,
@@ -134,50 +135,41 @@ function StepsChoice({
 	const { data } = useSuspenseQuery(eventNames(project.id));
 	const events = data.map((event) => event.name);
 	const [adding, setAdding] = useState(false);
+	const keys = useRowKeys(steps);
+	const drag = useDragList({
+		keys,
+		nameOf: (at) => `step ${at + 1}`,
+		onMove: (from, gap) => onChange(movedTo(steps, from, gap)),
+	});
 	return (
-		<Stack as="ol" gap="s">
-			{steps.map((event, i) => (
-				// A step is its place: the same event may be two steps.
-				// oxlint-disable-next-line react/no-array-index-key
-				<Row as="li" key={i} gap="xs" alignItems="center">
-					<Text variant="small" tone="muted" tabular>
-						{i + 1}
-					</Text>
-					<Slot>
-						<EventPicker
-							events={events}
-							value={event}
-							label={`Step ${i + 1}`}
-							onChange={(next) => onChange(withStep(steps, i, next))}
-							onClear={() => onChange(withStep(steps, i, null))}
-						/>
-					</Slot>
-					{steps.length > 1 && (
-						<Row gap="2xs">
-							<Button
-								size="sm"
-								variant="ghost"
-								shape="square"
-								icon={<ArrowUpIcon />}
-								aria-label={`Move step ${i + 1} earlier`}
-								disabled={i === 0}
-								onClick={() => onChange(withMoved(steps, i, -1))}
-							/>
-							<Button
-								size="sm"
-								variant="ghost"
-								shape="square"
-								icon={<ArrowDownIcon />}
-								aria-label={`Move step ${i + 1} later`}
-								disabled={i === steps.length - 1}
-								onClick={() => onChange(withMoved(steps, i, 1))}
-							/>
+		<Stack gap="s">
+			<DragList ref={drag.list} as="ol">
+				{steps.map((event, i) => (
+					<DragRow key={keys[i]} as="li" {...drag.row(i)}>
+						<Row gap="xs" alignItems="center">
+							<Text variant="small" tone="muted" tabular>
+								{i + 1}
+							</Text>
+							<Slot>
+								<EventPicker
+									events={events}
+									value={event}
+									label={`Step ${i + 1}`}
+									onChange={(next) => onChange(withStep(steps, i, next))}
+									onClear={() => onChange(withStep(steps, i, null))}
+								/>
+							</Slot>
+							{steps.length > 1 && (
+								<Row gap="2xs">
+									<MoveButtons {...drag.steps(i)} />
+								</Row>
+							)}
 						</Row>
-					)}
-				</Row>
-			))}
+					</DragRow>
+				))}
+			</DragList>
 			{steps.length < MOST_STEPS && (
-				<Row as="li" gap="xs" alignItems="center">
+				<Row gap="xs" alignItems="center">
 					{adding || steps.length < 2 ? (
 						<>
 							<Text variant="small" tone="muted" tabular>
@@ -210,6 +202,7 @@ function StepsChoice({
 					)}
 				</Row>
 			)}
+			<DragEnds {...drag.ends} />
 		</Stack>
 	);
 }

@@ -1,8 +1,8 @@
 /**
  * A landing page's editor (API.md §5.68): the page's title, description,
- * canonical and whether search engines may index it; its sections, each a
- * section slot of the site's landing route with its props as a form (the
- * props editor's own fields); its checks; asking a person to make it live;
+ * canonical and whether search engines may index it; its sections
+ * (`sections.tsx`), each a section slot of the site's landing route; its
+ * checks; asking a person to make it live;
  * its versions, any put back; and the page itself, framed, on the site's
  * own landing route.
  *
@@ -45,9 +45,9 @@ import {
 import { formatAgo } from "../../lib/format.ts";
 import { page as pageQuery, pageSections, pages, pageVersions } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
-import { SlotFormFields } from "../slots/slot-form.tsx";
-import { problemsOf, propsOf, type Values, valuesOf } from "../slots/values.ts";
+import { problemsOf, propsOf, valuesOf } from "../slots/values.ts";
 import { SLUG, StatusBadge } from "./pages.tsx";
+import { newKey, SectionsBuilder, type SectionShown } from "./sections.tsx";
 
 export const PageEditorSearch = v.object({
 	id: v.fallback(v.optional(v.pipe(v.string(), v.regex(/^pg_[0-9a-f]{24}$/u))), undefined),
@@ -59,14 +59,6 @@ const route = getRouteApi("/pages/edit");
 
 const UP = { href: "/pages", label: "Pages" };
 
-/** A section as the editor holds it: its slot, and its form's values. */
-interface SectionShown {
-	/** The editor's own key for it, kept as it moves. */
-	key: number;
-	slot: string;
-	values: Values;
-}
-
 /** The page as the editor holds it. */
 interface Draft {
 	title: string;
@@ -75,8 +67,6 @@ interface Draft {
 	indexable: boolean;
 	sections: SectionShown[];
 }
-
-let keys = 0;
 
 /** A section's props, as sent: each field's but the locked ones and those the editor does not draw. */
 export function sectionsOf(
@@ -142,7 +132,7 @@ function Existing({ id }: { id: string }) {
 				canonical: content?.canonical ?? "",
 				indexable: content?.indexable ?? false,
 				sections: (content?.sections ?? []).map((one) => ({
-					key: ++keys,
+					key: newKey(),
 					slot: one.slot,
 					values: valuesOf(fieldsOf(one.slot), one.props),
 				})),
@@ -162,7 +152,6 @@ function Editor({ page, slug, start }: { page: PageRow | null; slug: string; sta
 	const { data: list } = useSuspenseQuery(pages(project.id));
 	const [draft, setDraft] = useState<Draft>(start);
 	const [note, setNote] = useState("");
-	const [adding, setAdding] = useState(sections.sections[0]?.slot ?? "");
 	const fieldsOf = (slot: string) =>
 		sections.sections.find((one) => one.slot === slot)?.fields ?? [];
 	const change = (next: Partial<Draft>) => setDraft((previous) => ({ ...previous, ...next }));
@@ -170,13 +159,6 @@ function Editor({ page, slug, start }: { page: PageRow | null; slug: string; sta
 		(count, one) => count + problemsOf(fieldsOf(one.slot), one.values).size,
 		0,
 	);
-	const move = (index: number, by: -1 | 1) => {
-		const next = [...draft.sections];
-		const [one] = next.splice(index, 1);
-		if (!one) return;
-		next.splice(index + by, 0, one);
-		change({ sections: next });
-	};
 	const refresh = () => queryClient.invalidateQueries({ queryKey: ["pages", project.id] });
 
 	const save = useMutation({
@@ -202,7 +184,7 @@ function Editor({ page, slug, start }: { page: PageRow | null; slug: string; sta
 
 	return (
 		<EditorColumns>
-			<Card title="Page" wide>
+			<Card title="Page">
 				<Stack gap="m">
 					{page && (
 						<Row gap="s" flexWrap alignItems="center">
@@ -251,100 +233,14 @@ function Editor({ page, slug, start }: { page: PageRow | null; slug: string; sta
 					</Text>
 					<Stack gap="s">
 						<Text weight="semibold">Sections</Text>
-						{draft.sections.length === 0 && (
-							<Text variant="small" tone="muted">
-								No sections yet: add one below.
-							</Text>
-						)}
-						{draft.sections.map((section, index) => (
-							<Card
-								key={section.key}
-								title={`${index + 1}. ${section.slot}`}
-								aside={
-									<Row gap="xs">
-										<Button
-											size="sm"
-											variant="ghost"
-											disabled={index === 0}
-											aria-label={`Move section ${index + 1} up`}
-											onClick={() => move(index, -1)}
-										>
-											Up
-										</Button>
-										<Button
-											size="sm"
-											variant="ghost"
-											disabled={index === draft.sections.length - 1}
-											aria-label={`Move section ${index + 1} down`}
-											onClick={() => move(index, 1)}
-										>
-											Down
-										</Button>
-										<Button
-											size="sm"
-											variant="ghost"
-											aria-label={`Remove section ${index + 1}`}
-											onClick={() =>
-												change({
-													sections: draft.sections.filter((one) => one.key !== section.key),
-												})
-											}
-										>
-											Remove
-										</Button>
-									</Row>
-								}
-							>
-								<SlotFormFields
-									fields={fieldsOf(section.slot)}
-									values={section.values}
-									project={project.id}
-									onChange={(values) =>
-										change({
-											sections: draft.sections.map((one) =>
-												one.key === section.key ? { ...one, values } : one,
-											),
-										})
-									}
-								/>
-							</Card>
-						))}
-						{sections.sections.length > 0 ? (
-							<Row gap="xs" alignItems="end" flexWrap>
-								<Select
-									label="Section"
-									size="sm"
-									value={adding}
-									onValueChange={(next) => typeof next === "string" && setAdding(next)}
-									items={sections.sections.map((one) => ({ value: one.slot, label: one.slot }))}
-								>
-									{sections.sections.map((one) => (
-										<Select.Option key={one.slot} value={one.slot}>
-											{one.slot}
-										</Select.Option>
-									))}
-								</Select>
-								<Button
-									size="sm"
-									variant="secondary"
-									disabled={adding === ""}
-									onClick={() =>
-										change({
-											sections: [
-												...draft.sections,
-												{ key: ++keys, slot: adding, values: valuesOf(fieldsOf(adding), null) },
-											],
-										})
-									}
-								>
-									Add section
-								</Button>
-							</Row>
-						) : (
-							<Text variant="small" tone="muted">
-								The landing route has no sections: a developer adds them.
-							</Text>
-						)}
+						<SectionsBuilder
+							sections={draft.sections}
+							offered={sections.sections.map((one) => one.slot)}
+							fieldsOf={fieldsOf}
+							onChange={(next) =>
+								setDraft((previous) => ({ ...previous, sections: next(previous.sections) }))
+							}
+						/>
 					</Stack>
 					<InputArea
 						label="What the change is for"

@@ -1,6 +1,6 @@
 /**
  * A form built of blocks: each dragged in from the palette or pressed to add
- * it, moved by its handle, by dragging or the arrow keys, and pressed to be
+ * it, put in order by hand (`lib/drag-list.ts`), and pressed to be
  * changed where it stands. What moved is said to a screen reader; one
  * deleted can be put back.
  */
@@ -27,24 +27,23 @@ import {
 	TrashIcon,
 } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { FieldWidth } from "../../components/bits.tsx";
 import { Choice } from "../../components/choice.tsx";
 import {
-	BlockPicture,
 	BuilderColumns,
-	ButtonPicture,
 	Canvas,
-	CanvasBlock,
-	Dragged,
+	DragEnds,
+	DragRow,
+	MoveButtons,
 	OpenBlock,
 	OpensBlock,
 	PaletteItem,
 	UnderBlocks,
-} from "../../components/form-canvas.tsx";
-import { Announce } from "../../components/tile-grid.tsx";
-import { type Held, useBlockDrag, useSlides } from "./drag.ts";
+} from "../../components/drag-list.tsx";
+import { BlockPicture, ButtonPicture } from "../../components/form-canvas.tsx";
+import { movedTo, useDragList } from "../../lib/drag-list.ts";
 import {
 	type Block,
 	blockOf,
@@ -55,7 +54,6 @@ import {
 	hasPlaceholder,
 	isWords,
 	mayRequire,
-	moved,
 	namesOf,
 	nextKey,
 	type Problems,
@@ -117,42 +115,23 @@ export function FormBuilder({
 }) {
 	/** The block open to be changed, or the form's button. */
 	const [open, setOpen] = useState<number | "button" | null>(null);
-	const [said, setSaid] = useState("");
 	const [gone, setGone] = useState<{ block: Block; at: number } | null>(null);
-	/** The handle the focus goes back to: a block moved in the page loses it. */
-	const focus = useRef<number | null>(null);
 
 	const add = (type: BlockType, gap: number) => {
 		const block = blockOf(nextKey(blocks), type);
 		onBlocks((now) => putIn(now, block, gap));
 		setOpen(block.key);
-		setSaid(`${BLOCKS[type]} added, ${gap + 1} of ${blocks.length + 1}.`);
+		drag.say(`${BLOCKS[type]} added, ${gap + 1} of ${blocks.length + 1}.`);
 	};
-	const move = (key: number, gap: number) => {
-		const next = moved(blocks, key, gap);
-		const at = next.findIndex((block) => block.key === key);
-		const block = next[at];
-		if (!block || blocks[at] === block) return;
-		onBlocks((now) => moved(now, key, gap));
-		setSaid(`${titleOf(block)} moved, ${at + 1} of ${next.length}.`);
-		focus.current = key;
-	};
-	const drop = (held: Held, gap: number) =>
-		"type" in held ? add(held.type, gap) : move(held.key, gap);
-	const { canvas, label, drag, hold, wasDragged } = useBlockDrag(drop);
-	useSlides(canvas, blocks.map((block) => block.key).join());
-	useEffect(() => {
-		if (focus.current === null) return;
-		canvas.current?.querySelector<HTMLElement>(`[data-handle="${focus.current}"]`)?.focus();
-		focus.current = null;
+	const drag = useDragList<BlockType>({
+		keys: blocks.map((block) => block.key),
+		nameOf: (at) => {
+			const block = blocks[at];
+			return block ? titleOf(block) : "";
+		},
+		onMove: (from, gap) => onBlocks((now) => movedTo(now, from, gap)),
+		onAdd: add,
 	});
-
-	const held = drag?.held;
-	const heldAt = held && "key" in held ? blocks.findIndex((block) => block.key === held.key) : -1;
-	const gap = drag?.gap ?? null;
-	// Beside where it already stands, letting go changes nothing: no line.
-	const line = gap !== null && !(heldAt >= 0 && (gap === heldAt || gap === heldAt + 1));
-	const heldBlock = blocks[heldAt];
 	const names = namesOf(blocks);
 
 	return (
@@ -163,9 +142,9 @@ export function FormBuilder({
 						key={type}
 						icon={ICONS[type]}
 						label={BLOCKS[type]}
-						onPointerDown={hold({ type })}
+						onPointerDown={drag.holdNew(type)}
 						onClick={() => {
-							if (wasDragged()) return;
+							if (drag.wasDragged()) return;
 							// After the block open, where the person is; else last.
 							const at = blocks.findIndex((block) => block.key === open);
 							add(type, at < 0 ? blocks.length : at + 1);
@@ -173,29 +152,16 @@ export function FormBuilder({
 					/>
 				))}
 			>
-				<Canvas ref={canvas} empty={blocks.length === 0} over={gap !== null}>
+				<Canvas
+					ref={drag.list}
+					empty={blocks.length === 0 ? "Drag a block here, or press one to add it." : null}
+					over={drag.over}
+				>
 					{blocks.map((block, at) => (
-						<CanvasBlock
+						<DragRow
 							key={block.key}
-							id={block.key}
-							name={titleOf(block)}
-							selected={open === block.key}
-							held={heldAt === at}
-							line={
-								!line
-									? null
-									: gap === at
-										? "before"
-										: gap === blocks.length && at === blocks.length - 1
-											? "after"
-											: null
-							}
-							wrong={problems.has(block.key)}
-							onHold={hold({ key: block.key })}
-							onMove={(by) => {
-								const next = by < 0 ? at - 1 : at + 2;
-								if (next >= 0 && next <= blocks.length) move(block.key, next);
-							}}
+							{...drag.row(at)}
+							look={open === block.key ? "open" : problems.has(block.key) ? "wrong" : "block"}
 						>
 							{open === block.key ? (
 								<BlockFields
@@ -207,11 +173,12 @@ export function FormBuilder({
 											now.map((one) => (one.key === block.key ? { ...one, ...change } : one)),
 										)
 									}
+									moves={<MoveButtons {...drag.steps(at)} />}
 									onCopy={() => {
 										const copy = { ...block, key: nextKey(blocks), name: "" };
 										onBlocks((now) => putIn(now, copy, at + 1));
 										setOpen(copy.key);
-										setSaid(`${titleOf(block)} copied.`);
+										drag.say(`${titleOf(block)} copied.`);
 									}}
 									onDelete={() => {
 										onBlocks((now) => now.filter((one) => one.key !== block.key));
@@ -220,7 +187,7 @@ export function FormBuilder({
 									}}
 									onDone={() => {
 										setOpen(null);
-										focus.current = block.key;
+										drag.focusRow(block.key);
 									}}
 								/>
 							) : (
@@ -235,7 +202,7 @@ export function FormBuilder({
 									/>
 								</OpensBlock>
 							)}
-						</CanvasBlock>
+						</DragRow>
 					))}
 					<UnderBlocks>
 						{open === "button" ? (
@@ -276,18 +243,14 @@ export function FormBuilder({
 							const block = { ...gone.block, key: nextKey(blocks) };
 							onBlocks((now) => putIn(now, block, gone.at));
 							setGone(null);
-							setSaid(`${titleOf(block)} put back.`);
+							drag.say(`${titleOf(block)} put back.`);
 						}}
 					>
 						Undo
 					</Button>
 				</Row>
 			)}
-			<Announce>{said}</Announce>
-			<Dragged
-				ref={label}
-				label={heldBlock ? titleOf(heldBlock) : held && "type" in held ? BLOCKS[held.type] : null}
-			/>
+			<DragEnds {...drag.ends} name={drag.ends.name ?? (drag.adding && BLOCKS[drag.adding])} />
 		</Stack>
 	);
 }
@@ -297,6 +260,7 @@ function BlockFields({
 	block,
 	name,
 	problem,
+	moves,
 	onChange,
 	onCopy,
 	onDelete,
@@ -306,6 +270,8 @@ function BlockFields({
 	/** The field it is kept as, typed or not. */
 	name: string;
 	problem: { at: "label" | "name" | "choices"; text: string } | undefined;
+	/** What moves it by a press. */
+	moves: ReactNode;
 	onChange: (change: Partial<Block>) => void;
 	onCopy: () => void;
 	onDelete: () => void;
@@ -421,6 +387,7 @@ function BlockFields({
 					<Button size="sm" variant="secondary" onClick={onDone}>
 						Done
 					</Button>
+					{moves}
 					<Button
 						size="sm"
 						variant="ghost"

@@ -152,17 +152,6 @@ export function withStep(
 	return next.length ? next.slice(0, MOST_STEPS) : undefined;
 }
 
-/** The steps with one moved a place earlier (`by` -1) or later (1): as they were, where there's no such place. */
-export function withMoved(steps: readonly string[], at: number, by: -1 | 1): string[] {
-	const next = [...steps];
-	const one = next[at];
-	const other = next[at + by];
-	if (one === undefined || other === undefined) return next;
-	next[at] = other;
-	next[at + by] = one;
-	return next;
-}
-
 /** An SDK's events worth ending a funnel at, where the site sends none of its own. */
 const SDK_GOALS = ["$identify", "$autocapture"] as const;
 

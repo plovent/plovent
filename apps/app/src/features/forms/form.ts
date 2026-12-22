@@ -102,18 +102,6 @@ export const putIn = (blocks: readonly Block[], block: Block, gap: number): Bloc
 	...blocks.slice(gap),
 ];
 
-/** A block moved to a gap, as the gaps stood before it was taken out. */
-export function moved(blocks: readonly Block[], key: number, gap: number): Block[] {
-	const from = blocks.findIndex((block) => block.key === key);
-	const block = blocks[from];
-	if (!block) return [...blocks];
-	return putIn(
-		blocks.filter((one) => one !== block),
-		block,
-		gap > from ? gap - 1 : gap,
-	);
-}
-
 /** A field's label from its name: "first_name" is "First name". */
 const labelOf = (field: string) => {
 	const words = field.replace(/[_-]+/g, " ").trim();

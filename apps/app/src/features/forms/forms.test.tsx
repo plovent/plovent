@@ -103,7 +103,7 @@ test("builds a form of blocks, then gives the HTML that puts it on the site", as
 	typeIn(label, "Size");
 	await click(button("Done"));
 	const order = () =>
-		[...app.host.querySelectorAll("[data-block]")].map(
+		[...app.host.querySelectorAll("[data-row]")].map(
 			(one) => one.querySelector("[aria-label^=Edit]")?.getAttribute("aria-label") ?? "",
 		);
 	const handle = button("Move Size: drag it, or use the up and down arrow keys");

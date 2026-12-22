@@ -8,7 +8,6 @@ import {
 	FunnelSearch,
 	funnelSearchOf,
 	startingPoints,
-	withMoved,
 	withStep,
 } from "./steps.ts";
 
@@ -157,10 +156,5 @@ describe("funnels to start from", () => {
 			["$pageview", "$autocapture"],
 		]);
 		expect(startingPoints(["purchase"])).toEqual([]);
-	});
-
-	it("move a step a place, and none past either end", () => {
-		expect(withMoved(["a", "b", "c"], 1, 1)).toEqual(["a", "c", "b"]);
-		expect(withMoved(["a", "b"], 0, -1)).toEqual(["a", "b"]);
 	});
 });

@@ -1,7 +1,7 @@
 /**
  * A flag's form, to make one or change one whole (FLAGS.md §5): its key and
  * name, what it returns — on or off, text for variants, a number, or a JSON
- * payload — what it gives anyone no rule decides, and its rules in order,
+ * payload — what it gives anyone no rule decides, and its rules, put in order by hand,
  * each for everyone or those its conditions match (a person's or a group's
  * property, a cohort, another flag's value): everyone in it, a share of
  * them, or a split between variants by weight. Checked as it's typed where
@@ -12,12 +12,14 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Switch } from "@cloudflare/kumo/components/switch";
-import { ArrowUpIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
+import { DragEnds, DragList, DragRow, MoveButtons } from "../../components/drag-list.tsx";
 import { FormPart, Problem } from "../../components/form-parts.tsx";
+import { movedTo, useDragList, useRowKeys } from "../../lib/drag-list.ts";
 import { cohorts } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import {
@@ -172,13 +174,12 @@ export function FlagForm({
 		else rules[index] = rule;
 		set({ rules });
 	};
-	const moveUp = (index: number) => {
-		if (index === 0) return;
-		const rules = [...draft.rules];
-		const [rule] = rules.splice(index, 1);
-		if (rule) rules.splice(index - 1, 0, rule);
-		set({ rules });
-	};
+	const keys = useRowKeys(draft.rules);
+	const drag = useDragList({
+		keys,
+		nameOf: (at) => `rule ${at + 1}`,
+		onMove: (from, gap) => set({ rules: movedTo(draft.rules, from, gap) }),
+	});
 	return (
 		<Stack gap="l">
 			<Row gap="s" flexWrap alignItems="start">
@@ -260,20 +261,22 @@ export function FlagForm({
 						No rules: everyone gets the default.
 					</Text>
 				)}
-				{draft.rules.map((rule, index) => (
-					<RuleForm
-						// Rules have no id until they're made; their place is who they are here.
-						// oxlint-disable-next-line react/no-array-index-key
-						key={index}
-						index={index}
-						rule={rule}
-						returns={draft.returnType}
-						problems={problems}
-						onChange={(next) => setRule(index, next)}
-						onRemove={() => setRule(index, null)}
-						onMoveUp={index === 0 ? undefined : () => moveUp(index)}
-					/>
-				))}
+				<DragList ref={drag.list}>
+					{draft.rules.map((rule, index) => (
+						<DragRow key={keys[index]} {...drag.row(index)}>
+							<RuleForm
+								index={index}
+								rule={rule}
+								returns={draft.returnType}
+								problems={problems}
+								onChange={(next) => setRule(index, next)}
+								onRemove={() => setRule(index, null)}
+								moves={draft.rules.length > 1 && <MoveButtons {...drag.steps(index)} />}
+							/>
+						</DragRow>
+					))}
+				</DragList>
+				<DragEnds {...drag.ends} />
 				<Row>
 					<Button
 						size="sm"
@@ -297,7 +300,7 @@ function RuleForm({
 	problems,
 	onChange,
 	onRemove,
-	onMoveUp,
+	moves,
 }: {
 	index: number;
 	rule: RuleDraft;
@@ -305,7 +308,8 @@ function RuleForm({
 	problems: Problems;
 	onChange: (rule: RuleDraft) => void;
 	onRemove: () => void;
-	onMoveUp: (() => void) | undefined;
+	/** What moves it by a press. */
+	moves: ReactNode;
 }) {
 	const at = `rules.${index}`;
 	const set = (change: Partial<RuleDraft>) => onChange({ ...rule, ...change });
@@ -324,11 +328,7 @@ function RuleForm({
 						{index === 0 ? "First" : "Then"}
 					</Text>
 					<Row gap="xs">
-						{onMoveUp && (
-							<Button size="sm" variant="ghost" icon={<ArrowUpIcon />} onClick={onMoveUp}>
-								Move up
-							</Button>
-						)}
+						{moves}
 						<Button size="sm" variant="ghost" icon={<TrashIcon />} onClick={onRemove}>
 							Take out
 						</Button>

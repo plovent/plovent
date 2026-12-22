@@ -244,18 +244,29 @@ describe("the page editor", () => {
 	it("draws each section's form, adds, moves and removes one, and saves over the version read without locked props", async () => {
 		const app = await renderApp(`/pages/edit?id=${ID}`, answers());
 		unmount = app.unmount;
-		await until(() => text().includes("1. section.hero"));
-		expect(text()).toContain("2. section.faq");
+		await until(() => labelled("Edit Hero, section 1") !== null);
+		// Closed, each says its first words; open, its form.
+		expect(text()).toContain("Where is my data?");
+		await click(labelled("Edit Hero, section 1"));
 		expect(text()).toContain("Set by the site's code");
-		// Moved: the FAQ first.
-		await click(labelled("Move section 2 up"));
-		await until(() => text().includes("1. section.faq"));
+		// Moved: the FAQ first, the focus kept on what moved it, or its handle at the end of its way.
+		await click(labelled("Edit Faq, section 2"));
+		await click(labelled("Move Faq, section 2 up"));
+		await until(() => labelled("Edit Hero, section 2") !== null);
+		expect(document.activeElement?.getAttribute("aria-label")).toContain("Move Faq, section 1:");
+		await click(button("Done"));
 		// Added: another hero, at the end, its required headline holding Save back until filled.
-		await click(button("Add section"));
-		await until(() => text().includes("3. section"));
+		await click(button("Add Hero"));
 		expect(disabled(button("Save a new version"))).toBe(true);
-		await click(labelled("Remove section 3"));
-		await until(() => !text().includes("3. section"));
+		await click(button("Done"));
+		expect(text()).toContain("1 field to fill in or fix");
+		await click(labelled("Edit Hero, section 3"));
+		await click(labelled("Remove Hero, section 3"));
+		await click(button("Undo"));
+		expect(labelled("Edit Hero, section 3")).not.toBeNull();
+		await click(labelled("Edit Hero, section 3"));
+		await click(labelled("Remove Hero, section 3"));
+		expect(labelled("Edit Hero, section 3")).toBeNull();
 		type(inputOf("Title"), "Spring sale, again");
 		await until(() => !disabled(button("Save a new version")));
 		await click(button("Save a new version"));
@@ -357,11 +368,10 @@ describe("the page editor", () => {
 	it("makes a new page from its slug, title and sections", async () => {
 		const app = await renderApp("/pages/edit?slug=summer&title=Summer%20sale", answers());
 		unmount = app.unmount;
-		await until(() => text().includes("Add section"));
+		await until(() => text().includes("Drag a section here"));
 		expect(disabled(button("Save"))).toBe(true);
-		await click(button("Add section"));
-		await until(() => text().includes("1. section"));
-		type(inputOf(text().includes("1. section.faq") ? "Question" : "Headline"), "Summer");
+		await click(button("Add Hero"));
+		type(inputOf("Headline"), "Summer");
 		await until(() => !disabled(button("Save")));
 		await click(button("Save"));
 		await until(() => app.sent.some((one) => one.path === "/pages" && one.method === "POST"));

@@ -85,7 +85,7 @@ test("offers funnels of the project's own events, and moves a step", async () =>
 	await click(button("Page view → signed up"));
 	expect(app.router.state.location.search).toMatchObject({ steps: ["$pageview", "signed up"] });
 	expect(app.host.textContent).toContain("40%");
-	await click(button("Move step 1 later"));
+	await click(button("Move step 1 down"));
 	expect(app.router.state.location.search).toMatchObject({ steps: ["signed up", "$pageview"] });
 });
 
