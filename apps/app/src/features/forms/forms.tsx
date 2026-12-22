@@ -3,7 +3,7 @@
  * how many submissions it keeps; and what people wrote, the inbox and the
  * spam apart, newest first. What people wrote is read only by a role that
  * holds `form_submission:read`; anyone else sees the counts alone, and why.
- * A person who may (`form:write`) makes a form here, changes it, turns it on
+ * A person who may (`form:write`) builds a form here, changes it, turns it on
  * or off, and copies the HTML that puts it on the site (`form-editor.tsx`).
  */
 
@@ -48,7 +48,7 @@ export function Forms() {
 						size="sm"
 						variant="primary"
 						icon={<PlusIcon />}
-						disabled={open?.at === "new"}
+						disabled={open !== null && open.at !== "markup"}
 						onClick={() => setOpen({ at: "new" })}
 					>
 						New form
@@ -119,6 +119,14 @@ function FormsList({
 			description="What people write is kept sealed under ENCRYPTION_KEY, which this deployment hasn't set."
 		/>
 	);
+	// A form being built has the page to itself.
+	if (open && open.at !== "markup")
+		return (
+			<>
+				{keyless}
+				{panel}
+			</>
+		);
 	if (data.results.length === 0)
 		return (
 			<>

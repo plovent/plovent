@@ -5,6 +5,7 @@
  */
 
 import * as v from "valibot";
+import { MAX_BLOCKS, MAX_OPTIONS, QUESTIONS, WORDS } from "./formlayout.ts";
 import {
 	DEFAULT_RETENTION_DAYS,
 	DEFAULT_SPAM_RETENTION_DAYS,
@@ -18,7 +19,39 @@ import type { OperationId } from "./operations.ts";
 const describe = <T extends v.GenericSchema>(schema: T, text: string) =>
 	v.pipe(schema, v.description(text));
 
+const LayoutBlock = v.union([
+	v.object({
+		type: v.picklist(QUESTIONS),
+		name: describe(v.string(), "The field it is kept as, each once"),
+		label: v.string(),
+		required: v.optional(describe(v.boolean(), "Asked for by the page: false unless said")),
+		placeholder: v.optional(v.nullable(v.string())),
+		help: v.optional(v.nullable(v.string())),
+		options: v.optional(
+			describe(
+				v.nullable(v.array(v.string())),
+				`What a \`select\`, \`radio\` or \`checkboxes\` is chosen from, at most ${MAX_OPTIONS}`,
+			),
+		),
+	}),
+	v.object({ type: v.picklist(WORDS), text: v.string() }),
+]);
+
+const FormLayout = describe(
+	v.nullable(
+		v.object({
+			blocks: describe(
+				v.array(LayoutBlock),
+				`Its questions, and the words between them, in order: at most ${MAX_BLOCKS}`,
+			),
+			button: v.optional(describe(v.string(), "The words on its button: `Send` unless said")),
+		}),
+	),
+	"How the form is drawn, as the Forms page builds it; null for one whose page is written by hand. Each question is one of `fields`, which are the layout's own where it is sent alone",
+);
+
 const FormFields = {
+	layout: v.optional(FormLayout),
 	name: v.optional(describe(v.string(), "What a person calls it: its id unless said")),
 	enabled: v.optional(describe(v.boolean(), "Whether it takes submissions: true unless said")),
 	turnstile: v.optional(
@@ -95,6 +128,7 @@ const Form = describe(
 		spam_retention_days: v.number(),
 		redirect: v.nullable(v.string()),
 		fields: v.nullable(v.array(v.string())),
+		layout: FormLayout,
 		unredacted_fields: v.array(v.string()),
 		created_at: v.string(),
 		created_by: v.string(),

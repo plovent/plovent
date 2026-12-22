@@ -57,7 +57,7 @@ export interface HandleEvents {
 }
 
 /** Pressed, a handle gives a little: 160ms, as every button does. */
-const PRESS =
+export const PRESS =
 	"touch-none transition-transform duration-160 ease-out focus-visible:outline-2 focus-visible:outline-kumo-brand active:scale-97 motion-reduce:transition-none motion-reduce:active:scale-100";
 
 /** A tile's handle: dragged, it carries the tile; focused, the arrow keys move it. */

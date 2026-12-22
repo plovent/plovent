@@ -1,10 +1,13 @@
 /**
- * A form made or changed on the Forms page (API.md §5.65), and the HTML
- * that puts it on the site. Its address is set once: a page posts to it.
+ * A form built or changed on the Forms page (API.md §5.65), and the HTML
+ * that puts it on the site: its name and address, its blocks
+ * (`form-builder.tsx`), and what it does with a submission. Its address is
+ * set once: a page posts to it.
  */
 
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +20,19 @@ import { CopyButton } from "../../components/list-tools.tsx";
 import { changeForm, createForm, type FormSummary } from "../../lib/api.ts";
 import { forms } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
-import { type Draft, draftOf, EMPTY, idFrom, idOf, inputOf, markupOf, problemsOf } from "./form.ts";
+import { FormBuilder } from "./form-builder.tsx";
+import {
+	type Draft,
+	draftOf,
+	EMPTY,
+	idFrom,
+	idOf,
+	inputOf,
+	inTheWay,
+	markupOf,
+	type Problems,
+	problemsOf,
+} from "./form.ts";
 
 const AGENTS = {
 	signed: "Agents that prove who they are",
@@ -29,6 +44,7 @@ const TURNSTILE = {
 	required: "Always",
 	off: "Never",
 } as const;
+const OTHERS = { drop: "Drop them", keep: "Keep them" } as const;
 
 export function FormEditor({
 	form,
@@ -58,7 +74,7 @@ export function FormEditor({
 		},
 	});
 	const problems = problemsOf(draft, form ? [] : taken);
-	const ready = draft.name.trim() !== "" && Object.keys(problems).length === 0;
+	const wrong = inTheWay(draft, problems);
 	return (
 		<Card title={form ? `Edit ${form.name}` : "New form"} wide>
 			<Stack gap="l">
@@ -91,53 +107,16 @@ export function FormEditor({
 						/>
 					</FieldWidth>
 				</Row>
-				<Input
-					label="Fields"
-					description="The names of the fields to keep, with commas between. Any other is dropped. Left blank, every field your page sends is kept."
-					placeholder="name, email, message"
-					size="sm"
-					value={draft.fields}
-					onChange={(event) => set({ fields: event.target.value })}
-					error={problems.fields}
+				<FormBuilder
+					blocks={draft.blocks}
+					button={draft.button}
+					problems={problems.blocks}
+					onBlocks={(change) =>
+						setDraft((previous) => ({ ...previous, blocks: change(previous.blocks) }))
+					}
+					onButton={(button) => set({ button })}
 				/>
-				<Row gap="s" alignItems="start" flexWrap>
-					<FieldWidth>
-						<Input
-							label="Page shown after sending"
-							description="Left blank, people go back to the page they came from."
-							placeholder="/thanks"
-							size="sm"
-							value={draft.redirect}
-							onChange={(event) => set({ redirect: event.target.value })}
-							error={problems.redirect}
-						/>
-					</FieldWidth>
-					<FieldWidth>
-						<Input
-							label="Keep submissions for (days)"
-							size="sm"
-							inputMode="numeric"
-							maxLength={3}
-							value={draft.days}
-							onChange={(event) => set({ days: event.target.value })}
-							error={problems.days}
-						/>
-					</FieldWidth>
-				</Row>
-				<Row gap="l" alignItems="end" flexWrap>
-					<Choice
-						label="Turnstile check"
-						value={draft.turnstile}
-						choices={TURNSTILE}
-						onChange={(turnstile) => set({ turnstile: turnstile as Draft["turnstile"] })}
-					/>
-					<Choice
-						label="Accept from AI agents"
-						value={draft.agents}
-						choices={AGENTS}
-						onChange={(agents) => set({ agents: agents as Draft["agents"] })}
-					/>
-				</Row>
+				<Settings draft={draft} problems={problems} set={set} />
 				<Text variant="small" tone="muted" wrap="pretty">
 					Don't use a form to collect health, financial account or children's data. Card and social
 					security numbers are removed before anything is kept.
@@ -149,12 +128,12 @@ export function FormEditor({
 						description={save.error.message}
 					/>
 				)}
-				<Row gap="s" alignItems="center">
+				<Row gap="s" alignItems="center" flexWrap>
 					<Button
 						size="sm"
 						variant="primary"
 						loading={save.isPending}
-						disabled={!ready}
+						disabled={wrong !== null}
 						onClick={() => save.mutate()}
 					>
 						{form ? "Save" : "Make the form"}
@@ -162,9 +141,84 @@ export function FormEditor({
 					<Button size="sm" variant="ghost" disabled={save.isPending} onClick={onCancel}>
 						Cancel
 					</Button>
+					{wrong && (
+						<Text variant="small" tone="muted">
+							{wrong}
+						</Text>
+					)}
 				</Row>
 			</Stack>
 		</Card>
+	);
+}
+
+/** What the form does with a submission. */
+function Settings({
+	draft,
+	problems,
+	set,
+}: {
+	draft: Draft;
+	problems: Problems;
+	set: (change: Partial<Draft>) => void;
+}) {
+	return (
+		<Collapsible.Root>
+			<Collapsible.DefaultTrigger>Settings</Collapsible.DefaultTrigger>
+			<Collapsible.DefaultPanel>
+				<Stack gap="m">
+					<Row gap="s" alignItems="start" flexWrap>
+						<FieldWidth>
+							<Input
+								label="Page shown after sending"
+								description="Left blank, people go back to the page they came from."
+								placeholder="/thanks"
+								size="sm"
+								value={draft.redirect}
+								onChange={(event) => set({ redirect: event.target.value })}
+								error={problems.redirect}
+							/>
+						</FieldWidth>
+						<FieldWidth>
+							<Input
+								label="Keep submissions for (days)"
+								size="sm"
+								inputMode="numeric"
+								maxLength={3}
+								value={draft.days}
+								onChange={(event) => set({ days: event.target.value })}
+								error={problems.days}
+							/>
+						</FieldWidth>
+					</Row>
+					<Row gap="l" alignItems="end" flexWrap>
+						<Choice
+							label="Turnstile check"
+							value={draft.turnstile}
+							choices={TURNSTILE}
+							onChange={(turnstile) => set({ turnstile: turnstile as Draft["turnstile"] })}
+						/>
+						<Choice
+							label="Accept from AI agents"
+							value={draft.agents}
+							choices={AGENTS}
+							onChange={(agents) => set({ agents: agents as Draft["agents"] })}
+						/>
+						<Choice
+							label="Fields your page sends that aren't here"
+							value={draft.others}
+							choices={OTHERS}
+							onChange={(others) => set({ others: others as Draft["others"] })}
+						/>
+					</Row>
+					{draft.others === "drop" && draft.extras.length > 0 && (
+						<Text variant="small" tone="muted" wrap="pretty">
+							Also kept: <Mono>{draft.extras.join(", ")}</Mono>
+						</Text>
+					)}
+				</Stack>
+			</Collapsible.DefaultPanel>
+		</Collapsible.Root>
 	);
 }
 
@@ -186,9 +240,9 @@ export function FormMarkup({ form, onClose }: { form: FormSummary; onClose: () =
 		>
 			<Stack gap="s">
 				<Text variant="small" tone="muted" wrap="pretty">
-					Paste this into a page and style it as you like. Your site answers{" "}
-					<Mono>{form.action}</Mono> itself, so it needs Plovent on its server, as the TanStack
-					Start and Astro plugins set up. A script tag alone isn't enough.
+					Paste this into a page and style it as you like. If you change the form later, paste it
+					again. Your site answers <Mono>{form.action}</Mono> itself, so it needs Plovent on its
+					server, as the TanStack Start and Astro plugins set up. A script tag alone isn't enough.
 				</Text>
 				<Snippet>{html}</Snippet>
 			</Stack>

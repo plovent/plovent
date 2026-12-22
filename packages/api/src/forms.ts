@@ -60,6 +60,7 @@ import {
 } from "@plovent/destinations";
 import type { SecretBox } from "@plovent/secrets";
 import { ApiError, invalid, json, notConfigured, notFound } from "./errors.ts";
+import { layoutFrom, layoutNames } from "./formlayout.ts";
 import {
 	type FormAddress,
 	type FormLimit,
@@ -187,6 +188,8 @@ export function formJson(
 		spam_retention_days: form.spam_retention_days,
 		redirect: form.redirect,
 		fields: form.fields,
+		// One made before layouts has none.
+		layout: form.layout ?? null,
 		unredacted_fields: form.unredacted_fields,
 		created_at: new Date(form.created_at).toISOString(),
 		created_by: form.created_by,
@@ -205,6 +208,7 @@ const FORM_KEYS = new Set([
 	"spam_retention_days",
 	"redirect",
 	"fields",
+	"layout",
 	"unredacted_fields",
 	"sensitive",
 	"updated_at",
@@ -285,6 +289,29 @@ export function formFrom(
 	const redirect = body.redirect === undefined ? (current?.redirect ?? null) : body.redirect;
 	if (redirect !== null && (typeof redirect !== "string" || !sitePath(redirect)))
 		throw invalid("invalid_value", "a path on the site, such as `/thanks`, or null", "redirect");
+	const layout =
+		body.layout === undefined
+			? (current?.layout ?? null)
+			: body.layout === null
+				? null
+				: layoutFrom(body.layout, fieldNameOk);
+	const asked = layout ? layoutNames(layout) : [];
+	const fields =
+		body.fields === undefined
+			? // A layout sent alone is what the form keeps.
+				body.layout && layout
+				? names(asked, "layout.blocks")
+				: (current?.fields ?? null)
+			: body.fields === null
+				? null
+				: names(body.fields, "fields");
+	const lost = fields && asked.find((name) => !fields.includes(name));
+	if (lost !== undefined && lost !== null)
+		throw invalid(
+			"invalid_value",
+			`the form's layout asks for \`${lost}\`, which \`fields\` would drop: name it, change the layout, or send \`"layout": null\``,
+			"fields",
+		);
 	return {
 		id,
 		name: name.trim(),
@@ -300,12 +327,8 @@ export function formFrom(
 				? (current?.spam_retention_days ?? DEFAULT_SPAM_RETENTION_DAYS)
 				: days(body.spam_retention_days, "spam_retention_days"),
 		redirect,
-		fields:
-			body.fields === undefined
-				? (current?.fields ?? null)
-				: body.fields === null
-					? null
-					: names(body.fields, "fields"),
+		fields,
+		layout,
 		unredacted_fields:
 			body.unredacted_fields === undefined
 				? (current?.unredacted_fields ?? [])

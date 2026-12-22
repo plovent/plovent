@@ -1645,6 +1645,36 @@ export const variantHeatmap = (
 		{ project, signal },
 	);
 
+/** A block of a form's layout: a question, or words between them (API.md §5.65). */
+export type FormBlock =
+	| {
+			type:
+				| "text"
+				| "email"
+				| "phone"
+				| "url"
+				| "number"
+				| "date"
+				| "textarea"
+				| "select"
+				| "radio"
+				| "checkboxes"
+				| "checkbox";
+			name: string;
+			label: string;
+			required: boolean;
+			placeholder: string | null;
+			help: string | null;
+			options: string[] | null;
+	  }
+	| { type: "heading" | "paragraph"; text: string };
+
+export interface FormLayout {
+	blocks: FormBlock[];
+	/** The words on its button. */
+	button: string;
+}
+
 /** A form, as `GET /v0/forms` lists it (API.md §5.65). */
 export interface FormSummary {
 	id: string;
@@ -1658,13 +1688,15 @@ export interface FormSummary {
 	redirect: string | null;
 	/** The fields kept; null for every one. */
 	fields: string[] | null;
+	/** What the Forms page built; null for a form whose page is written by hand. */
+	layout: FormLayout | null;
 	submissions?: { inbox: number; spam: number; agent: number };
 }
 
 /** What a form is made or changed with on the Forms page. */
 export type FormInput = Pick<
 	FormSummary,
-	"name" | "fields" | "redirect" | "retention_days" | "agents" | "turnstile"
+	"name" | "fields" | "layout" | "redirect" | "retention_days" | "agents" | "turnstile"
 >;
 
 /** Makes a form, posted to `/_p/f/<id>` on the site. */

@@ -4,6 +4,7 @@
  * one form; and only the counts where the role doesn't read what's written.
  */
 
+import { act } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { button, click, renderApp, type Sent, type as typeIn, until } from "../../lib/stand-in.tsx";
@@ -18,6 +19,7 @@ const form = (id: string, name: string) => ({
 	retention_days: 90,
 	redirect: null,
 	fields: ["name", "email"],
+	layout: null,
 	submissions: { inbox: 1, spam: 0, agent: 0 },
 });
 
@@ -73,7 +75,7 @@ test("says what it takes to read them where the role reads only the counts", asy
 	expect(app.host.textContent).toContain("Contact");
 });
 
-test("makes a form, then gives the HTML that puts it on the site", async () => {
+test("builds a form of blocks, then gives the HTML that puts it on the site", async () => {
 	const made: ReturnType<typeof form>[] = [];
 	const app = await renderApp("/forms", (sent) => {
 		if (sent.path === "/forms" && sent.method === "POST") {
@@ -93,12 +95,44 @@ test("makes a form, then gives the HTML that puts it on the site", async () => {
 	if (!name) throw new Error("no name field");
 	typeIn(name, "Contact us");
 	expect(app.host.textContent).toContain("/_p/f/contact-us");
+	// A block pressed is added at the end; its label is typed over, its place changed by the keys.
+	await click(button("Add Dropdown"));
+	const label = app.host.querySelector<HTMLInputElement>('input[maxlength="500"]');
+	if (!label) throw new Error("no label field");
+	expect(document.activeElement).toBe(label);
+	typeIn(label, "Size");
+	await click(button("Done"));
+	const order = () =>
+		[...app.host.querySelectorAll("[data-block]")].map(
+			(one) => one.querySelector("[aria-label^=Edit]")?.getAttribute("aria-label") ?? "",
+		);
+	const handle = button("Move Size: drag it, or use the up and down arrow keys");
+	await act(async () =>
+		handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
+	);
+	expect(order()).toEqual(["Edit Name", "Edit Email", "Edit Size", "Edit Message"]);
+	expect(document.activeElement).toBe(handle);
+	// One deleted can be put back.
+	await click(button("Edit Name"));
+	await click(button("Delete Name"));
+	expect(order()).toHaveLength(3);
+	await click(button("Undo"));
+	expect(order()[0]).toBe("Edit Name");
 	await click(button("Make the form"));
 	await until(() => app.host.textContent.includes("on your site"));
-	expect(app.sent.find((sent) => sent.method === "POST")?.body).toEqual({
+	expect(app.sent.find((sent) => sent.method === "POST")?.body).toMatchObject({
 		id: "contact-us",
 		name: "Contact us",
-		fields: ["name", "email", "message"],
+		fields: ["name", "email", "size", "message"],
+		layout: {
+			button: "Send",
+			blocks: [
+				{ type: "text", name: "name" },
+				{ type: "email", name: "email", required: true },
+				{ type: "select", name: "size", options: ["First choice", "Second choice"] },
+				{ type: "textarea", name: "message" },
+			],
+		},
 		redirect: null,
 		retention_days: 90,
 		agents: "signed",

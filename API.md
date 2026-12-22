@@ -17879,10 +17879,23 @@ Google account, through an OAuth app Plovent does not have); nor
 autoresponders (an email to whoever typed an address, which makes the site
 a sender to strangers).
 
+**Layout.** A form's `layout`, as the Forms page builds it: `blocks`, in
+order, and the words on its `button` (`Send` unless said). A block is a
+question (`type`: `text`, `email`, `phone`, `url`, `number`, `date`,
+`textarea`, `select`, `radio`, `checkboxes` or `checkbox`; the `name` it is
+kept as, its `label`, `required`, `placeholder`, `help`, and the `options`
+the three chosen from a list have) or words between (`heading`,
+`paragraph`, with their `text`). It draws the HTML the page gives to paste,
+and nothing else: a form whose page is written by hand has none (`null`),
+and a submission is not refused for a question left out, as `required` is
+the page's to ask. Every question is among the form's `fields`: a layout
+sent alone sets them, and `fields` that would drop one is refused. Pasted
+HTML does not follow a layout changed later: paste it again.
+
 | Method and path | Needs | Does |
 | --- | --- | --- |
 | `GET /v0/forms` | `form:read` | Each form, its `action`, settings and counts (inbox, spam, agents'); whether `ENCRYPTION_KEY` and email are set |
-| `POST /v0/forms` | `form:write` | A form: `id` (its address), `name`, `turnstile` (`auto`, `required`, `off`), `agents` (`any`, `signed`, `off`), `retention_days`, `spam_retention_days`, `redirect`, `fields`, `unredacted_fields` |
+| `POST /v0/forms` | `form:write` | A form: `id` (its address), `name`, `turnstile` (`auto`, `required`, `off`), `agents` (`any`, `signed`, `off`), `retention_days`, `spam_retention_days`, `redirect`, `fields`, `layout`, `unredacted_fields` |
 | `GET /v0/forms/{id}`, `PATCH /v0/forms/{id}` | `form:read`; `form:write` to change | One form; changed, or turned off (`enabled: false`) |
 | `DELETE /v0/forms/{id}` | `form:write` and `form_submission:read` | The form and every submission it kept |
 | `GET /v0/forms/submissions` | `form_submission:read` | Newest first, opened: `form`, `view` (`inbox` unless `spam` or `all`), `before`, `limit` (50, at most 100) |

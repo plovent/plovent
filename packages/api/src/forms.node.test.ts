@@ -192,6 +192,67 @@ describe("a form's definition (§5.65)", () => {
 		});
 	});
 
+	it("keeps the layout it is drawn by, its questions always among the fields kept", async () => {
+		const p = await setup();
+		const layout = {
+			blocks: [
+				{ type: "heading", text: "Say hello" },
+				{ type: "email", name: "email", label: "Your email", required: true },
+				{ type: "radio", name: "size", label: "Size", options: ["Small", " Large "] },
+			],
+		};
+		const made = await p.call("POST", "/v0/forms", { ...CONTACT, layout });
+		expect(made.status, made.text).toBe(201);
+		expect(made.body.fields).toEqual(["email", "size"]);
+		expect(made.body.layout).toEqual({
+			blocks: [
+				{ type: "heading", text: "Say hello" },
+				{
+					type: "email",
+					name: "email",
+					label: "Your email",
+					required: true,
+					placeholder: null,
+					help: null,
+					options: null,
+				},
+				{
+					type: "radio",
+					name: "size",
+					label: "Size",
+					required: false,
+					placeholder: null,
+					help: null,
+					options: ["Small", "Large"],
+				},
+			],
+			button: "Send",
+		});
+		const patch = (body: Json) => p.call("PATCH", "/v0/forms/contact", body);
+		// A field its page sends beside the layout's is kept too; one of the layout's is never dropped.
+		expect((await patch({ fields: ["email", "size", "source"] })).status).toBe(200);
+		expect((await patch({ fields: ["email"] })).body.attr).toBe("fields");
+		expect((await patch({ enabled: false })).body.fields).toEqual(["email", "size", "source"]);
+		expect((await patch({ layout, fields: null })).body.fields).toBeNull();
+		expect((await patch({ layout: null, fields: ["email"] })).body).toMatchObject({
+			layout: null,
+			fields: ["email"],
+		});
+		const question = { type: "text", name: "a", label: "A" };
+		for (const [blocks, attr] of [
+			[[question, question], "layout.blocks[1].name"],
+			[[{ ...question, name: "_gotcha" }], "layout.blocks[0].name"],
+			[[{ ...question, label: " " }], "layout.blocks[0].label"],
+			[[{ ...question, type: "file" }], "layout.blocks[0].type"],
+			[[{ ...question, type: "select" }], "layout.blocks[0].options"],
+			[[{ ...question, options: ["b"] }], "layout.blocks[0].options"],
+			[[{ ...question, html: "<b>" }], "layout.blocks[0].html"],
+		] as const) {
+			const refused = await patch({ layout: { blocks } });
+			expect([refused.status, refused.body.attr]).toEqual([400, attr]);
+		}
+	});
+
 	it("is an agent's to build, but what people wrote is read only with form_submission:read by name", async () => {
 		const p = await setup();
 		const agent = await p.issue(["agent"]);

@@ -30,6 +30,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
 
+import type { FormLayout } from "./formlayout.ts";
+
 /** What a Durable Object's SQL is, as far as the store uses it. */
 export interface FormSql {
 	exec<T extends Record<string, SqlStorageValue>>(
@@ -57,6 +59,8 @@ export interface StoredForm {
 	redirect: string | null;
 	/** The fields kept; null for any. Others are dropped and named. */
 	fields: string[] | null;
+	/** How it is drawn, its questions among `fields`; none for a form whose page is written by hand. */
+	layout?: FormLayout | null;
 	/** Fields the card and SSN check leaves alone. */
 	unredacted_fields: string[];
 	created_at: number;
