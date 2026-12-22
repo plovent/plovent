@@ -99,10 +99,10 @@ export function RecordingTable({
 				<Table.Header>
 					<Table.Row>
 						<Table.Head>Recording</Table.Head>
-						{person && <Table.Head className="max-md:hidden">Person</Table.Head>}
+						{person && <Table.Head className="max-lg:hidden">Person</Table.Head>}
 						<Table.Head className="text-end">Length</Table.Head>
-						<Table.Head className="text-end max-sm:hidden">Active</Table.Head>
-						<Table.Head className="text-end max-lg:hidden">Clicks</Table.Head>
+						<Table.Head className="text-end max-lg:hidden">Active</Table.Head>
+						<Table.Head className="text-end max-xl:hidden">Clicks</Table.Head>
 						<Table.Head className="text-end max-sm:hidden">Errors</Table.Head>
 					</Table.Row>
 				</Table.Header>
@@ -220,17 +220,17 @@ function RecordingRow({
 				</Row>
 			</Table.Cell>
 			{person && (
-				<Table.Cell className="max-md:hidden">
+				<Table.Cell className="max-lg:hidden">
 					<DistinctIdLink distinctId={recording.distinct_id} />
 				</Table.Cell>
 			)}
 			<Table.Cell className="whitespace-nowrap text-end tabular-nums">
 				{formatDuration(recording.recording_duration)}
 			</Table.Cell>
-			<Table.Cell className="whitespace-nowrap text-end tabular-nums max-sm:hidden">
+			<Table.Cell className="whitespace-nowrap text-end tabular-nums max-lg:hidden">
 				{formatDuration(recording.active_seconds)}
 			</Table.Cell>
-			<Table.Cell className="whitespace-nowrap text-end tabular-nums max-lg:hidden">
+			<Table.Cell className="whitespace-nowrap text-end tabular-nums max-xl:hidden">
 				{formatCount(recording.click_count)}
 			</Table.Cell>
 			<Table.Cell className="whitespace-nowrap text-end tabular-nums max-sm:hidden">

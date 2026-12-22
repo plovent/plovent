@@ -849,12 +849,17 @@ body:has(.still) :is(.brand, #error) {
 
 /*
  * The preview (`?preview=1`): the still's bare page, in a frame of the app's
- * the size of a thumbnail, over the app's own colour; the pointer drawn large
+ * the size of a thumbnail, dark where the page doesn't fill it; the pointer drawn large
  * enough to follow at that size.
  */
 body:has(.preview) {
 	overflow: hidden;
-	background: transparent;
+	background: #111;
+}
+
+/* A page that paints no ground of its own is drawn on white, as a browser draws it. */
+.preview .replayer-wrapper iframe {
+	background: #fff;
 }
 
 .preview .replayer-wrapper {

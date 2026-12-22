@@ -160,7 +160,7 @@ function Thumbnail({
 	return (
 		<span
 			ref={box}
-			className="relative flex aspect-video w-36 shrink-0 items-center justify-center overflow-hidden rounded-corner border border-kumo-line bg-kumo-recessed max-sm:w-20"
+			className="relative flex aspect-video w-36 shrink-0 max-lg:w-28 items-center justify-center overflow-hidden rounded-corner border border-kumo-line bg-kumo-recessed max-sm:w-20"
 		>
 			<PlayIcon size={18} weight="fill" className="text-kumo-subtle" aria-hidden />
 			{src && turn && state !== "none" && (

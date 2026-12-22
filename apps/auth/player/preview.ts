@@ -82,12 +82,12 @@ async function preview(): Promise<void> {
 	replayer.iframe.title = "The recorded page";
 	let size = DEFAULT_SIZE;
 	const fit = () => {
-		// Whole, in the frame's middle: a phone's page stands between its margins.
+		// Whole, in the frame's middle: a phone's page, or a wide one, between dark bands, as a video is.
 		const scale = Math.min(innerWidth / size.width, innerHeight / size.height) || 1;
 		const left = (innerWidth - size.width * scale) / 2;
-		// A page less tall than the frame starts at its top, as a page does.
+		const top = (innerHeight - size.height * scale) / 2;
 		replayer.wrapper.style.transformOrigin = "0 0";
-		replayer.wrapper.style.transform = `translate(${left}px, 0) scale(${scale})`;
+		replayer.wrapper.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
 	};
 	replayer.on("resize", (now) => {
 		size = now as typeof DEFAULT_SIZE;
