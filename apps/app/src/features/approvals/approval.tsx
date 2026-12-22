@@ -23,6 +23,7 @@ import { useState } from "react";
 
 import { Card, Facts, Mono } from "../../components/cards.tsx";
 import { Screenshots } from "../../components/screenshots.tsx";
+import { DetailPlaceholder } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing } from "../../components/states.tsx";
 import {
@@ -64,7 +65,7 @@ export function Approval() {
 			</>
 		);
 	return (
-		<Asked fallback={<PageHeader title="Change request" up={UP} />}>
+		<Asked above={<PageHeader title="Change request" up={UP} />} fallback={<DetailPlaceholder />}>
 			<ApprovalShown id={request} />
 		</Asked>
 	);

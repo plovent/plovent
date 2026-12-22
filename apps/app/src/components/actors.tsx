@@ -15,6 +15,7 @@ import { Link } from "@cloudflare/kumo/components/link";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 
+import { labelOf, nameOf as nameFrom } from "../features/people/who.ts";
 import { ApiError, type AnswerTo, ask, type Question } from "../lib/api.ts";
 import { formatAgo, formatDuration, formatMoment } from "../lib/format.ts";
 import { answer } from "../lib/queries.ts";
@@ -129,13 +130,10 @@ const keyOf = (actor: Actor, i: number) =>
 function nameOf(actor: Actor): string {
 	if (actor.type === "session") return actor.session_id;
 	if (actor.type === "value") return actor.key;
-	const props = actor.properties;
-	for (const key of ["email", "$email", "name", "$name", "username"]) {
-		const value = props[key];
-		if (typeof value === "string" && value !== "") return value;
-	}
-	if (actor.type === "group") return actor.key;
-	return actor.id ?? "Erased";
+	if (actor.type === "group") return nameFrom(actor.properties, actor.key);
+	return actor.id === null
+		? nameFrom(actor.properties, "Erased")
+		: labelOf(actor.properties, actor.id, actor.is_identified);
 }
 
 /** One actor: who, when the number last counts them, its recording, and theirs over the range on opening. */

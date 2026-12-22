@@ -92,3 +92,18 @@ export function placeOf(frame: Frame) {
 		? `${frame.source}:${frame.line}`
 		: `${frame.source}:${frame.line}:${frame.column}`;
 }
+
+/** An occurrence's trace as text, to paste into an issue or hand to an agent: each exception, then its frames. */
+export function traceText(exceptions: readonly Thrown[]): string {
+	return exceptions
+		.map((exception) =>
+			[
+				exception.message ? `${exception.type}: ${exception.message}` : exception.type,
+				...exception.frames.map((frame) => {
+					const place = placeOf(frame);
+					return `    at ${frame.name}${place ? ` (${place})` : ""}`;
+				}),
+			].join("\n"),
+		)
+		.join("\n\nCaused by: ");
+}

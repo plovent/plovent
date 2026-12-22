@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { occurrenceOf, placeOf } from "./exception.ts";
+import { occurrenceOf, placeOf, traceText } from "./exception.ts";
 
 describe("an occurrence", () => {
 	it("reads its exceptions, their frames most recent first, as resolved", () => {
@@ -62,6 +62,9 @@ describe("an occurrence", () => {
 		});
 		const [first] = occurrence.exceptions[0]?.frames ?? [];
 		expect(first && placeOf(first)).toBe("src/drill.ts:23:14");
+		expect(traceText(occurrence.exceptions)).toBe(
+			"TypeError: x is undefined\n    at drill (src/drill.ts:23:14)\n    at <anonymous> (https://cdn/lib.js)",
+		);
 	});
 
 	it("reads nothing from properties that aren't an object, or carry no exceptions", () => {

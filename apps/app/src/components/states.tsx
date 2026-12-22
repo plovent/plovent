@@ -13,13 +13,31 @@ import { ApiError } from "../lib/api.ts";
  * leaves the rest of the screen. A failure is asked again once the address
  * changes, as another project or range does, not only from Try again.
  */
-export function Asked({ fallback, children }: { fallback: ReactNode; children: ReactNode }) {
+export function Asked({
+	fallback,
+	above,
+	children,
+}: {
+	fallback: ReactNode;
+	/** Over the placeholder and the failure alike: a screen's header, so neither leaves the page without one. */
+	above?: ReactNode;
+	children: ReactNode;
+}) {
 	const at = useRouterState({ select: (state) => state.location.href });
 	return (
 		<QueryErrorResetBoundary>
 			{({ reset }) => (
-				<Catch onReset={reset} at={at}>
-					<Suspense fallback={fallback}>{children}</Suspense>
+				<Catch onReset={reset} at={at} above={above}>
+					<Suspense
+						fallback={
+							<>
+								{above}
+								{fallback}
+							</>
+						}
+					>
+						{children}
+					</Suspense>
 				</Catch>
 			)}
 		</QueryErrorResetBoundary>
@@ -81,7 +99,7 @@ export function Failed({ error, retry }: { error: Error; retry: () => void }) {
 
 /** Catches a card's failure, so one question failing leaves the rest of the screen. */
 class Catch extends Component<
-	{ children: ReactNode; onReset: () => void; at: string },
+	{ children: ReactNode; onReset: () => void; at: string; above?: ReactNode },
 	{ error: Error | null }
 > {
 	override state = { error: null as Error | null };
@@ -104,13 +122,16 @@ class Catch extends Component<
 		const { error } = this.state;
 		if (!error) return this.props.children;
 		return (
-			<Failed
-				error={error}
-				retry={() => {
-					this.props.onReset();
-					this.setState({ error: null });
-				}}
-			/>
+			<>
+				{this.props.above}
+				<Failed
+					error={error}
+					retry={() => {
+						this.props.onReset();
+						this.setState({ error: null });
+					}}
+				/>
+			</>
 		);
 	}
 }

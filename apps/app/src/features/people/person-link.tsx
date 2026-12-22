@@ -3,7 +3,7 @@
  * whoever it belongs to now (API.md §7.1). Looked up on the click, not
  * before: a list of recordings names many, and most are never opened. The
  * person's page is at their person id; the distinct id is never put in an
- * address.
+ * address. One an SDK made shows by its end alone, the whole on hover.
  */
 
 import { Button } from "@cloudflare/kumo/components/button";
@@ -16,6 +16,7 @@ import { OneLine } from "../../components/bits.tsx";
 import { Mono } from "../../components/cards.tsx";
 import { personByDistinctId } from "../../lib/api.ts";
 import { useProject } from "../../lib/search.ts";
+import { shownId } from "./who.ts";
 
 export function DistinctIdLink({ distinctId }: { distinctId: string }) {
 	const project = useProject();
@@ -57,7 +58,7 @@ export function DistinctIdLink({ distinctId }: { distinctId: string }) {
 				onClick={() => void open()}
 			>
 				<OneLine>
-					<Mono>{distinctId}</Mono>
+					<Mono>{shownId(distinctId)}</Mono>
 				</OneLine>
 			</Button>
 			{state === "nobody" && (

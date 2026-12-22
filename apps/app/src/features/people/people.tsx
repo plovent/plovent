@@ -8,7 +8,6 @@
  * in history, and a person's email or id is theirs.
  */
 
-import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Link } from "@cloudflare/kumo/components/link";
@@ -19,8 +18,10 @@ import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-quer
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { Breaks, SubmitOnEnter } from "../../components/bits.tsx";
+import { Breaks, OffPhone, SubmitOnEnter } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
+import { Choice } from "../../components/choice.tsx";
+import { CopyButton } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { type AnswerTo, ask, personByDistinctId, type Question } from "../../lib/api.ts";
@@ -28,7 +29,7 @@ import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { useProject } from "../../lib/search.ts";
 import { filtersOf, type PersonFilter, type Where } from "./filters.ts";
 import { PropertyFilters } from "./property-filters.tsx";
-import { deviceOf, nameOf, placeOf } from "./who.ts";
+import { deviceOf, labelOf, placeOf } from "./who.ts";
 
 const route = getRouteApi("/people/");
 
@@ -37,10 +38,11 @@ const PAGE = 50;
 
 export type Order = "last_seen_at" | "created_at";
 
-const ORDERS = [
-	{ value: "last_seen_at", label: "Last seen" },
-	{ value: "created_at", label: "First seen" },
-] as const;
+const ORDERS = { last_seen_at: "Last seen", created_at: "Newest" };
+
+/** The filter that keeps the list to people the site told an email of: the nearest the API has to "identified". */
+const KNOWN: Where = { key: "email", op: "is_set" };
+const isKnown = (where: Where) => where.key === KNOWN.key && where.op === KNOWN.op;
 
 export function People() {
 	const navigate = route.useNavigate();
@@ -52,6 +54,7 @@ export function People() {
 	// Each filter's value, by its place: as typed, and as asked.
 	const [typedValues, setTypedValues] = useState<string[]>([]);
 	const [values, setValues] = useState<string[]>([]);
+	const known = where.findIndex(isKnown);
 	const setWhere = (next: Where[], removed?: number) => {
 		if (removed !== undefined) {
 			const without = (list: string[]) => list.filter((_, i) => i !== removed);
@@ -67,48 +70,73 @@ export function People() {
 			<PageHeader
 				title="People"
 				description="Everyone your sites have seen, as they are now: identified, and anonymous visitors with a person."
-			>
-				<Segmented
-					label="Order"
-					value={order}
-					options={ORDERS}
-					onChange={(next) => {
-						void navigate({
-							search: (previous) => ({
-								...previous,
-								order: next === "created_at" ? "created_at" : undefined,
-							}),
-						});
-					}}
-				/>
-			</PageHeader>
+			/>
 			<PageBody>
 				<Card
 					title="People"
 					wide
 					aside={
-						<SubmitOnEnter search onSubmit={() => setSearch(typed.trim())}>
-							<Row gap="xs" alignItems="center">
-								<Input
-									aria-label="Search people: an email, a name, a person id or a distinct id"
-									placeholder="Email, name or id"
-									size="sm"
-									type="search"
-									value={typed}
-									onChange={(event) => {
-										setTyped(event.target.value);
-										// Cleared: everyone again.
-										if (event.target.value === "") setSearch("");
-									}}
-								/>
-								<Button size="sm" variant="secondary" type="submit" icon={<MagnifyingGlassIcon />}>
-									Search
-								</Button>
-							</Row>
-						</SubmitOnEnter>
+						<Row gap="s" alignItems="center" flexWrap>
+							<SubmitOnEnter search onSubmit={() => setSearch(typed.trim())}>
+								<Row gap="xs" alignItems="center">
+									<Input
+										aria-label="Search people: an email, a name, a person id or a distinct id"
+										placeholder="Email, name or id"
+										size="sm"
+										type="search"
+										value={typed}
+										onChange={(event) => {
+											setTyped(event.target.value);
+											// Cleared: everyone again.
+											if (event.target.value === "") setSearch("");
+										}}
+									/>
+									<Button
+										size="sm"
+										variant="secondary"
+										type="submit"
+										icon={<MagnifyingGlassIcon />}
+									>
+										Search
+									</Button>
+								</Row>
+							</SubmitOnEnter>
+							<Choice
+								quiet
+								label="Order"
+								value={order}
+								choices={ORDERS}
+								onChange={(next) => {
+									void navigate({
+										search: (previous) => ({
+											...previous,
+											order: next === "created_at" ? "created_at" : undefined,
+										}),
+									});
+								}}
+							/>
+						</Row>
 					}
 				>
 					<Stack gap="m">
+						<Row>
+							<Segmented
+								label="Which people"
+								value={known === -1 ? "everyone" : "known"}
+								options={[
+									{ value: "everyone", label: "Everyone" },
+									{ value: "known", label: "With an email" },
+								]}
+								onChange={(next) => {
+									if (next === "known") setWhere([...where, KNOWN]);
+									else
+										setWhere(
+											where.filter((_, i) => i !== known),
+											known,
+										);
+								}}
+							/>
+						</Row>
 						<PropertyFilters
 							where={where}
 							typed={typedValues}
@@ -187,17 +215,29 @@ function PeopleTable({
 			<Nothing
 				title="No people yet"
 				description="Anonymous visitors are counted in your analytics but kept off this list. Someone appears here once your site identifies them, at sign-up or sign-in."
+				action={
+					<Link
+						href="https://plovent.com/docs/analytics#people-and-cohorts"
+						target="_blank"
+						rel="noreferrer"
+					>
+						How people are counted
+					</Link>
+				}
 			/>
 		);
 	}
+	// A column of dashes says nothing: shown once someone listed has it.
+	const placed = people.some((person) => placeOf(person.properties));
+	const devices = people.some((person) => deviceOf(person.properties));
 	return (
 		<Stack gap="m">
 			<Table>
 				<Table.Header>
 					<Table.Row>
 						<Table.Head>Person</Table.Head>
-						<Table.Head className="max-md:hidden">Where</Table.Head>
-						<Table.Head className="max-lg:hidden">On</Table.Head>
+						{placed && <Table.Head className="max-md:hidden">Where</Table.Head>}
+						{devices && <Table.Head className="max-lg:hidden">On</Table.Head>}
 						<Table.Head className="whitespace-nowrap text-end max-sm:hidden">First seen</Table.Head>
 						<Table.Head className="whitespace-nowrap text-end">Last seen</Table.Head>
 					</Table.Row>
@@ -207,12 +247,18 @@ function PeopleTable({
 						<Table.Row key={person.id}>
 							<Table.Cell className="max-w-0 w-full">
 								<Stack gap="2xs" minWidth="0">
-									<Text weight="medium">
-										<Link href={`/people/${person.id}`}>
-											<Breaks>{nameOf(person.properties, person.id)}</Breaks>
-										</Link>{" "}
-										{!person.is_identified && <Badge variant="secondary">Anonymous</Badge>}
-									</Text>
+									<Row gap="2xs" alignItems="center" minWidth="0">
+										<Text weight="medium">
+											<Link href={`/people/${person.id}`} title={person.id}>
+												<Breaks>
+													{labelOf(person.properties, person.id, person.is_identified)}
+												</Breaks>
+											</Link>
+										</Text>
+										<OffPhone>
+											<CopyButton text={person.id} label="Copy their id" />
+										</OffPhone>
+									</Row>
 									{byDistinctId?.id === person.id && (
 										<Text variant="small" tone="muted">
 											Has that distinct id
@@ -220,12 +266,16 @@ function PeopleTable({
 									)}
 								</Stack>
 							</Table.Cell>
-							<Table.Cell className="max-md:hidden">
-								<Text variant="small">{placeOf(person.properties) ?? "–"}</Text>
-							</Table.Cell>
-							<Table.Cell className="max-lg:hidden">
-								<Text variant="small">{deviceOf(person.properties) ?? "–"}</Text>
-							</Table.Cell>
+							{placed && (
+								<Table.Cell className="whitespace-nowrap max-md:hidden">
+									<Text variant="small">{placeOf(person.properties) ?? "–"}</Text>
+								</Table.Cell>
+							)}
+							{devices && (
+								<Table.Cell className="whitespace-nowrap max-lg:hidden">
+									<Text variant="small">{deviceOf(person.properties) ?? "–"}</Text>
+								</Table.Cell>
+							)}
 							<Table.Cell className="whitespace-nowrap text-end max-sm:hidden">
 								<When at={person.created_at} />
 							</Table.Cell>

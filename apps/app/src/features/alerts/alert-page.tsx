@@ -23,6 +23,7 @@ import { useState } from "react";
 import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { Confirm } from "../../components/confirm.tsx";
+import { DetailPlaceholder } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Wide } from "../../components/slot.tsx";
 import { Asked, Placeholder } from "../../components/states.tsx";
@@ -60,7 +61,7 @@ const UP = { href: "/alerts", label: "Alerts" };
 
 export function AlertPage() {
 	return (
-		<Asked fallback={<PageHeader title="Alert" up={UP} />}>
+		<Asked above={<PageHeader title="Alert" up={UP} />} fallback={<DetailPlaceholder />}>
 			<AlertScreen />
 		</Asked>
 	);

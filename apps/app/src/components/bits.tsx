@@ -76,6 +76,11 @@ export function OnPhone({ children }: { children: ReactNode }) {
 	return <span className="inline-flex self-start sm:hidden">{children}</span>;
 }
 
+/** What a phone has no room for beside a row's name: a copy button. */
+export function OffPhone({ children }: { children: ReactNode }) {
+	return <span className="inline-flex max-sm:hidden">{children}</span>;
+}
+
 /**
  * What a row shows under its name on a phone across the cell's width, where
  * its own columns are hidden: an address to copy, its actions. `OnPhone`

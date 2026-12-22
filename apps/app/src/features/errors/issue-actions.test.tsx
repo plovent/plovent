@@ -7,7 +7,7 @@
 import { act } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { button, click, renderApp, type Sent, settle, until } from "../../lib/stand-in.tsx";
+import { button, click, renderApp, type Sent, settle, type, until } from "../../lib/stand-in.tsx";
 
 const ID = "0b0f3f0e-1c1c-4c1c-8c1c-0000000000aa";
 
@@ -50,16 +50,50 @@ const answering = (more: boolean) => (sent: Sent) => {
 };
 const answer = answering(false);
 
-test("says where the list has more issues than it lists, and nothing where it has them all", async () => {
+/** What each question of the list asked, its order, filters and page among it. */
+const listsAsked = (sent: readonly Sent[]) =>
+	sent.map((one) => one.body as Record<string, unknown> | null).filter((body) => body?.buckets);
+
+test("shows a page of issues, and the next where there are more", async () => {
 	const app = await renderApp("/errors", answering(true));
 	unmount = app.unmount;
 	await until(() => app.host.textContent.includes("TypeError"));
-	expect(app.host.textContent).toContain("The 1 seen latest: there are more.");
+	await click(button("Show more"));
+	expect(listsAsked(app.sent).map((body) => body?.offset)).toEqual([undefined, 50]);
 	app.unmount();
 	const whole = await renderApp("/errors", answer);
 	unmount = whole.unmount;
 	await until(() => whole.host.textContent.includes("TypeError"));
-	expect(whole.host.textContent).not.toContain("there are more");
+	expect(whole.host.textContent).not.toContain("Show more");
+});
+
+test("orders and filters the list by its address, and keeps what's searched out of it", async () => {
+	const app = await renderApp("/errors?order=occurrences&severity=high", answer);
+	unmount = app.unmount;
+	await until(() => app.host.textContent.includes("TypeError"));
+	expect(listsAsked(app.sent)[0]).toMatchObject({
+		order_by: "occurrences",
+		order: "desc",
+		issue_filters: [
+			{ type: "error_tracking_issue", key: "severity", operator: "exact", value: "high" },
+		],
+	});
+	const search = app.host.querySelector<HTMLInputElement>('input[type="search"]');
+	if (!search) throw new Error("no search");
+	type(search, "ada@example.com");
+	await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+	await until(() => listsAsked(app.sent).length > 1);
+	expect(listsAsked(app.sent).at(-1)?.search).toBe("ada@example.com");
+	expect(app.router.state.location.href).not.toContain("ada");
+});
+
+test("resolves an issue from its row", async () => {
+	const app = await renderApp("/errors", answer);
+	unmount = app.unmount;
+	await until(() => app.host.textContent.includes("TypeError"));
+	await click(button("Resolve"));
+	await until(() => app.host.textContent.includes("No active issues"));
+	expect(app.sent.at(-1)).toMatchObject({ method: "PATCH", body: { status: "resolved" } });
 });
 
 test("takes a resolved issue out of the active list it holds, and marks it in a list of all", async () => {
@@ -70,7 +104,7 @@ test("takes a resolved issue out of the active list it holds, and marks it in a 
 	await act(() => app.router.navigate({ to: "/errors", search: { status: "all" } }));
 	await until(() => app.host.textContent.includes("TypeError"));
 	await act(() => app.router.navigate({ to: "/errors/$id", params: { id: ID } }));
-	await until(() => document.body.textContent.includes("Resolve"));
+	await until(() => document.body.textContent.includes("Suppress"));
 	await click(button("Resolve"));
 	expect(app.sent).toContainEqual({
 		method: "PATCH",

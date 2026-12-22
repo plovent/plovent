@@ -29,6 +29,7 @@ import { useState } from "react";
 import { Indented } from "../../components/bits.tsx";
 import { Card, Facts, Mono } from "../../components/cards.tsx";
 import { Principal } from "../../components/principal.tsx";
+import { DetailPlaceholder } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import {
@@ -48,7 +49,7 @@ import { cohort as cohortQuery, cohorts as cohortsQuery } from "../../lib/querie
 import { useProject } from "../../lib/search.ts";
 import { Approval } from "../errors/issue-actions.tsx";
 import { When } from "../people/people.tsx";
-import { idsOf, nameOf } from "../people/who.ts";
+import { idsOf, labelOf } from "../people/who.ts";
 import { ConditionEditor } from "./condition-editor.tsx";
 import { complete, type Conditions, describe, fromFilters, toFilters } from "./conditions.ts";
 import { addPasted, MEMBERS_AT_ONCE } from "./new-cohort.tsx";
@@ -68,7 +69,7 @@ export function Cohort() {
 			</>
 		);
 	return (
-		<Asked fallback={<PageHeader title="Cohort" up={UP} />}>
+		<Asked above={<PageHeader title="Cohort" up={UP} />} fallback={<DetailPlaceholder />}>
 			<CohortShown id={cohort} />
 		</Asked>
 	);
@@ -305,7 +306,9 @@ function Members({ cohort, removable }: { cohort: CohortObject; removable: boole
 					{people.map((person) => (
 						<Table.Row key={person.id}>
 							<Table.Cell className="max-w-0 w-full">
-								<Link href={`/people/${person.id}`}>{nameOf(person.properties, person.id)}</Link>
+								<Link href={`/people/${person.id}`} title={person.id}>
+									{labelOf(person.properties, person.id, person.is_identified)}
+								</Link>
 							</Table.Cell>
 							<Table.Cell className="whitespace-nowrap text-end">
 								{person.last_seen_at ? (

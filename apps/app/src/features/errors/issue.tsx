@@ -1,14 +1,20 @@
 /**
  * One issue: how often over the range, to how many, its latest occurrence's
- * trace, and what it was seen on. Each card its own question: `error_issues`
- * for the issue and its latest event, a trend of its exceptions, and
- * `error_issue_breakdowns`. What arrived since the tables' last update is
+ * trace, what it was seen on, the recordings of it happening and its
+ * occurrences one by one. Each card its own question: `error_issues` for
+ * the issue and its latest event, a trend of its exceptions,
+ * `error_issue_breakdowns`, `recordings` holding its events and `events`
+ * of the issue. What arrived since the tables' last update is
  * said apart, live, as the list counts it.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
-import { Stack, Text } from "@plovent/ui";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { Button } from "@cloudflare/kumo/components/button";
+import { InlineCopyText } from "@cloudflare/kumo/components/inline-copy-text";
+import { Link } from "@cloudflare/kumo/components/link";
+import { Table } from "@cloudflare/kumo/components/table";
+import { Row, Stack, Text } from "@plovent/ui";
+import { useQuery, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -25,10 +31,12 @@ import { ActorList } from "../../components/actors.tsx";
 import { LineChart } from "../../components/line-chart.tsx";
 import { Panel } from "../../components/panel.tsx";
 import { RangeChoice } from "../../components/range.tsx";
+import { Breaks, OneLine } from "../../components/bits.tsx";
+import { CopyButton, DetailPlaceholder } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { StackTrace } from "../../components/stack-trace.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import type { Question } from "../../lib/api.ts";
+import { ask, type Question } from "../../lib/api.ts";
 import {
 	formatAgo,
 	formatCount,
@@ -38,23 +46,25 @@ import {
 } from "../../lib/format.ts";
 import { answer, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { labelOf } from "../people/who.ts";
+import { RecordingTable } from "../replays/recording-table.tsx";
 import { DiagnosisCard } from "./diagnosis.tsx";
 import { IssueActions } from "./issue-actions.tsx";
-import { occurrenceOf } from "./exception.ts";
-import { STATUSES } from "./status.ts";
+import { type Occurrence, occurrenceOf, traceText } from "./exception.ts";
+import { SEVERITIES, STATUSES } from "./status.ts";
 
 const route = getRouteApi("/errors/$id");
 
-const SEVERITY = {
-	low: "secondary",
-	medium: "warning",
-	high: "error",
-	critical: "error",
-} as const;
+/** The filter its occurrences are, among a question's of `$exception` events. */
+const ofIssue = (issue: string) =>
+	({ type: "event", key: "$exception_issue_id", operator: "exact", value: issue }) as const;
 
 export function Issue() {
 	return (
-		<Asked fallback={<PageHeader title="Issue" up={{ href: "/errors", label: "Errors" }} />}>
+		<Asked
+			above={<PageHeader title="Issue" up={{ href: "/errors", label: "Errors" }} />}
+			fallback={<DetailPlaceholder />}
+		>
 			<Issued />
 		</Asked>
 	);
@@ -99,13 +109,28 @@ function Issued() {
 	}
 	const occurrence = issue.last_event ? occurrenceOf(issue.last_event.properties) : null;
 	const status = STATUSES.find((s) => s.value === issue.status)?.label ?? issue.status;
+	const severity = SEVERITIES.find((one) => one.value === issue.severity);
 	return (
 		<>
 			<PageHeader
 				title={issue.name}
 				up={{ href: "/errors", label: "Errors" }}
-				description={issue.description}
+				description={
+					<Stack gap="xs">
+						<Breaks>{issue.description}</Breaks>
+						<Row gap="xs" alignItems="center" flexWrap>
+							<Badge variant={issue.status === "active" ? "warning" : "secondary"}>{status}</Badge>
+							{severity && <Badge variant={severity.badge}>{severity.label}</Badge>}
+						</Row>
+					</Stack>
+				}
 			>
+				<IssueActions
+					project={project.id}
+					issue={issue.id}
+					status={issue.status}
+					severity={issue.severity}
+				/>
 				<RangeChoice />
 			</PageHeader>
 			<PageBody>
@@ -126,9 +151,15 @@ function Issued() {
 						label="Sessions"
 						value={issue.provisional ? "–" : formatCount(issue.aggregations?.sessions ?? 0)}
 					/>
+					<Kpi
+						label="Last seen"
+						value={<When at={issue.last_seen} />}
+						note={{
+							text: `First ${formatAgo(issue.first_seen)}`,
+							title: formatMoment(issue.first_seen),
+						}}
+					/>
 				</KpiRow>
-
-				<DiagnosisCard project={project.id} issue={issue.id} />
 
 				<OccurrencesCard
 					issue={issue.id}
@@ -142,9 +173,18 @@ function Issued() {
 								: null
 					}
 				/>
-				<Card title="Latest occurrence" stale={stale}>
+				<Card
+					title="Latest occurrence"
+					stale={stale}
+					aside={
+						occurrence?.exceptions.length ? (
+							<CopyButton text={traceText(occurrence.exceptions)} label="Copy the trace" />
+						) : undefined
+					}
+				>
 					{occurrence?.exceptions.length ? (
 						<Stack gap="l">
+							<OccurrenceFacts occurrence={occurrence} />
 							{occurrence.exceptions.map((exception, index) => (
 								// Chained exceptions in the order thrown: their place is their key.
 								// oxlint-disable-next-line react/no-array-index-key
@@ -163,44 +203,165 @@ function Issued() {
 					)}
 				</Card>
 				<Stack gap="m">
-					<Card title="About" stale={stale}>
-						<Facts
-							facts={[
-								{
-									label: "Status",
-									value: (
-										<Badge variant={issue.status === "active" ? "warning" : "secondary"}>
-											{status}
-										</Badge>
-									),
-								},
-								{
-									label: "Severity",
-									value: issue.severity ? (
-										<Badge variant={SEVERITY[issue.severity]}>{issue.severity}</Badge>
-									) : (
-										"–"
-									),
-								},
-								{ label: "First seen", value: <When at={issue.first_seen} /> },
-								{ label: "Last seen", value: <When at={issue.last_seen} /> },
-								...(occurrence?.release
-									? [{ label: "Release", value: <Mono>{occurrence.release.slice(0, 12)}</Mono> }]
-									: []),
-								...(occurrence?.browser ? [{ label: "Browser", value: occurrence.browser }] : []),
-							]}
-						/>
-						<IssueActions
-							project={project.id}
-							issue={issue.id}
-							status={issue.status}
-							severity={issue.severity}
-						/>
-					</Card>
+					<DiagnosisCard project={project.id} issue={issue.id} />
 					<SeenOn issue={issue.id} />
 				</Stack>
+				<Card title="Recordings of it" wide stale={stale}>
+					<Asked fallback={<Placeholder height="list" />}>
+						<Recorded issue={issue.id} />
+					</Asked>
+				</Card>
+				<Card title="Each occurrence" wide stale={stale}>
+					<Asked fallback={<Placeholder height="list" />}>
+						<EachOccurrence issue={issue.id} />
+					</Asked>
+				</Card>
 			</PageBody>
 		</>
+	);
+}
+
+/** Where and on what the latest one happened, each where its event says. */
+function OccurrenceFacts({ occurrence }: { occurrence: Occurrence }) {
+	const on = [occurrence.browser, occurrence.os].filter(Boolean).join(" on ");
+	const facts = [
+		...(occurrence.url ? [{ label: "Page", value: <Breaks>{occurrence.url}</Breaks> }] : []),
+		...(on ? [{ label: "On", value: on }] : []),
+		...(occurrence.release
+			? [
+					{
+						label: "Release",
+						value: (
+							<InlineCopyText
+								value={occurrence.release}
+								title={occurrence.release}
+								labels={{ copyAction: `Copy the release ${occurrence.release}` }}
+							>
+								{occurrence.release.slice(0, 12)}
+							</InlineCopyText>
+						),
+					},
+				]
+			: []),
+	];
+	return facts.length ? <Facts facts={facts} /> : null;
+}
+
+/** The recordings of sessions it happened in, the newest first. */
+function Recorded({ issue }: { issue: string }) {
+	const { from, long } = useRange();
+	return (
+		<RecordingTable
+			question={{
+				kind: "recordings",
+				window: { from },
+				events: [{ event: "$exception", filters: [ofIssue(issue)] }],
+			}}
+			empty={{
+				title: "No recordings of it",
+				description: `None of the sessions it happened in over the last ${long} was recorded.`,
+			}}
+		/>
+	);
+}
+
+/** A page of its occurrences. */
+const OCCURRENCES_PAGE = 20;
+
+const OCCURRENCE_COLUMNS = [
+	"uuid",
+	"timestamp",
+	"person_id",
+	"person.properties.email",
+	"properties.$current_url",
+	"properties.$browser",
+	"properties.$os",
+];
+
+/** Its occurrences one by one, the newest first: when, whom it happened to, where and on what. */
+function EachOccurrence({ issue }: { issue: string }) {
+	const project = useProject();
+	const { from, long } = useRange();
+	const asked: Question<"events"> = {
+		kind: "events",
+		window: { from },
+		issue,
+		columns: OCCURRENCE_COLUMNS,
+		limit: OCCURRENCES_PAGE,
+	};
+	const { data, fetchNextPage, hasNextPage, isFetchingNextPage } = useSuspenseInfiniteQuery({
+		queryKey: ["events", project.id, asked],
+		queryFn: ({ pageParam, signal }) =>
+			ask(project.id, pageParam ? { ...asked, cursor: pageParam } : asked, signal),
+		initialPageParam: "",
+		getNextPageParam: (last) => last.results?.next_cursor ?? undefined,
+		staleTime: 60_000,
+	});
+	const rows = data.pages.flatMap((page) => page.results?.rows ?? []);
+	if (!rows.length)
+		return (
+			<Nothing
+				title="None in the tables"
+				description={`No occurrence in the last ${long} has reached the tables yet: a new one takes minutes.`}
+			/>
+		);
+	return (
+		<Stack gap="m">
+			<Table>
+				<Table.Header>
+					<Table.Row>
+						<Table.Head>When</Table.Head>
+						<Table.Head>Person</Table.Head>
+						<Table.Head className="max-sm:hidden">Page</Table.Head>
+						<Table.Head className="max-md:hidden">On</Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{rows.map((row) => {
+						const [uuid, timestamp, person, email, url, browser, os] = row as [
+							string,
+							string,
+							...(string | null)[],
+						];
+						const on = [browser, os].filter(Boolean).join(" on ");
+						return (
+							<Table.Row key={uuid}>
+								<Table.Cell className="whitespace-nowrap">
+									<When at={timestamp} />
+								</Table.Cell>
+								<Table.Cell className="whitespace-nowrap">
+									{person ? (
+										<Link href={`/people/${person}`} title={person}>
+											{email || labelOf({}, person, false)}
+										</Link>
+									) : (
+										<Text tone="muted">–</Text>
+									)}
+								</Table.Cell>
+								<Table.Cell className="max-w-0 w-full max-sm:hidden">
+									{url ? <OneLine title={url}>{url}</OneLine> : <Text tone="muted">–</Text>}
+								</Table.Cell>
+								<Table.Cell className="whitespace-nowrap max-md:hidden">
+									{on || <Text tone="muted">–</Text>}
+								</Table.Cell>
+							</Table.Row>
+						);
+					})}
+				</Table.Body>
+			</Table>
+			{hasNextPage && (
+				<Row>
+					<Button
+						size="sm"
+						variant="secondary"
+						loading={isFetchingNextPage}
+						onClick={() => void fetchNextPage()}
+					>
+						Show more
+					</Button>
+				</Row>
+			)}
+		</Stack>
 	);
 }
 
@@ -304,7 +465,7 @@ function Occurrences({
 	const question = {
 		kind: "trend",
 		series: [{ event: "$exception", math: "total" }],
-		filters: [{ type: "event", key: "$exception_issue_id", operator: "exact", value: issue }],
+		filters: [ofIssue(issue)],
 		// Each event once, as the issue's own count has it.
 		dedupe: true,
 		interval,

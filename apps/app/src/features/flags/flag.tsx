@@ -31,6 +31,7 @@ import { useState } from "react";
 import { Card, Facts } from "../../components/cards.tsx";
 import { SearchLink } from "../../components/form-parts.tsx";
 import { Principal } from "../../components/principal.tsx";
+import { DetailPlaceholder } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked } from "../../components/states.tsx";
 import {
@@ -73,7 +74,7 @@ const RUNTIMES = { all: "Browser and server", client: "Browser only", server: "S
 export function Flag() {
 	const { key } = route.useParams();
 	return (
-		<Asked fallback={<PageHeader title={key} up={UP} />}>
+		<Asked above={<PageHeader title={key} up={UP} />} fallback={<DetailPlaceholder />}>
 			<FlagShown flagKey={key} />
 		</Asked>
 	);

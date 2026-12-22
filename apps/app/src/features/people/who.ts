@@ -3,6 +3,8 @@
  * the API returns: never more than it returns, and nothing kept besides.
  */
 
+import { shortId } from "../../lib/format.ts";
+
 type Properties = Record<string, unknown>;
 
 /** The properties that name someone, in the order they're tried. */
@@ -18,6 +20,20 @@ export function nameOf(properties: Properties, fallback: string): string {
 	}
 	return fallback;
 }
+
+/**
+ * What a list or a heading calls a person: an email or a name where they
+ * have one, else that they're anonymous, or only a person, and the end of
+ * their id, which tells two apart where the whole of it is only noise.
+ */
+export const labelOf = (properties: Properties, id: string, identified: boolean): string =>
+	nameOf(properties, `${identified ? "Person" : "Anonymous"} ${shortId(id)}`);
+
+/** An id made by an SDK, a UUID of any version, as against one a site chose, such as an email. */
+const MADE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+
+/** A distinct id as a list shows it: its end where an SDK made it, whole where the site chose it. */
+export const shownId = (id: string): string => (MADE_ID.test(id) ? shortId(id) : id);
 
 /** Where they were last, as the SDKs' GeoIP says: a city and a country, either. */
 export function placeOf(properties: Properties): string | null {

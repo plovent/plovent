@@ -15,9 +15,10 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Select } from "@cloudflare/kumo/components/select";
-import { Box, Row, Stack } from "@plovent/ui";
+import { Row, Stack } from "@plovent/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { Problem } from "../../components/form-parts.tsx";
 import {
 	changeIssue,
 	isApprovalAsked,
@@ -93,64 +94,101 @@ export function IssueActions({
 	if (!mayChange("error_tracking:write")) return null;
 	const asked = isApprovalAsked(change.data) ? change.data : null;
 	return (
-		<Box marginTop="m" paddingTop="m" borderTop="dashed">
-			<Stack gap="s">
-				<Row gap="s" flexWrap>
-					{status === "active" ? (
-						<>
-							<Button
-								size="sm"
-								variant="primary"
-								loading={change.isPending && change.variables?.status === "resolved"}
-								disabled={change.isPending}
-								onClick={() => change.mutate({ status: "resolved" })}
-							>
-								Resolve
-							</Button>
-							<Button
-								size="sm"
-								variant="secondary"
-								loading={change.isPending && change.variables?.status === "suppressed"}
-								disabled={change.isPending}
-								onClick={() => change.mutate({ status: "suppressed" })}
-							>
-								Suppress
-							</Button>
-						</>
-					) : (
+		<Stack gap="s">
+			<Row gap="xs" alignItems="center" flexWrap>
+				{status === "active" ? (
+					<>
+						<Button
+							size="sm"
+							variant="primary"
+							loading={change.isPending && change.variables?.status === "resolved"}
+							disabled={change.isPending}
+							onClick={() => change.mutate({ status: "resolved" })}
+						>
+							Resolve
+						</Button>
 						<Button
 							size="sm"
 							variant="secondary"
-							loading={change.isPending && change.variables?.status === "active"}
+							loading={change.isPending && change.variables?.status === "suppressed"}
 							disabled={change.isPending}
-							onClick={() => change.mutate({ status: "active" })}
+							onClick={() => change.mutate({ status: "suppressed" })}
 						>
-							Reopen
+							Suppress
 						</Button>
-					)}
-					<Select
-						aria-label="Severity"
-						value={(severity ?? "none") as (typeof SEVERITIES)[number]["value"]}
+					</>
+				) : (
+					<Button
+						size="sm"
+						variant="secondary"
+						loading={change.isPending && change.variables?.status === "active"}
 						disabled={change.isPending}
-						onValueChange={(next) => {
-							if (typeof next !== "string" || next === (severity ?? "none")) return;
-							change.mutate({ severity: next === "none" ? null : (next as Severity) });
-						}}
-						items={SEVERITIES.map(({ value, label }) => ({ value, label }))}
+						onClick={() => change.mutate({ status: "active" })}
 					>
-						{SEVERITIES.map(({ value, label }) => (
-							<Select.Option key={value} value={value}>
-								{label}
-							</Select.Option>
-						))}
-					</Select>
-				</Row>
-				{asked && <Approval asked={asked} />}
-				{change.error && (
-					<Banner variant="error" title="Not changed" description={change.error.message} />
+						Reopen
+					</Button>
 				)}
-			</Stack>
-		</Box>
+				<Select
+					aria-label="Severity"
+					size="sm"
+					value={(severity ?? "none") as (typeof SEVERITIES)[number]["value"]}
+					disabled={change.isPending}
+					onValueChange={(next) => {
+						if (typeof next !== "string" || next === (severity ?? "none")) return;
+						change.mutate({ severity: next === "none" ? null : (next as Severity) });
+					}}
+					items={SEVERITIES.map(({ value, label }) => ({ value, label }))}
+				>
+					{SEVERITIES.map(({ value, label }) => (
+						<Select.Option key={value} value={value}>
+							{label}
+						</Select.Option>
+					))}
+				</Select>
+			</Row>
+			{asked && <Approval asked={asked} />}
+			{change.error && (
+				<Banner variant="error" title="Not changed" description={change.error.message} />
+			)}
+		</Stack>
+	);
+}
+
+/** An issue resolved, or reopened, from its row in the list. */
+export function QuickStatus({
+	project,
+	issue,
+	status,
+}: {
+	project: string;
+	issue: string;
+	status: string;
+}) {
+	const write = useWriteIntoAnswers(project, issue);
+	const change = useMutation({
+		mutationFn: (asked: IssueChange) => changeIssue(project, issue, asked),
+		onSuccess: (answer, asked) => {
+			if (!isApprovalAsked(answer)) write(asked);
+		},
+	});
+	if (!mayChange("error_tracking:write")) return null;
+	if (isApprovalAsked(change.data)) {
+		const url = change.data.request.approve_url;
+		return url ? <Link href={url}>Waiting for approval</Link> : <>Waiting for approval</>;
+	}
+	const active = status === "active";
+	return (
+		<Stack gap="2xs" alignItems="end">
+			<Button
+				size="sm"
+				variant="ghost"
+				loading={change.isPending}
+				onClick={() => change.mutate({ status: active ? "resolved" : "active" })}
+			>
+				{active ? "Resolve" : "Reopen"}
+			</Button>
+			{change.error && <Problem>Not changed: {change.error.message}</Problem>}
+		</Stack>
 	);
 }
 

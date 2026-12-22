@@ -21,6 +21,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
 import { Card, Facts, Mono } from "../../components/cards.tsx";
+import { DetailPlaceholder } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Failed, Nothing, Placeholder } from "../../components/states.tsx";
 import {
@@ -61,7 +62,7 @@ const COOKIELESS = {
 
 export function Experiment() {
 	return (
-		<Asked fallback={<PageHeader title="Experiment" up={UP} />}>
+		<Asked above={<PageHeader title="Experiment" up={UP} />} fallback={<DetailPlaceholder />}>
 			<ExperimentShown />
 		</Asked>
 	);
