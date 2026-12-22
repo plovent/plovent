@@ -37,6 +37,7 @@ import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { bingConnections } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { formatSearchDay } from "../search/search.ts";
+import { Behind } from "./connect.tsx";
 
 const DOCS = "https://plovent.com/docs/search#bing";
 
@@ -98,7 +99,13 @@ export function BingWebmaster() {
 					</Table>
 				</ScrollX>
 			)}
-			{writes ? <BingConnectForm /> : <ByApi />}
+			{writes ? (
+				<Behind label="Connect a key">
+					<BingConnectForm />
+				</Behind>
+			) : (
+				<ByApi />
+			)}
 		</Stack>
 	);
 }

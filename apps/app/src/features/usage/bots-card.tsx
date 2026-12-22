@@ -9,6 +9,7 @@
 import { Link } from "@cloudflare/kumo/components/link";
 import { Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { BreakdownList, Card, Facts, Mono, Pair } from "../../components/cards.tsx";
 import { Asked, Placeholder } from "../../components/states.tsx";
@@ -47,12 +48,32 @@ export function BotsCard({ now }: { now: number }) {
 		<Asked
 			fallback={
 				<Card title="Bots" wide>
-					<Placeholder height="list" />
+					<Counting />
 				</Card>
 			}
 		>
 			<Bots now={now} aiBots={data.features.ai_bots === true} />
 		</Asked>
+	);
+}
+
+/** How long the card may count before it says it still is. */
+const SLOW_MS = 4000;
+
+/** The card while it's counted, and, once that's slow, that it still is, so it isn't taken for stuck. */
+function Counting() {
+	const [slow, setSlow] = useState(false);
+	useEffect(() => {
+		const timer = setTimeout(() => setSlow(true), SLOW_MS);
+		return () => clearTimeout(timer);
+	}, []);
+	return (
+		<Stack gap="s">
+			<Placeholder height="list" />
+			<Text variant="small" tone="muted" aria-live="polite">
+				{slow ? "Still counting the month's bots. A busy month takes longer." : ""}
+			</Text>
+		</Stack>
 	);
 }
 

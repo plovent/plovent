@@ -15,7 +15,7 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
-import { InfoIcon, PlusIcon } from "@phosphor-icons/react";
+import { GearIcon, InfoIcon, PlusIcon } from "@phosphor-icons/react";
 import { Box, Row, Stack, Text } from "@plovent/ui";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -36,6 +36,7 @@ import {
 import { formatAgo, formatCount, formatMoment } from "../../lib/format.ts";
 import { aiVisibility, settings } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
+import { Behind } from "./connect.tsx";
 
 const DOCS = "https://plovent.com/docs/search#ai-visibility";
 
@@ -157,8 +158,16 @@ export function AiEngines() {
 					)}
 				</Row>
 			)}
-			{writes && <KeyForm state={data} />}
-			{writes && <SettingsForm state={data} />}
+			{writes && (
+				<Stack gap="s">
+					<Behind label="Give a key">
+						<KeyForm state={data} />
+					</Behind>
+					<Behind label="Settings" icon={<GearIcon />}>
+						<SettingsForm state={data} />
+					</Behind>
+				</Stack>
+			)}
 		</Stack>
 	);
 }

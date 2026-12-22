@@ -199,6 +199,9 @@ test("connects a property from its name and its key, sends the key once, and nev
 	const app = await renderApp("/connections", api(), HAS);
 	unmount = app.unmount;
 	await until(() => app.host.textContent?.includes("Connect a property") ?? false);
+	// Its form is behind its button: the page is looked at more than it's filled in.
+	expect(document.body.textContent).not.toContain("Service account key");
+	await click(button("Connect a property"));
 	type(field("Property") as HTMLInputElement, "https://www.example.com/");
 	type(field("Service account key") as HTMLTextAreaElement, "not json");
 	expect(document.body.textContent).toContain("That's not JSON");
@@ -258,7 +261,8 @@ test("reads one now, tests it, changes its search types, and disconnects it only
 test("picks the key from a file", async () => {
 	const app = await renderApp("/connections", api(), HAS);
 	unmount = app.unmount;
-	await until(() => app.host.textContent?.includes("Or pick the key file") ?? false);
+	await until(() => app.host.textContent?.includes("Connect a property") ?? false);
+	await click(button("Connect a property"));
 	const input = field("Or pick the key file") as HTMLInputElement;
 	const file = new File([KEY], "acme-1234.json", { type: "application/json" });
 	Object.defineProperty(input, "files", { value: [file], configurable: true });
@@ -360,6 +364,7 @@ test("connects a Bing Webmaster Tools key with its sites, sends the key once, an
 	const app = await renderApp("/connections", bingApi(), HAS);
 	unmount = app.unmount;
 	await until(() => app.host.textContent?.includes("Connect a key") ?? false);
+	await click(button("Connect a key"));
 	expect(app.host.textContent).toContain("No key connected");
 	expect(app.host.textContent).toContain("Generate API Key");
 	type(field("API key") as HTMLInputElement, "short");
@@ -571,6 +576,7 @@ test("says prompt text goes to the providers, gives a key once and never shows i
 	const app = await renderApp("/connections", aiApi(), HAS);
 	unmount = app.unmount;
 	await until(() => app.host.textContent?.includes("Give a key") ?? false);
+	await click(button("Give a key"));
 	expect(app.host.textContent).toContain("No engine's key given");
 	expect(app.host.textContent).toContain("billed to your own accounts");
 	expect(app.host.textContent).toContain("Today: $0.25 of $1.00 spent, 3 calls");
@@ -612,6 +618,7 @@ test("turns an engine off, pauses a provider, saves the cap and market, runs now
 	await click(box);
 	await until(() => changes(app.sent).length > 0);
 	await click(button("Pause"));
+	await click(button("Settings"));
 	type(field("Day's cap") as HTMLInputElement, "2.5");
 	type(field("Country") as HTMLInputElement, "de");
 	await click(button("Save settings"));

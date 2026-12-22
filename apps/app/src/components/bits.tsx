@@ -76,6 +76,13 @@ export function OnPhone({ children }: { children: ReactNode }) {
 	return <span className="inline-flex self-start sm:hidden">{children}</span>;
 }
 
+/** Code to copy, its lines as they are: scrolled across rather than widening the page. */
+export function Snippet({ children }: { children: string }) {
+	return (
+		<pre className="overflow-x-auto rounded-md bg-kumo-tint p-3 font-mono text-xs">{children}</pre>
+	);
+}
+
 /** What a phone has no room for beside a row's name: a copy button. */
 export function OffPhone({ children }: { children: ReactNode }) {
 	return <span className="inline-flex max-sm:hidden">{children}</span>;

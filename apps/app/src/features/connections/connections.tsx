@@ -8,7 +8,8 @@
  * Bing Webmaster Tools' keys the same (`bing.tsx`). IndexNow turned on or
  * off, its key files and the site audit's last post (`indexnow.tsx`). AI engines' keys, each
  * the owner's own, the market, brand and day's cap, and a run now (`ai-engines.tsx`). Ad
- * accounts are listed: they are connected with the API.
+ * accounts are listed: they are connected with the API. Each card says
+ * where it stands at its head, and keeps its form behind a button (`connect.tsx`).
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -21,7 +22,7 @@ import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
 import { InfoIcon, PlusIcon } from "@phosphor-icons/react";
 import { Box, Row, Stack, Text } from "@plovent/ui";
-import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Breaks, OnPhone } from "../../components/bits.tsx";
@@ -43,11 +44,18 @@ import {
 	testSearchConsole,
 } from "../../lib/api.ts";
 import { formatAgo, formatMoment } from "../../lib/format.ts";
-import { adAccounts, searchConnections } from "../../lib/queries.ts";
+import {
+	adAccounts,
+	aiVisibility,
+	bingConnections,
+	indexNow,
+	searchConnections,
+} from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { formatSearchDay } from "../search/search.ts";
 import { AiEngines } from "./ai-engines.tsx";
 import { BingWebmaster } from "./bing.tsx";
+import { Behind, Stands, standingOf } from "./connect.tsx";
 import { IndexNow } from "./indexnow.tsx";
 
 const DOCS = "https://plovent.com/docs/search";
@@ -100,27 +108,27 @@ export function Connections() {
 				description="Where Plovent reads your site's data from beyond its own visits: Google Search Console and Bing Webmaster Tools, the AI engines asked whether they cite you, and ad accounts through the API."
 			/>
 			<PageBody>
-				<Card title="Google Search Console" wide>
+				<Card title="Google Search Console" wide aside={<SearchConsoleStands />}>
 					<Asked fallback={<Placeholder height="list" />}>
 						<SearchConsole />
 					</Asked>
 				</Card>
-				<Card title="Bing Webmaster Tools" wide>
+				<Card title="Bing Webmaster Tools" wide aside={<BingStands />}>
 					<Asked fallback={<Placeholder height="list" />}>
 						<BingWebmaster />
 					</Asked>
 				</Card>
-				<Card title="IndexNow" wide>
+				<Card title="IndexNow" wide aside={<IndexNowStands />}>
 					<Asked fallback={<Placeholder height="list" />}>
 						<IndexNow />
 					</Asked>
 				</Card>
-				<Card title="AI engines" wide>
+				<Card title="AI engines" wide aside={<AiEnginesStands />}>
 					<Asked fallback={<Placeholder height="list" />}>
 						<AiEngines />
 					</Asked>
 				</Card>
-				<Card title="Ad accounts" wide>
+				<Card title="Ad accounts" wide aside={<AdAccountsStands />}>
 					<Asked fallback={<Placeholder height="list" />}>
 						<AdAccounts />
 					</Asked>
@@ -128,6 +136,56 @@ export function Connections() {
 			</PageBody>
 		</>
 	);
+}
+
+/** What a card's head says of it, read beside its list and never in its way. */
+const quietly = { throwOnError: false } as const;
+
+function SearchConsoleStands() {
+	const { data } = useQuery({ ...searchConnections(useProject().id), ...quietly });
+	return <Stands standing={data ? standingOf(data.results.map((one) => one.status)) : null} />;
+}
+
+function BingStands() {
+	const { data } = useQuery({ ...bingConnections(useProject().id), ...quietly });
+	return <Stands standing={data ? standingOf(data.results.map((one) => one.status)) : null} />;
+}
+
+function IndexNowStands() {
+	const { data } = useQuery({ ...indexNow(useProject().id), ...quietly });
+	return (
+		<Stands
+			standing={
+				data
+					? data.indexnow
+						? { label: "On", tone: "success" }
+						: { label: "Off", tone: "secondary" }
+					: null
+			}
+		/>
+	);
+}
+
+function AiEnginesStands() {
+	const { data } = useQuery({ ...aiVisibility(useProject().id), ...quietly });
+	return (
+		<Stands
+			standing={
+				data
+					? standingOf(
+							data.providers.map((one) =>
+								one.problem ? "needs_setup" : one.status === "paused" ? "paused" : "active",
+							),
+						)
+					: null
+			}
+		/>
+	);
+}
+
+function AdAccountsStands() {
+	const { data } = useQuery({ ...adAccounts(useProject().id), ...quietly });
+	return <Stands standing={data ? standingOf(data.map((one) => one.status)) : null} />;
 }
 
 function SearchConsole() {
@@ -173,7 +231,13 @@ function SearchConsole() {
 					</Table>
 				</ScrollX>
 			)}
-			{writes ? <ConnectForm /> : <ByApi />}
+			{writes ? (
+				<Behind label="Connect a property">
+					<ConnectForm />
+				</Behind>
+			) : (
+				<ByApi />
+			)}
 		</Stack>
 	);
 }

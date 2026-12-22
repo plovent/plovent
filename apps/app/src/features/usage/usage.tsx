@@ -14,7 +14,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 
 import { Card, Facts } from "../../components/cards.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
-import { Asked, Nothing } from "../../components/states.tsx";
+import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { formatBytes, formatCount } from "../../lib/format.ts";
 import { usage } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
@@ -34,9 +34,18 @@ const when = new Intl.DateTimeFormat("en", {
 export function Usage() {
 	return (
 		<>
-			<PageHeader title="Usage" />
+			<PageHeader
+				title="Usage"
+				description="What this project spends against its budget and its daily quota, and what of it bots took."
+			/>
 			<PageBody>
-				<Asked fallback={null}>
+				<Asked
+					fallback={
+						<Card title="This month" wide>
+							<Placeholder height="chart" />
+						</Card>
+					}
+				>
 					<Limits />
 				</Asked>
 			</PageBody>
@@ -49,10 +58,12 @@ function Limits() {
 	const { data: limits, dataUpdatedAt } = useSuspenseQuery(usage(project.id));
 	if (!limits)
 		return (
-			<Nothing
-				title="No usage counted"
-				description="This deployment keeps no count of its usage, so there's nothing to show."
-			/>
+			<Card title="Usage" wide>
+				<Nothing
+					title="No usage counted"
+					description="This deployment keeps no count of its usage, so there's nothing to show."
+				/>
+			</Card>
 		);
 	// As of when they were counted: the pace is of what had come in then.
 	const now = dataUpdatedAt;
