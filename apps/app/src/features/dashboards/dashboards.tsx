@@ -4,7 +4,7 @@
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
-import { Banner } from "@cloudflare/kumo/components/banner";
+import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
 import { PlusIcon } from "@phosphor-icons/react";
@@ -15,7 +15,7 @@ import { useState } from "react";
 
 import { Breaks } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
-import { NameForm } from "../../components/name-form.tsx";
+import { NameDialog } from "../../components/name-form.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { createDashboard, isApprovalAsked, mayChange } from "../../lib/api.ts";
@@ -46,12 +46,13 @@ function NewDashboard() {
 	const project = useProject();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	const [naming, setNaming] = useState(false);
 	const [name, setName] = useState("");
 	const make = useMutation({
 		mutationFn: () => createDashboard(project.id, { name: name.trim() }),
 		onSuccess: async (made) => {
 			if (isApprovalAsked(made)) return;
-			setName("");
+			setNaming(false);
 			await queryClient.invalidateQueries({ queryKey: ["dashboards", project.id] });
 			void navigate({
 				to: "/dashboards/$id",
@@ -61,23 +62,34 @@ function NewDashboard() {
 		},
 	});
 	return (
-		<NameForm
-			label="The new dashboard's name"
-			placeholder="Weekly review"
-			value={name}
-			onChange={setName}
-			onSubmit={() => make.mutate()}
-			submit="New dashboard"
-			icon={<PlusIcon />}
-			pending={make.isPending}
-			notice={
-				make.isError ? (
-					<Banner variant="error" title="Not made" description={make.error.message} />
-				) : make.isSuccess && isApprovalAsked(make.data) ? (
-					<Approval asked={make.data} />
-				) : null
-			}
-		/>
+		<>
+			<Button
+				size="sm"
+				variant="primary"
+				icon={<PlusIcon />}
+				onClick={() => {
+					setName("");
+					make.reset();
+					setNaming(true);
+				}}
+			>
+				New dashboard
+			</Button>
+			<NameDialog
+				open={naming}
+				onOpenChange={setNaming}
+				title="New dashboard"
+				description="Name it, then put saved insights and notes on it."
+				value={name}
+				onChange={setName}
+				onSubmit={() => make.mutate()}
+				pending={make.isPending}
+				error={make.error}
+				submit="Make it"
+			>
+				{make.isSuccess && isApprovalAsked(make.data) && <Approval asked={make.data} />}
+			</NameDialog>
+		</>
 	);
 }
 
@@ -89,6 +101,7 @@ function DashboardTable() {
 			<Nothing
 				title="No dashboards yet"
 				description="Make one, then put saved insights on it from each insight's page, or from the dashboard."
+				action={mayChange("dashboard:write") && <NewDashboard />}
 			/>
 		);
 	}

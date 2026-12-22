@@ -217,11 +217,9 @@ test("makes a dashboard by its name, and opens it", async () => {
 	const app = await renderApp("/dashboards", answer);
 	unmount = app.unmount;
 	expect(app.host.textContent).toContain("Weekly");
-	type(
-		app.host.querySelector('input[aria-label="The new dashboard\'s name"]') as HTMLInputElement,
-		"Launch",
-	);
 	await click(button("New dashboard"));
+	type(document.body.querySelector('input[maxlength="400"]') as HTMLInputElement, "Launch");
+	await click(button("Make it"));
 	expect(app.sent).toContainEqual({
 		method: "POST",
 		path: "/dashboards",
@@ -230,6 +228,25 @@ test("makes a dashboard by its name, and opens it", async () => {
 	});
 	expect(app.router.state.location.pathname).toBe("/dashboards/9");
 	expect(app.host.querySelector("h1")?.textContent).toBe("Launch");
+});
+
+test("cuts the insights to a kind and orders them, in the URL", async () => {
+	const app = await renderApp("/insights?sort=name", answer);
+	unmount = app.unmount;
+	const names = () => [...app.host.querySelectorAll("tbody a")].map((one) => one.textContent);
+	expect(names()).toEqual(["Browsers", "Sign-ups"]);
+	app.unmount();
+	const cut = await renderApp("/insights?kind=Trend", answer);
+	unmount = cut.unmount;
+	expect([...cut.host.querySelectorAll("tbody a")].map((one) => one.textContent)).toEqual([
+		"Sign-ups",
+	]);
+	cut.unmount();
+	const none = await renderApp("/insights?kind=Paths", answer);
+	unmount = none.unmount;
+	expect(none.host.textContent).toContain("None of the 2 insights saved is of the kind “Paths”");
+	await click(button("Show every kind"));
+	expect(none.host.querySelectorAll("tbody a")).toHaveLength(2);
 });
 
 /** The tile's box on the grid, as its style says it. */
