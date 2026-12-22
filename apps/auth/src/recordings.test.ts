@@ -453,6 +453,22 @@ describe("a moment of a recording", () => {
 		]);
 	});
 
+	it("is a preview, framed by the app's own origin alone, that asks nothing of the recording but its blocks", async () => {
+		const { go } = await signedIn([SCOPE]);
+		const page = await go(`/recordings/${KNOWN}?project=shop&preview=1`);
+		expect(page.status).toBe(200);
+		expect(page.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+		expect(directivesOf(page.headers.get("content-security-policy"))["frame-ancestors"]).toEqual([
+			"'self'",
+		]);
+		const html = await page.text();
+		expect(html).toContain(`src="/assets/preview.js"`);
+		expect(html).toContain(
+			`class="still preview" id="recording" data-session="${KNOWN}" data-project="shop" data-blocks="`,
+		);
+		expect(html).not.toContain(`id="seek"`);
+	});
+
 	it("says in the frame why a still cannot be shown, and sends a person signed out to sign in unframed", async () => {
 		const refused = await signedIn(["query:read"]);
 		const page = await refused.go(`/recordings/${KNOWN}?project=shop&still=1`);

@@ -465,6 +465,40 @@ async function main() {
 		await page.emulateMedia({ colorScheme: "light" });
 		await page.evaluate(() => sessionStorage.clear());
 
+		// The preview the app's lists frame: a moment at rest, which plays when asked and rests again.
+		await page.setViewportSize({ width: 288, height: 162 });
+		await page.goto(`${ORIGIN}/recordings/${session}?project=default&preview=1`);
+		await page.waitForFunction(
+			() => document.getElementById("recording")?.dataset.state === "ready",
+			null,
+			{ timeout: 20_000 },
+		);
+		const buttons = await page.frameLocator(".replayer-wrapper iframe").locator("button").count();
+		check("a preview shows the recorded page", buttons > 0, buttons);
+		await page.screenshot({ path: path.join(scratch, "preview.png") });
+		const ask = (play) =>
+			page.evaluate(
+				(to) => postMessage({ type: "plovent:preview", play: to }, location.origin),
+				play,
+			);
+		const pointer = () =>
+			page.evaluate(() => document.querySelector(".replayer-mouse")?.getAttribute("style"));
+		const rested = await pointer();
+		await ask(true);
+		await page.waitForFunction(
+			(was) => document.querySelector(".replayer-mouse")?.getAttribute("style") !== was,
+			rested,
+			{ timeout: 5000 },
+		);
+		check(
+			"it plays when asked",
+			(await page.getAttribute("#recording", "data-playing")) === "true",
+		);
+		await ask(false);
+		await sleep(200);
+		check("and rests again", (await page.getAttribute("#recording", "data-playing")) === "false");
+		await page.setViewportSize({ width: 1360, height: 900 });
+
 		// A long recording: playing before it has all arrived, and never holding the page up as it does.
 		const opened = Date.now();
 		await page.goto(`${ORIGIN}/recordings/${LONG_SESSION}?project=default`);

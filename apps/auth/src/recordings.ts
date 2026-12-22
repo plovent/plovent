@@ -8,7 +8,9 @@
  *   from `at` (epoch ms) where the link names a moment. With `still=1`, the
  *   still in its place: the page at that moment (`page`, where one is named)
  *   drawn whole with no controls, framed by this origin's own pages alone,
- *   the app's, under a variant's heatmap (`player/still.ts`).
+ *   the app's, under a variant's heatmap (`player/still.ts`). With
+ *   `preview=1`, its most telling moment, small, for the app's lists of
+ *   recordings to frame and play on hover (`player/preview.ts`).
  * - `GET /recordings/{session_id}/snapshots`, `…/timeline` and
  *   `…/cloudflare` are what the player fetches: the API's, asked server side
  *   as the person, the blocks passed on as stored, to be inflated in the
@@ -83,13 +85,13 @@ const STYLESHEET = `<link rel="stylesheet" href="/assets/recordings.css">`;
 
 /**
  * A recordings page: the shell, wide, with this CSP and the stylesheet, and
- * where it plays, its module: the player's (`recordings`), or the still's.
+ * where it plays, its module: the player's (`recordings`), the still's or the preview's.
  */
 const view = (
 	title: string,
 	body: string,
 	status = 200,
-	script: "recordings" | "still" | null = null,
+	script: "recordings" | "still" | "preview" | null = null,
 ) =>
 	page(title, body, "", {
 		status,
@@ -100,7 +102,7 @@ const view = (
 	});
 
 /**
- * A still's answer, whatever it says (a refusal among them): framed by this
+ * A still's or a preview's answer, whatever it says (a refusal among them): framed by this
  * origin's own pages, the app's, where every other recordings page is framed
  * by nothing. A redirect to sign in is left as it is, and the sign-in page
  * stays unframed.
@@ -125,11 +127,13 @@ const MOST_PAGE = 2048;
 /**
  * What a recording's link asks beside it: `at`, a moment to begin from (the
  * player seeks there; the still is taken there); `still=1`, the still in
- * place of the player; and `page`, the address the still is of.
+ * place of the player; `page`, the address the still is of; and `preview=1`,
+ * the preview in place of either.
  */
 interface Asked {
 	at: number | null;
 	still: boolean;
+	preview: boolean;
 	page: string | null;
 }
 
@@ -139,6 +143,7 @@ function askedOf(url: URL): Asked {
 	return {
 		at: MOMENT.test(at) ? Number(at) : null,
 		still: url.searchParams.get("still") === "1",
+		preview: url.searchParams.get("preview") === "1",
 		page: page !== "" && page.length <= MOST_PAGE ? page : null,
 	};
 }
@@ -326,7 +331,7 @@ export async function recordings(request: Request, env: Env, auth: Auth): Promis
 	if (what === undefined) {
 		const asked = askedOf(url);
 		const answer = await recordingPage(request, env, auth, id, project, asked);
-		return asked.still ? frameable(answer) : answer;
+		return asked.still || asked.preview ? frameable(answer) : answer;
 	}
 	if (what === "snapshots" || what === "timeline" || what === "cloudflare") {
 		return recordingData(request, env, auth, id, project, what);
@@ -443,7 +448,8 @@ async function recordingPage(
 	if ("refused" in seen) return seen.refused;
 	const token = await recordingsToken(env, auth, seen.user);
 	const [summaryAnswer, sourcesAnswer] = await Promise.all([
-		askApi(env, token, project, `/v0/recordings/${id}`),
+		// A preview says nothing of it, and a list asks many: its blocks alone.
+		asked.preview ? null : askApi(env, token, project, `/v0/recordings/${id}`),
 		askApi(env, token, project, `/v0/recordings/${id}/snapshots`),
 	]);
 	const signedIn = `<p class="muted">Signed in as ${escape(seen.user.name)}.</p>`;
@@ -451,7 +457,7 @@ async function recordingPage(
 	const listed = capOf(seen.user.scopes).includes("query:read") ? "/replays" : "/recordings";
 	const crumbs = `<p class="crumbs"><a id="list" href="${escape(withProject(listed, project))}">${ICONS.previous}${listed === "/replays" ? "Replays" : "Recordings"}</a></p>`;
 	// A summary not read, its body let go.
-	if (summaryAnswer.status !== 200) await summaryAnswer.body?.cancel();
+	if (summaryAnswer && summaryAnswer.status !== 200) await summaryAnswer.body?.cancel();
 	if (sourcesAnswer.status === 404) {
 		await sourcesAnswer.body?.cancel();
 		return view(
@@ -478,9 +484,10 @@ async function recordingPage(
 		])
 		.filter(([start, end]) => Number.isFinite(start) && Number.isFinite(end));
 	const summary =
-		summaryAnswer.status === 200
+		summaryAnswer?.status === 200
 			? (((await summaryAnswer.json()) as { recording?: Summary }).recording ?? null)
 			: null;
+	if (asked.preview) return previewPage(id, project, blocks.length);
 	if (asked.still) return stillPage(id, project, blocks, asked);
 	const title = summary?.start_url ? shortPage(summary.start_url) : "Recording";
 	const heading = `<header class="top"><div>${crumbs}<h1 title="${escape(summary?.start_url ?? "")}">${escape(title)}</h1>${summary ? factsOf(summary) : `<p class="lead">Its summary is not in yet: a recording is listed within minutes of its first block, and plays from its blocks meanwhile.</p>`}</div><nav class="queue" id="queue" aria-label="Recordings in the list" hidden><a id="previous" title="Previous recording (Shift P)">${ICONS.previous}<span class="visually-hidden">Previous recording</span></a><span id="place"></span><a id="next" title="Next recording (Shift N)">${ICONS.next}<span class="visually-hidden">Next recording</span></a></nav></header>`;
@@ -550,6 +557,15 @@ function stillPage(
 		"still",
 	);
 }
+
+/** `GET /recordings/{id}?preview=1`: its most telling moment, at the size of the frame it is in (`player/preview.ts`). */
+const previewPage = (id: string, project: string | null, blocks: number): Response =>
+	view(
+		"Recording",
+		`<div class="still preview" id="recording" data-session="${escape(id)}" data-project="${escape(project ?? "")}" data-blocks="${blocks}"><div id="stage"></div></div>`,
+		200,
+		"preview",
+	);
 
 /** A blob key, as the API takes them. */
 const BLOB_KEY = /^\d{1,9}$/;

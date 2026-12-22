@@ -846,3 +846,24 @@ body:has(.still) :is(.brand, #error) {
 .still .stage-note {
 	text-align: start;
 }
+
+/*
+ * The preview (`?preview=1`): the still's bare page, in a frame of the app's
+ * the size of a thumbnail, over the app's own colour; the pointer drawn large
+ * enough to follow at that size.
+ */
+body:has(.preview) {
+	overflow: hidden;
+	background: transparent;
+}
+
+.preview .replayer-wrapper {
+	position: absolute;
+	inset: 0 auto auto 0;
+}
+
+.preview .replayer-mouse {
+	display: block;
+	scale: 3;
+	transform-origin: 0 0;
+}

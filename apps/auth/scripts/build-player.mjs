@@ -8,6 +8,8 @@
  *                           fflate's gunzip bundled in
  *   assets/still.js         the still: one moment of a recording, drawn whole,
  *                           which the app lays a variant's heatmap over
+ *   assets/preview.js       the preview: a recording's most telling moment,
+ *                           small, which the app's lists play on hover
  *   assets/recordings.css   its styles, rrweb's first
  *   _headers                what every asset is served with
  *
@@ -45,6 +47,7 @@ export async function buildPlayer() {
 		entryPoints: [
 			{ in: "player/main.ts", out: "recordings" },
 			{ in: "player/still.ts", out: "still" },
+			{ in: "player/preview.ts", out: "preview" },
 			{ in: "player/recordings.css", out: "recordings" },
 		],
 		outdir: path.join(PUBLIC, "assets"),

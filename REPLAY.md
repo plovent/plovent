@@ -231,6 +231,14 @@ and `test_session_recording_snapshots_api_blob_v2.py`.
   by a search. Opened from one of the app's lists, the player goes back to
   it as it was, and on to its next recording, by what the list left in the
   tab's storage (`player/queue.ts`): session ids, and the list's address.
+- **A preview** of one (`/recordings/{session_id}?preview=1`) is what the
+  app's lists frame beside its name: its most telling moment, still until
+  pointed at, then a few seconds around it (`player/preview.ts`). The moment
+  is the click most came of, an error, a page or a form sent just by it, of
+  the recording's first 20 blocks (`player/highlight.ts`), so each costs one
+  request of blocks and no question; the app makes one as its row nears the
+  screen, three at a time. It says the site's icon too, as the recorded page
+  links it.
 - **`ongoing`** is a block arriving in the last 5 minutes, as in PostHog.
   Pipelines' five-minute roll keeps a session's latest rows from the table
   until they commit, and with the two equal a session still recording reads

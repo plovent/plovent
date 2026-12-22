@@ -46,7 +46,7 @@ const render = () =>
 
 test("a recording is named by its page, and opening it leaves the list for the player", async () => {
 	const app = await render();
-	const link = app.host.querySelector<HTMLAnchorElement>('a[href*="/recordings/b"]');
+	const link = app.host.querySelector<HTMLAnchorElement>('a[href*="/recordings/b"][aria-label]');
 	expect(link?.textContent).toBe("shop.example/cart");
 	expect(link?.target).toBe("");
 	expect(app.host.textContent).toContain("2 recordings");

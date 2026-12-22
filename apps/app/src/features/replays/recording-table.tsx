@@ -3,7 +3,8 @@
  * §5.8): each opening in the auth Worker's player (its `player_url`), which
  * this app links to and never rebuilds, by the page it began on, with how
  * long it ran, how much of it was active, its clicks and its console
- * errors. It opens in this tab, the list left for the player to go on
+ * errors, beside its most telling moment, which plays when pointed at
+ * (`recording-thumbnail.tsx`). It opens in this tab, the list left for the player to go on
  * through and back to (`queue.ts`), and one opened before says so. Who
  * recorded it opens their profile, looked up on the click.
  */
@@ -12,13 +13,13 @@ import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
-import { PlayIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
 import { OneLine } from "../../components/bits.tsx";
+import { SiteIcon, ThumbnailLink } from "../../components/recording-thumbnail.tsx";
 import { Nothing } from "../../components/states.tsx";
 import { ApiError, type AnswerTo, ask, type Question } from "../../lib/api.ts";
 import {
@@ -58,6 +59,8 @@ export function RecordingTable({
 	const back = useRouterState({ select: (state) => state.location.href });
 	// As it was when the list came: one opened leaves the page.
 	const [opened] = useState(openedRecordings);
+	// Each site's icon, by its host, as the first recording of it says: the rest share it.
+	const [icons, setIcons] = useState<Readonly<Record<string, string>>>({});
 	const asked: Question<"recordings"> = { ...question, limit: PAGE };
 	const { data, fetchNextPage, hasNextPage, isFetchingNextPage } = useSuspenseInfiniteQuery({
 		queryKey: ["recordings", project.id, asked],
@@ -110,6 +113,12 @@ export function RecordingTable({
 							recording={recording}
 							person={person}
 							opened={opened.has(recording.id)}
+							icon={icons[hostOf(recording)]}
+							onIcon={(icon) =>
+								setIcons((known) =>
+									known[hostOf(recording)] ? known : { ...known, [hostOf(recording)]: icon },
+								)
+							}
 							onOpen={() =>
 								openFrom(
 									{ project: project.id, ids: recordings.map((one) => one.id), back },
@@ -145,52 +154,70 @@ const nameOf = (recording: Recording) =>
 	recording.start_url?.replace(/^https?:\/\//, "").replace(/\/$/, "") ||
 	(recording.snapshot_source === "mobile" ? "A mobile app" : "An unknown page");
 
+/** The site it began on, whose icon it shows. */
+const hostOf = (recording: Recording) => nameOf(recording).split(/[/?#]/)[0] ?? "";
+
 function RecordingRow({
 	recording,
 	person,
 	opened,
+	icon,
+	onIcon,
 	onOpen,
 }: {
 	recording: Recording;
 	person: boolean;
 	/** Opened before, in this browser. */
 	opened: boolean;
+	icon: string | undefined;
+	onIcon: (icon: string) => void;
 	onOpen: () => void;
 }) {
 	const started = formatMoment(recording.start_time);
 	const errors = recording.console_error_count;
+	const [focused, setFocused] = useState(false);
 	return (
 		<Table.Row>
 			<Table.Cell className="max-w-0 w-full">
-				<Stack gap="2xs" minWidth="0">
-					<Row gap="xs" alignItems="center" minWidth="0">
-						{recording.player_url ? (
-							<>
-								<PlayIcon size={14} weight="fill" className="shrink-0" aria-hidden />
+				<Row gap="m" alignItems="center" minWidth="0">
+					{recording.player_url && (
+						<ThumbnailLink
+							href={recording.player_url}
+							focused={focused}
+							onOpen={onOpen}
+							onIcon={onIcon}
+						/>
+					)}
+					<Stack gap="2xs" minWidth="0">
+						<Row gap="s" alignItems="center" minWidth="0">
+							{recording.snapshot_source !== "mobile" && <SiteIcon src={icon} />}
+							{recording.player_url ? (
 								<OneLine>
 									<Link
 										href={recording.player_url}
 										onClick={onOpen}
 										onAuxClick={onOpen}
+										onFocus={() => setFocused(true)}
+										onBlur={() => setFocused(false)}
 										title={recording.start_url ?? undefined}
 										aria-label={`Watch the recording of ${nameOf(recording)} from ${started}`}
 									>
 										{nameOf(recording)}
 									</Link>
 								</OneLine>
-							</>
-						) : (
-							<Text weight="medium">{nameOf(recording)}</Text>
-						)}
-						{recording.ongoing && <Badge variant="info">Live</Badge>}
-						{recording.snapshot_source === "mobile" && <Badge variant="secondary">Mobile</Badge>}
-					</Row>
-					<Text variant="small" tone="muted">
-						<time dateTime={recording.start_time}>{started}</time> ·{" "}
-						{formatAgo(recording.start_time)}
-						{opened && " · Opened"}
-					</Text>
-				</Stack>
+							) : (
+								<Text weight="medium">{nameOf(recording)}</Text>
+							)}
+							{recording.ongoing && <Badge variant="info">Live</Badge>}
+							{recording.snapshot_source === "mobile" && <Badge variant="secondary">Mobile</Badge>}
+						</Row>
+						<Text variant="small" tone="muted">
+							<time dateTime={recording.start_time}>{started}</time> ·{" "}
+							{formatAgo(recording.start_time)}
+							{opened && " · Opened"}
+						</Text>
+					</Stack>
+				</Row>
 			</Table.Cell>
 			{person && (
 				<Table.Cell className="max-md:hidden">
