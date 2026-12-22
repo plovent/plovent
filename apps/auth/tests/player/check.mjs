@@ -476,6 +476,11 @@ async function main() {
 		const buttons = await page.frameLocator(".replayer-wrapper iframe").locator("button").count();
 		check("a preview shows the recorded page", buttons > 0, buttons);
 		await page.screenshot({ path: path.join(scratch, "preview.png") });
+		check(
+			"and is dark where the page doesn't fill it",
+			(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)) ===
+				"rgb(17, 17, 17)",
+		);
 		const ask = (play) =>
 			page.evaluate(
 				(to) => postMessage({ type: "plovent:preview", play: to }, location.origin),

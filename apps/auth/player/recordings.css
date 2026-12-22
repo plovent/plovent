@@ -852,6 +852,8 @@ body:has(.still) :is(.brand, #error) {
  * the size of a thumbnail, dark where the page doesn't fill it; the pointer drawn large
  * enough to follow at that size.
  */
+/* The shell's `html` has a colour of its own, and it, not the body, is what fills the frame. */
+html:has(.preview),
 body:has(.preview) {
 	overflow: hidden;
 	background: #111;
