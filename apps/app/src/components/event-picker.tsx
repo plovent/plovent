@@ -1,8 +1,11 @@
 import { Combobox } from "@cloudflare/kumo/components/combobox";
 
+import { eventLabel, eventMatches } from "../lib/events.ts";
+
 /**
- * One of the project's events, picked by typing any part of its name: the
- * busiest first, as the API lists them. A step's, or a new step's.
+ * One of the project's events, picked by typing any part of its label or its
+ * name: the busiest first, as the API lists them. An SDK's own is said by its
+ * label, "Page view", its name beside it. A step's, or a new step's.
  */
 export function EventPicker({
 	events,
@@ -27,6 +30,8 @@ export function EventPicker({
 		<Combobox
 			items={items}
 			value={value}
+			itemToStringLabel={(item) => eventLabel(String(item))}
+			filter={(item, typed) => eventMatches(String(item), typed)}
 			onValueChange={(next) => {
 				if (typeof next === "string" && next !== "") onChange(next);
 				else if (next === null) onClear?.();
@@ -44,7 +49,14 @@ export function EventPicker({
 				<Combobox.List>
 					{(item: string) => (
 						<Combobox.Item key={item} value={item}>
-							<span className="font-mono text-xs">{item}</span>
+							{eventLabel(item) === item ? (
+								<span className="font-mono text-xs">{item}</span>
+							) : (
+								<span className="flex items-baseline gap-2">
+									{eventLabel(item)}
+									<span className="font-mono text-xs text-kumo-subtle">{item}</span>
+								</span>
+							)}
 						</Combobox.Item>
 					)}
 				</Combobox.List>
