@@ -377,13 +377,18 @@ export const properties = (project: string, type: "event" | "person") =>
 	});
 
 /**
- * A query in SQL's rows. The API caches none of them, so the same query is
- * asked again only when it is run again, or after the roll, five minutes.
+ * A query in SQL's rows, and how long they took to come. The API caches none
+ * of them, so the same query is asked again only when it is run again, or
+ * after the roll, five minutes.
  */
 export const sqlAnswer = (project: string, question: SqlQuestion) =>
 	queryOptions({
 		queryKey: ["sql", project, question],
-		queryFn: ({ signal }) => runSql(project, question, signal),
+		queryFn: async ({ signal }) => {
+			const from = performance.now();
+			const answered = await runSql(project, question, signal);
+			return { ...answered, took_ms: performance.now() - from };
+		},
 		staleTime: 5 * 60_000,
 	});
 

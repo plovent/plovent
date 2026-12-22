@@ -4,6 +4,8 @@
  * where that page can say all of its question.
  */
 
+import * as v from "valibot";
+
 import type { SavedInsight } from "../../lib/api.ts";
 import { funnelSearchOf } from "../funnels/steps.ts";
 import { pathsSearchOf } from "./paths.ts";
@@ -24,6 +26,40 @@ export const KINDS: Record<string, string> = {
 	web_stats: "Web stats",
 	sql: "SQL",
 };
+
+/** How the list is ordered. */
+export const SORTS = {
+	changed: "Last changed",
+	name: "Name",
+	dashboards: "On most dashboards",
+} as const;
+export type Sort = keyof typeof SORTS;
+
+/** The kinds the list is cut to, by the name they're listed under. */
+export const LISTED_KINDS = [...new Set(Object.values(KINDS))];
+
+/** What the list keeps in the URL: its kind and its order. What's typed to search it stays on the page. */
+export const InsightsSearch = v.object({
+	kind: v.fallback(v.optional(v.picklist(LISTED_KINDS)), undefined),
+	sort: v.fallback(v.optional(v.picklist(Object.keys(SORTS) as Sort[])), undefined),
+});
+export type InsightsSearch = v.InferOutput<typeof InsightsSearch>;
+
+/** The list cut to a kind and put in order. */
+export function listed(
+	insights: readonly SavedInsight[],
+	{ kind, sort = "changed" }: InsightsSearch,
+): SavedInsight[] {
+	const kept = kind ? insights.filter((one) => kindOf(one) === kind) : insights;
+	const byName = (a: SavedInsight, b: SavedInsight) => nameOf(a).localeCompare(nameOf(b));
+	return kept.toSorted((a, b) =>
+		sort === "name"
+			? byName(a, b)
+			: sort === "dashboards"
+				? b.dashboard_tiles.length - a.dashboard_tiles.length || byName(a, b)
+				: Date.parse(b.updated_at) - Date.parse(a.updated_at),
+	);
+}
 
 export const kindOf = (insight: Pick<SavedInsight, "question">) => {
 	const kind = insight.question.kind;

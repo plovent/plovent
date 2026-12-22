@@ -8,21 +8,25 @@
  */
 
 import { Banner } from "@cloudflare/kumo/components/banner";
+import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
-import { Select } from "@cloudflare/kumo/components/select";
 import { Switch } from "@cloudflare/kumo/components/switch";
 import { Table } from "@cloudflare/kumo/components/table";
 import { WarningIcon } from "@phosphor-icons/react";
 import { cx, Row, Stack, Text } from "@plovent/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 
 import { Card, Mono } from "../../components/cards.tsx";
+import { Choice } from "../../components/choice.tsx";
+import { EventName } from "../../components/event-name.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
+import { ExportMenu } from "../../components/export-menu.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { ScrollX, SortButton } from "../../components/table-parts.tsx";
+import { eventLabel } from "../../lib/events.ts";
 import { formatCount } from "../../lib/format.ts";
 import { answer, eventNames } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
@@ -32,7 +36,9 @@ import {
 	type Breakdown,
 	BREAKDOWNS,
 	DEFAULT_BREAKDOWN,
+	creditTable,
 	formatCredit,
+	likelyGoals,
 	formatValue,
 	LOOKBACKS,
 	type Model,
@@ -50,6 +56,21 @@ const DOCS = "https://plovent.com/docs/attribution";
 /** The lookback's choice that leaves it to the project. */
 const PROJECTS_OWN = "default";
 
+const LOOKBACK_CHOICES: Record<string, string> = {
+	[PROJECTS_OWN]: "The project's lookback",
+	...Object.fromEntries(
+		LOOKBACKS.map((days) => [String(days), days === 1 ? "1 day before" : `${days} days before`]),
+	),
+};
+
+const BY = Object.fromEntries(
+	Object.entries(BREAKDOWNS).map(([key, label]) => [
+		key,
+		// An abbreviation keeps its capitals mid-sentence, and so does a name.
+		`By ${/^(UTM|Google)/.test(label) ? label : label.toLowerCase()}`,
+	]),
+);
+
 export function Attribution() {
 	const search = route.useSearch();
 	const navigate = route.useNavigate();
@@ -57,13 +78,6 @@ export function Attribution() {
 		void navigate({ search: (previous) => ({ ...previous, ...change }) });
 	};
 	const { goal, by = DEFAULT_BREAKDOWN, lookback, first, direct } = search;
-	const lookbacks = [
-		{ value: PROJECTS_OWN, label: "The project's lookback" },
-		...LOOKBACKS.map((days) => ({
-			value: String(days),
-			label: days === 1 ? "1 day before" : `${days} days before`,
-		})),
-	];
 	return (
 		<>
 			<PageHeader
@@ -86,40 +100,24 @@ export function Attribution() {
 								/>
 							</Asked>
 						</Row>
-						<Select
-							aria-label="Broken down by"
+						<Choice
+							quiet
+							label="Broken down by"
 							value={by}
-							onValueChange={(next) => {
-								if (typeof next === "string" && next in BREAKDOWNS) {
-									set({ by: next === DEFAULT_BREAKDOWN ? undefined : (next as Breakdown) });
-								}
-							}}
-							items={Object.entries(BREAKDOWNS).map(([value, label]) => ({
-								value,
-								label: `By ${label.toLowerCase()}`,
-							}))}
-						>
-							{Object.entries(BREAKDOWNS).map(([value, label]) => (
-								<Select.Option key={value} value={value}>
-									By {label.toLowerCase()}
-								</Select.Option>
-							))}
-						</Select>
-						<Select
-							aria-label="Lookback"
+							choices={BY}
+							onChange={(next) =>
+								set({ by: next === DEFAULT_BREAKDOWN ? undefined : (next as Breakdown) })
+							}
+						/>
+						<Choice
+							quiet
+							label="Lookback"
 							value={lookback === undefined ? PROJECTS_OWN : String(lookback)}
-							onValueChange={(next) => {
-								if (typeof next !== "string") return;
-								set({ lookback: next === PROJECTS_OWN ? undefined : Number(next) });
-							}}
-							items={lookbacks}
-						>
-							{lookbacks.map((choice) => (
-								<Select.Option key={choice.value} value={choice.value}>
-									{choice.label}
-								</Select.Option>
-							))}
-						</Select>
+							choices={LOOKBACK_CHOICES}
+							onChange={(next) =>
+								set({ lookback: next === PROJECTS_OWN ? undefined : Number(next) })
+							}
+						/>
 						<Switch
 							label="Each person's first conversion only"
 							checked={first === true}
@@ -141,11 +139,29 @@ export function Attribution() {
 						<Nothing
 							title="Pick a goal"
 							description="Pick the event that counts as a conversion: a sign-up, a purchase. Each one is credited to the visits its person made beforehand."
+							action={<LikelyGoals onGoal={(next) => set({ goal: next })} />}
 						/>
 					</Card>
 				)}
 			</PageBody>
 		</>
+	);
+}
+
+/** The project's likeliest goals, each a button that picks it. */
+function LikelyGoals({ onGoal }: { onGoal: (goal: string) => void }) {
+	const project = useProject();
+	const { data = [] } = useQuery(eventNames(project.id));
+	const goals = likelyGoals(data.map((event) => event.name));
+	if (!goals.length) return null;
+	return (
+		<Row gap="xs" justifyContent="center" flexWrap>
+			{goals.map((goal) => (
+				<Button key={goal} size="sm" variant="secondary" onClick={() => onGoal(goal)}>
+					{eventLabel(goal)}
+				</Button>
+			))}
+		</Row>
 	);
 }
 
@@ -194,10 +210,13 @@ function Credit({
 			wide
 			stale={stale}
 			aside={
-				<Text variant="small" tone="muted">
-					<Mono>{goal}</Mono> in the last {long}, visits up to {results.lookback_days}{" "}
-					{results.lookback_days === 1 ? "day" : "days"} before
-				</Text>
+				<Row gap="s" alignItems="center" flexWrap>
+					<Text variant="small" tone="muted">
+						<EventName name={goal} /> in the last {long}, visits up to {results.lookback_days}{" "}
+						{results.lookback_days === 1 ? "day" : "days"} before
+					</Text>
+					<ExportMenu title={`Attribution of ${goal}`} table={creditTable(results, valued)} />
+				</Row>
 			}
 		>
 			{totals.conversions === 0 ? (

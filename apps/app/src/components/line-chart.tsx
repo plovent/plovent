@@ -32,7 +32,22 @@ import {
 interface Row {
 	i: number;
 	value: number;
+	/** Where it's drawn: its value, or the chart's top where the period before runs past it. */
+	at: number;
 	series: string;
+}
+
+/** How many times this period's peak the period before's may be before it is cut off at the top. */
+const TOWERS = 4;
+
+/**
+ * Where the period before is cut off, where its peak would flatten this
+ * period to the axis: a little over this period's own peak. None where the
+ * two share a scale, or this period has nothing to flatten.
+ */
+export function cutAt(current: readonly number[], before: readonly number[]): number | null {
+	const peak = Math.max(0, ...current);
+	return peak > 0 && Math.max(0, ...before) > peak * TOWERS ? peak * 1.25 : null;
 }
 
 /** Kumo's `gradient`: the series colour at 40% at the top, gone at the bottom. */
@@ -58,8 +73,10 @@ const NO_NOTES: readonly { i: number; text: string }[] = [];
 
 /**
  * This period's line over a fill, and the period before's dashed, with both
- * figures where the pointer rests. A tail counted live, not yet in the
- * tables, is dotted from where the solid line ends.
+ * figures where the pointer rests, and a legend under them. Where the period
+ * before towers over this one it is cut short, and the legend says
+ * how high it went. A tail counted live, not yet in the tables, is dotted
+ * from where the solid line ends.
  */
 export function LineChart({
 	periods,
@@ -107,6 +124,8 @@ export function LineChart({
 	provisionalFrom?: number;
 }) {
 	const titles = periods.map((period) => formatPeriodTitle(period, interval, timeZone));
+	const earlier = alignedBefore(previous, current.length);
+	const cut = cutAt(current, earlier);
 	// A new definition redraws the chart; the React Compiler keeps this one while its inputs hold.
 	const definition = (() => {
 		const n = current.length;
@@ -120,15 +139,16 @@ export function LineChart({
 				? formatPeriodTitle(period, "day", timeZone)
 				: formatPeriod(period, interval, timeZone),
 		);
-		const now = current.map((value, i) => ({ i, value, series: currentName }));
+		const now = current.map((value, i) => ({ i, value, at: value, series: currentName }));
 		const tail = provisionalFrom !== undefined && provisionalFrom < n ? provisionalFrom : n;
 		const solid = now.filter((row) => row.i < tail);
 		const dotted = tail < n ? now.filter((row) => row.i >= Math.max(0, tail - 1)) : [];
 		// By place from the start, however many periods the one before has: one more or fewer is
 		// still drawn.
-		const before = alignedBefore(previous, n).map((value, i) => ({
+		const before = earlier.map((value, i) => ({
 			i,
 			value,
+			at: cut === null ? value : Math.min(value, cut),
 			series: previousName ?? "Before",
 		}));
 		const steps = STEPS[interval];
@@ -136,13 +156,13 @@ export function LineChart({
 		// Labels fall on whole steps from the first day's start, so none crowds it.
 		const from = (bold[0] ?? 0) % step;
 		const ticks = [...labels.keys()].filter((i) => i >= from && (i - from) % step === 0);
-		const all = [...current, ...before.map((row) => row.value)];
+		const all = [...current, ...before.map((row) => row.at)];
 		const top = Math.max(0, ...all);
 		const whole =
 			all.every(Number.isInteger) && top < FEW
 				? Array.from({ length: Math.max(1, Math.ceil(top)) + 1 }, (_, i) => i)
 				: undefined;
-		const y = (row: Row) => row.value;
+		const y = (row: Row) => row.at;
 		const marked = [...new Set(notes.map((note) => note.i))].map((i) => ({ i, value: 0 }));
 		return defineChart({
 			marks: [
@@ -255,7 +275,7 @@ export function LineChart({
 		});
 	})();
 
-	return (
+	const chart = (
 		<Chart
 			className={onPick ? "chart cursor-pointer" : "chart"}
 			definition={definition}
@@ -311,5 +331,22 @@ export function LineChart({
 				);
 			}}
 		/>
+	);
+	if (earlier.length === 0) return chart;
+	return (
+		<div className="flex flex-col gap-2">
+			{chart}
+			<ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-kumo-subtle">
+				<li className="flex items-center gap-2">
+					<span className="w-5 shrink-0 border-t-2 border-chart-1" aria-hidden />
+					{currentName}
+				</li>
+				<li className="flex items-center gap-2">
+					<span className="w-5 shrink-0 border-t-2 border-dashed border-chart-before" aria-hidden />
+					{previousName ?? "Before"}
+					{cut !== null && `, cut short here: it peaked at ${format(Math.max(...earlier))}`}
+				</li>
+			</ul>
+		</div>
 	);
 }

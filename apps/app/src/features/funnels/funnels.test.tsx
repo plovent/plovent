@@ -79,6 +79,16 @@ const funnel = (more: Record<string, string> = {}) =>
 		...more,
 	})}`;
 
+test("offers funnels of the project's own events, and moves a step", async () => {
+	const app = await renderApp("/funnels", answer);
+	unmount = app.unmount;
+	await click(button("Page view → signed up"));
+	expect(app.router.state.location.search).toMatchObject({ steps: ["$pageview", "signed up"] });
+	expect(app.host.textContent).toContain("40%");
+	await click(button("Move step 1 later"));
+	expect(app.router.state.location.search).toMatchObject({ steps: ["signed up", "$pageview"] });
+});
+
 test("saves the funnel as an insight, named, and is then that insight's page", async () => {
 	const app = await renderApp(funnel(), answer);
 	unmount = app.unmount;

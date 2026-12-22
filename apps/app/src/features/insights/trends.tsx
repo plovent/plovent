@@ -12,11 +12,12 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { Switch } from "@cloudflare/kumo/components/switch";
 import { PlusIcon, XIcon } from "@phosphor-icons/react";
 import { Row, Stack } from "@plovent/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { Card } from "../../components/cards.tsx";
+import { ExportMenu } from "../../components/export-menu.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
 import { PropertyPicker } from "../../components/property-picker.tsx";
 import { RangeChoice } from "../../components/range.tsx";
@@ -24,8 +25,10 @@ import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { SeriesLetter } from "../../components/series-chart.tsx";
 import { Slot } from "../../components/slot.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
+import { eventLabel } from "../../lib/events.ts";
 import { answer, eventNames } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { trendTable } from "./tables.ts";
 import { Saved, SaveInsight, useSavedTitle } from "./save.tsx";
 import {
 	askable,
@@ -90,7 +93,7 @@ export function Trends() {
 					</Asked>
 				</Card>
 				<Card
-					title={trendName(search)}
+					title={trendName(search, eventLabel)}
 					wide
 					stale={stale}
 					aside={
@@ -133,12 +136,22 @@ export function Trends() {
 									set({ display: next === "line" ? undefined : (next as Display) })
 								}
 							/>
+							<TakeAway
+								question={question}
+								names={series.map((one) => seriesName(one))}
+								title={trendName(search)}
+								asked={askable(series)}
+							/>
 						</Row>
 					}
 				>
 					{askable(series) ? (
 						<Asked fallback={<Placeholder height="chart" />}>
-							<Answered question={question} display={display} names={series.map(seriesName)} />
+							<Answered
+								question={question}
+								display={display}
+								names={series.map((one) => seriesName(one, eventLabel))}
+							/>
 						</Asked>
 					) : (
 						<Nothing
@@ -166,6 +179,23 @@ function Answered({
 	return <TrendView data={data} display={display} names={names} question={question} />;
 }
 
+/** The answer to take away, once the chart has it: this asks nothing of its own. */
+function TakeAway({
+	question,
+	names,
+	title,
+	asked,
+}: {
+	question: TrendQuestion;
+	names: readonly string[];
+	title: string;
+	asked: boolean;
+}) {
+	const project = useProject();
+	const { data } = useQuery({ ...answer(project.id, question), enabled: false });
+	return <ExportMenu title={title} table={asked ? trendTable(data?.results, names) : null} />;
+}
+
 /** Each series: its event, its math and, for a property's math, the property; and one more to add. */
 function SeriesChoice({
 	series,
@@ -180,7 +210,7 @@ function SeriesChoice({
 	const change = (at: number, next: Partial<SeriesSearch>) =>
 		onChange(series.map((one, i) => (i === at ? { ...one, ...next } : one)));
 	return (
-		<Stack as="ol" gap="xs">
+		<Stack as="ol" gap="s">
 			{series.map((one, i) => {
 				const letter = String.fromCharCode(65 + i);
 				return (
@@ -268,7 +298,7 @@ function BreakdownChoice({
 	const [picking, setPicking] = useState<"event" | "person">("event");
 	const type = breakdown?.type ?? picking;
 	return (
-		<Row gap="xs" alignItems="center">
+		<Row gap="xs" alignItems="center" flexWrap>
 			<Select
 				aria-label="Break down by whose property"
 				size="sm"
@@ -280,12 +310,12 @@ function BreakdownChoice({
 					if (breakdown && breakdown.type !== next) onChange(undefined);
 				}}
 				items={[
-					{ value: "event", label: "By an event's" },
-					{ value: "person", label: "By a person's" },
+					{ value: "event", label: "By event property" },
+					{ value: "person", label: "By person property" },
 				]}
 			>
-				<Select.Option value="event">By an event's</Select.Option>
-				<Select.Option value="person">By a person's</Select.Option>
+				<Select.Option value="event">By event property</Select.Option>
+				<Select.Option value="person">By person property</Select.Option>
 			</Select>
 			<Slot narrow>
 				<PropertyPicker
@@ -293,7 +323,7 @@ function BreakdownChoice({
 					type={type}
 					value={breakdown?.property ?? null}
 					label="Breakdown property"
-					placeholder="property…"
+					placeholder="Any property"
 					onChange={(property) => onChange({ type, property })}
 					onClear={() => onChange(undefined)}
 				/>

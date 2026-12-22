@@ -25,6 +25,7 @@ import {
 	type Interval,
 	notesOn,
 } from "../../lib/format.ts";
+import { eventLabel } from "../../lib/events.ts";
 import { notes } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { changeOf, type Display, linesOf, type TrendLine, type TrendQuestion } from "./trend.ts";
@@ -62,7 +63,8 @@ export function TrendView({
 }) {
 	const [opened, setOpened] = useState<Opened | null>(null);
 	const results = data.results;
-	const lines = linesOf(results, names);
+	// A saved trend's lines are named by the answer: the event as sent, said by its label.
+	const lines = linesOf(results, names).map((line) => ({ ...line, label: eventLabel(line.label) }));
 	const interval = intervalOf(results?.periods ?? []);
 	if (!results || lines.every((line) => line.total === 0)) {
 		return (
@@ -192,7 +194,7 @@ function Drawn({
 				previous={only.previous}
 				format={formatValue}
 				currentName={only.label}
-				previousName="Before"
+				previousName="The period before"
 				notes={notesOn(periods, marked)}
 				{...(onPick ? { ...pick, onPick: (i: number) => onPick(0, i) } : {})}
 			/>

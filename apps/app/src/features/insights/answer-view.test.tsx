@@ -61,9 +61,9 @@ test("draws a breakdown's values each as its own funnel, named, its shares of it
 		[...list.querySelectorAll("li")].map((row) => row.textContent),
 	);
 	expect(lists).toEqual([
-		["1. $pageview600 · 100%", "2. signed_up60 · 10%"],
+		["1. Page view600 · 100%", "2. signed_up60 · 10%"],
 		// Of Firefox's own 400: 100% and 5%, not 66.7% and 3.3% of Chrome's 600.
-		["1. $pageview400 · 100%", "2. signed_up20 · 5%"],
+		["1. Page view400 · 100%", "2. signed_up20 · 5%"],
 	]);
 	expect(host.textContent).toContain("Chrome");
 	expect(host.textContent).toContain("Firefox");

@@ -5,6 +5,7 @@ import {
 	AttributionSearch,
 	formatCredit,
 	totalsSentence,
+	likelyGoals,
 } from "./question.ts";
 import * as v from "valibot";
 
@@ -69,4 +70,13 @@ test("writes credit as parts of a conversion", () => {
 	expect(formatCredit(26.4)).toBe("26.4");
 	expect(formatCredit(0.333333)).toBe("0.3");
 	expect(formatCredit(1234.04)).toBe("1,234");
+});
+
+test("offers the site's own events as goals, the busiest first, before an SDK's", () => {
+	expect(likelyGoals(["$pageview", "$autocapture", "purchase", "signed up"])).toEqual([
+		"purchase",
+		"signed up",
+		"$autocapture",
+	]);
+	expect(likelyGoals(["$pageview"])).toEqual([]);
 });

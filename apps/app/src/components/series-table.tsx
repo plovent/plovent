@@ -39,7 +39,7 @@ export function SeriesTable({ rows, compared }: { rows: readonly SeriesRow[]; co
 						<Table.Cell className="max-w-0 w-1/2">
 							<span className="flex min-w-0 items-center gap-2">
 								<Swatch line={i} />
-								<span className="truncate">{row.label}</span>
+								<span className="line-clamp-2 wrap-anywhere">{row.label}</span>
 							</span>
 						</Table.Cell>
 						<Table.Cell className="text-end tabular-nums">{row.total}</Table.Cell>

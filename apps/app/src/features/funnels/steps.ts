@@ -7,7 +7,8 @@
 import * as v from "valibot";
 
 import type { Question } from "../../lib/api.ts";
-import { breakdownLabel } from "../insights/trend.ts";
+import { isOwn } from "../../lib/events.ts";
+import { breakdownLabel, type Say } from "../insights/trend.ts";
 import { rangeFrom } from "../insights/window.ts";
 
 /** A funnel question, as the screen asks it and its drill-down opens it. */
@@ -151,6 +152,36 @@ export function withStep(
 	return next.length ? next.slice(0, MOST_STEPS) : undefined;
 }
 
+/** The steps with one moved a place earlier (`by` -1) or later (1): as they were, where there's no such place. */
+export function withMoved(steps: readonly string[], at: number, by: -1 | 1): string[] {
+	const next = [...steps];
+	const one = next[at];
+	const other = next[at + by];
+	if (one === undefined || other === undefined) return next;
+	next[at] = other;
+	next[at + by] = one;
+	return next;
+}
+
+/** An SDK's events worth ending a funnel at, where the site sends none of its own. */
+const SDK_GOALS = ["$identify", "$autocapture"] as const;
+
+/** The most starting points offered. */
+const MOST_STARTS = 4;
+
+/**
+ * Funnels to start from, of the project's own events, the busiest first as
+ * the API lists them: a visit, then each event the site named itself; an
+ * SDK's own goals where it named too few. None without a visit to begin at.
+ */
+export function startingPoints(events: readonly string[]): string[][] {
+	const visit = ["$pageview", "$screen", "Application Opened"].find((one) => events.includes(one));
+	if (visit === undefined) return [];
+	return [...events.filter(isOwn), ...SDK_GOALS.filter((one) => events.includes(one))]
+		.slice(0, MOST_STARTS)
+		.map((goal) => [visit, goal]);
+}
+
 /** What the URL keeps of a conversion window: nothing at the default. */
 export const withinOf = (within: Within): Within | undefined =>
 	within === DEFAULT_WITHIN ? undefined : within;
@@ -171,7 +202,8 @@ export function funnelQuestion(
 }
 
 /** What a funnel saved is called unless named: its steps. */
-export const funnelName = (steps: readonly string[]) => steps.join(" → ") || "Funnel";
+export const funnelName = (steps: readonly string[], say: Say = (event) => event) =>
+	steps.map(say).join(" → ") || "Funnel";
 
 const Name = v.pipe(v.string(), v.minLength(1), v.maxLength(400));
 

@@ -12,7 +12,14 @@ import type { SqlAnswered } from "../../lib/api.ts";
 import { formatBytes, formatCount } from "../../lib/format.ts";
 import { cellText, formatCost } from "./sql.ts";
 
-export function SqlView({ data, compact = false }: { data: SqlAnswered; compact?: boolean }) {
+export function SqlView({
+	data,
+	compact = false,
+}: {
+	/** The answer, and how long it took where the page timed it. */
+	data: SqlAnswered & { took_ms?: number };
+	compact?: boolean;
+}) {
 	const results = data.results;
 	const rows = results?.rows ?? [];
 	return (
@@ -42,11 +49,12 @@ export function SqlView({ data, compact = false }: { data: SqlAnswered; compact?
 }
 
 /** How many rows, and what the query read and cost, as the answer's meta says. */
-function readOf(data: SqlAnswered) {
+function readOf(data: SqlAnswered & { took_ms?: number }) {
 	const rows = data.results?.rows.length ?? 0;
 	const meta = data.meta;
 	return [
 		`${formatCount(rows)} ${rows === 1 ? "row" : "rows"}${data.results?.has_more ? ", and more past them" : ""}`,
+		data.took_ms === undefined ? null : `${(data.took_ms / 1000).toFixed(1)} s`,
 		meta?.scanned_bytes === undefined ? null : `${formatBytes(meta.scanned_bytes)} read`,
 		meta?.estimate === undefined ? null : `about ${formatCost(meta.estimate.cost_usd)}`,
 		meta?.cached ? "cached" : null,

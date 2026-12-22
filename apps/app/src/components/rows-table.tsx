@@ -6,7 +6,7 @@ const NUMERIC = new Set(["integer", "float", "decimal"]);
 /**
  * A query's rows under its columns, in the monospace face: numbers to the
  * right, each cell cut short with its whole value on hover, the table
- * scrolling within its height.
+ * scrolling within its height under its columns' names.
  */
 export function RowsTable({
 	columns,
@@ -25,7 +25,7 @@ export function RowsTable({
 	return (
 		<div className={short ? "max-h-80 overflow-auto" : "max-h-144 overflow-auto"}>
 			<Table>
-				<Table.Header>
+				<Table.Header sticky>
 					<Table.Row>
 						{columns.map((column, i) => (
 							// Columns may share a name.

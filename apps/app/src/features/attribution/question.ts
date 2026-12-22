@@ -9,6 +9,8 @@
 import * as v from "valibot";
 
 import type { AnswerTo, Question } from "../../lib/api.ts";
+import { isOwn } from "../../lib/events.ts";
+import type { Table } from "../../lib/table.ts";
 
 export type AttributionQuestion = Question<"attribution">;
 export type Results = NonNullable<AnswerTo<AttributionQuestion>["results"]>;
@@ -125,3 +127,38 @@ export function formatCredit(value: number): string {
 /** A value, as sent: no currency is named, since none is known. */
 export const formatValue = (value: number) =>
 	new Intl.NumberFormat("en", { maximumFractionDigits: value < 100 ? 2 : 0 }).format(value);
+
+/** The most goals offered to start from. */
+const MOST_GOALS = 5;
+
+/** An SDK's events a visit may be said to have led to, where the site sends none of its own. */
+const SDK_GOALS = ["$identify", "$autocapture"];
+
+/** Events likely to be a goal: those the site named itself, the busiest first, then an SDK's. */
+export const likelyGoals = (events: readonly string[]): string[] =>
+	[...events.filter(isOwn), ...SDK_GOALS.filter((one) => events.includes(one))].slice(
+		0,
+		MOST_GOALS,
+	);
+
+/** The rows to take away: each value's visitors and its credit under every model, with the value credited where there is any. */
+export const creditTable = (results: Results, valued: boolean): Table => ({
+	columns: [
+		BREAKDOWNS[results.breakdown],
+		"Visitors",
+		"Touched",
+		...MODEL_ORDER.flatMap((model) => [
+			MODELS[model].label,
+			...(valued ? [`${MODELS[model].label} value`] : []),
+		]),
+	],
+	rows: results.rows.map((row) => [
+		row.breakdown_value,
+		row.visitors,
+		row.influenced_conversions,
+		...MODEL_ORDER.flatMap((model) => [
+			row[model].conversions,
+			...(valued ? [row[model].value ?? 0] : []),
+		]),
+	]),
+});

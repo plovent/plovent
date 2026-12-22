@@ -137,18 +137,22 @@ export function trendQuestion(
 export const askable = (series: readonly SeriesSearch[]) =>
 	series.every((one) => !needsProperty(one.math) || Boolean(one.property));
 
+/** How a name says its events: as sent, or on a screen by their labels (`eventLabel`). */
+export type Say = (event: string) => string;
+const asSent: Say = (event) => event;
+
 /** A series as a person reads it: "Unique users of $pageview", "Sum of revenue in purchase". */
-export function seriesName(series: SeriesSearch) {
-	const event = series.event ?? "any event";
+export function seriesName(series: SeriesSearch, say = asSent) {
+	const event = series.event === null ? "any event" : say(series.event);
 	if (needsProperty(series.math))
 		return `${MATHS[series.math]} ${series.property ?? "…"} in ${event}`;
-	if (series.math === "total") return series.event ?? "All events";
+	if (series.math === "total") return series.event === null ? "All events" : event;
 	return `${MATHS[series.math]} of ${event}`;
 }
 
 /** What an insight of the trend is called where no one named it. */
-export const trendName = (search: TrendSearch) =>
-	(search.series ?? DEFAULT_SERIES).map(seriesName).join(" and ") +
+export const trendName = (search: TrendSearch, say = asSent) =>
+	(search.series ?? DEFAULT_SERIES).map((one) => seriesName(one, say)).join(" and ") +
 	(search.breakdown ? ` by ${search.breakdown.property}` : "");
 
 /** A line drawn: a series, or one of its breakdown's values, with the period before's beside it. */

@@ -8,18 +8,31 @@
 import { Stack, Text } from "@plovent/ui";
 
 import { Mono } from "../../components/cards.tsx";
+import { EventName } from "../../components/event-name.tsx";
 import { type PathColumn, PathColumns, PathMoves } from "../../components/path-columns.tsx";
 import { Nothing } from "../../components/states.tsx";
 import type { AnswerTo } from "../../lib/api.ts";
-import { itemLabel, movesOf, type PathsQuestion, peopleAt } from "./paths.ts";
+import { itemLabel, movesOf, type PathItem, type PathsQuestion, peopleAt } from "./paths.ts";
+
+/** A page's path or a screen's name as sent; an event by its label. */
+function Place({ item }: { item: PathItem | null }) {
+	return item !== null && item.label === null ? (
+		<EventName name={item.event} />
+	) : (
+		<Mono>{itemLabel(item)}</Mono>
+	);
+}
 
 export function PathsView({
 	data,
 	compact = false,
+	onStart,
 }: {
 	data: AnswerTo<PathsQuestion>;
 	/** On a dashboard's tile: the steps alone. */
 	compact?: boolean;
+	/** Asks for the paths from a place picked: its path, its screen's name or its event's. */
+	onStart?: (start: string) => void;
 }) {
 	const steps = data.results?.steps ?? [];
 	const first = steps[0] ? peopleAt(steps[0]) : 0;
@@ -38,9 +51,11 @@ export function PathsView({
 		places: [
 			...step.rows.map((row) => ({
 				key: `${row.item.event}:${row.item.label}`,
-				label: <Mono>{itemLabel(row.item)}</Mono>,
-				title:
-					row.item.label === null ? row.item.event : `${row.item.event}: ${itemLabel(row.item)}`,
+				label: <Place item={row.item} />,
+				title: `${
+					row.item.label === null ? row.item.event : `${row.item.event}: ${itemLabel(row.item)}`
+				}${onStart ? ". Click for the paths from here" : ""}`,
+				...(onStart ? { onPick: () => onStart(row.item.label ?? row.item.event) } : {}),
 				count: row.count,
 				fill: row.count / first,
 			})),
@@ -74,8 +89,8 @@ export function PathsView({
 					moves={moves.map((edge) => ({
 						key: `${edge.step}:${JSON.stringify(edge.source)}:${JSON.stringify(edge.target)}`,
 						step: edge.step,
-						from: <Mono>{itemLabel(edge.source)}</Mono>,
-						to: <Mono>{itemLabel(edge.target)}</Mono>,
+						from: <Place item={edge.source} />,
+						to: <Place item={edge.target} />,
 						count: edge.count,
 					}))}
 				/>

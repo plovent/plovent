@@ -8,6 +8,7 @@
 import * as v from "valibot";
 
 import type { AnswerTo, Question } from "../../lib/api.ts";
+import type { Say } from "./trend.ts";
 import { rangeFrom } from "./window.ts";
 
 export type PathsQuestion = Question<"paths">;
@@ -84,10 +85,12 @@ export function pathsQuestion(search: PathsSearch, from: string): PathsQuestion 
 }
 
 /** What an insight of them is called where no one named it. */
-export function pathsName(search: PathsSearch) {
+export function pathsName(search: PathsSearch, say: Say = (event) => event) {
 	const what = SOURCES[search.source ?? "pages"].label.toLowerCase();
-	if (search.start !== undefined) return `Paths through ${what} from ${search.start || "(none)"}`;
-	if (search.end !== undefined) return `Paths through ${what} to ${search.end || "(none)"}`;
+	// An anchor is an event's name where the steps are events, else a page's path or a screen's name.
+	const at = (anchor: string) => (search.source === "events" ? say(anchor) : anchor) || "(none)";
+	if (search.start !== undefined) return `Paths through ${what} from ${at(search.start)}`;
+	if (search.end !== undefined) return `Paths through ${what} to ${at(search.end)}`;
 	return `Paths through ${what}`;
 }
 

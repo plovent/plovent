@@ -7,7 +7,7 @@
 import * as v from "valibot";
 
 import type { AnswerTo, Question } from "../../lib/api.ts";
-import { breakdownLabel } from "./trend.ts";
+import { breakdownLabel, type Say } from "./trend.ts";
 
 export type RetentionQuestion = Question<"retention">;
 type RetentionResults = NonNullable<AnswerTo<RetentionQuestion>["results"]>;
@@ -78,9 +78,10 @@ export function retentionQuestion(search: RetentionSearch): RetentionQuestion {
 }
 
 /** What an insight of it is called where no one named it. */
-export function retentionName(search: RetentionSearch) {
+export function retentionName(search: RetentionSearch, say: Say = (event) => event) {
 	const settings = settingsOf(search);
-	return `${settings.target}, then ${settings.returning ?? "any event"}, by ${settings.period}`;
+	const returning = settings.returning === null ? "any event" : say(settings.returning);
+	return `${say(settings.target)}, then ${returning}, by ${settings.period}`;
 }
 
 /**

@@ -33,6 +33,73 @@ GROUP BY event
 ORDER BY events DESC
 LIMIT 20`;
 
+/** Queries to start from, each of what the tables hold in any project. */
+export const EXAMPLES: ReadonlyArray<{ label: string; query: string }> = [
+	{ label: "Commonest events", query: EXAMPLE },
+	{
+		label: "Page views and people by day",
+		query: `SELECT date_trunc('day', timestamp) AS day, count() AS views, count(DISTINCT person_id) AS people
+FROM events
+WHERE event = '$pageview'
+GROUP BY day
+ORDER BY day`,
+	},
+	{
+		label: "Pages by views",
+		query: `SELECT pathname, count() AS views, count(DISTINCT person_id) AS people
+FROM events
+WHERE event = '$pageview'
+GROUP BY pathname
+ORDER BY views DESC
+LIMIT 50`,
+	},
+	{
+		label: "Where visits come from",
+		query: `SELECT referring_domain, count(DISTINCT session_id) AS visits
+FROM events
+WHERE event = '$pageview'
+GROUP BY referring_domain
+ORDER BY visits DESC
+LIMIT 50`,
+	},
+	{
+		label: "Exceptions by type",
+		query: `SELECT properties.$exception_types AS type, count() AS times, max(timestamp) AS last_seen
+FROM events
+WHERE event = '$exception'
+GROUP BY type
+ORDER BY times DESC
+LIMIT 50`,
+	},
+	{
+		label: "People seen lately",
+		query: `SELECT id, created_at, last_seen_at, is_identified
+FROM persons
+ORDER BY last_seen_at DESC
+LIMIT 50`,
+	},
+];
+
+/** A property as a query reads it (API.md §6.2): by a dot where its name allows one, else in brackets. */
+export const propertySql = (type: "event" | "person", name: string): string =>
+	`${type === "person" ? "person.properties" : "properties"}${
+		/^[$A-Za-z_][\w$]*$/.test(name) ? `.${name}` : `['${name.replaceAll("'", "''")}']`
+	}`;
+
+/** The text with a name put in at a selection, spaced from the words either side; and where the cursor goes. */
+export function inserted(
+	text: string,
+	name: string,
+	from: number,
+	to: number,
+): { text: string; at: number } {
+	const before = text.slice(0, from);
+	const after = text.slice(to);
+	const lead = /[\w$)\]']$/.test(before) ? " " : "";
+	const trail = /^[\w$('[]/.test(after) ? " " : "";
+	return { text: `${before}${lead}${name}${trail}${after}`, at: from + lead.length + name.length };
+}
+
 /** The question: the query over the range, which `events` holds, in its time zone where it has one. */
 export const sqlQuestion = (query: string, from: string, timezone?: string): SqlQuestion => ({
 	query,

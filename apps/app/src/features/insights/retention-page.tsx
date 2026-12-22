@@ -7,14 +7,16 @@
 
 import { Select } from "@cloudflare/kumo/components/select";
 import { Row, Text } from "@plovent/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 
 import { Card } from "../../components/cards.tsx";
+import { ExportMenu } from "../../components/export-menu.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Slot } from "../../components/slot.tsx";
 import { Asked, Placeholder } from "../../components/states.tsx";
+import { eventLabel } from "../../lib/events.ts";
 import { answer, eventNames } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import {
@@ -30,6 +32,7 @@ import {
 	TYPES,
 } from "./retention.ts";
 import { RetentionView } from "./retention-view.tsx";
+import { retentionTable } from "./tables.ts";
 import { Saved, SaveInsight, useSavedTitle } from "./save.tsx";
 
 const route = getRouteApi("/retention");
@@ -110,7 +113,11 @@ export function Retention() {
 						<Choice search={search} onChange={set} />
 					</Asked>
 				</Card>
-				<Card title={retentionName(search)} wide>
+				<Card
+					title={retentionName(search, eventLabel)}
+					wide
+					aside={<TakeAway question={question} title={retentionName(search)} />}
+				>
 					<Asked fallback={<Placeholder height="chart" />}>
 						<Answered question={question} period={settings.period} />
 					</Asked>
@@ -175,6 +182,13 @@ function Choice({
 			</Slot>
 		</Row>
 	);
+}
+
+/** The answer to take away, once the table has it: this asks nothing of its own. */
+function TakeAway({ question, title }: { question: RetentionQuestion; title: string }) {
+	const project = useProject();
+	const { data } = useQuery({ ...answer(project.id, question), enabled: false });
+	return <ExportMenu title={title} table={retentionTable(data?.results)} />;
 }
 
 function Answered({ question, period }: { question: RetentionQuestion; period: Period }) {

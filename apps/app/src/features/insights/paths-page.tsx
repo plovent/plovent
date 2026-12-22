@@ -5,19 +5,22 @@
  * is a link, and saved it is an insight.
  */
 
+import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Row, Stack } from "@plovent/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { Card } from "../../components/cards.tsx";
+import { ExportMenu } from "../../components/export-menu.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Slot } from "../../components/slot.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
+import { eventLabel } from "../../lib/events.ts";
 import { answer, eventNames } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import {
@@ -35,6 +38,7 @@ import {
 	STEP_COUNTS,
 } from "./paths.ts";
 import { PathsView } from "./paths-view.tsx";
+import { pathsTable } from "./tables.ts";
 import { Saved, SaveInsight, useSavedTitle } from "./save.tsx";
 
 const route = getRouteApi("/paths");
@@ -92,10 +96,28 @@ export function Paths() {
 						<Choice search={search} onChange={set} />
 					</Asked>
 				</Card>
-				<Card title={pathsName(search)} wide stale={stale}>
+				<Card
+					title={pathsName(search, eventLabel)}
+					wide
+					stale={stale}
+					aside={
+						<Row gap="xs" alignItems="center">
+							{(search.start !== undefined || search.end !== undefined) && (
+								<Button
+									size="sm"
+									variant="ghost"
+									onClick={() => set({ start: undefined, end: undefined })}
+								>
+									All paths
+								</Button>
+							)}
+							<TakeAway question={question} title={pathsName(search)} asked={askable(search)} />
+						</Row>
+					}
+				>
 					{askable(search) ? (
 						<Asked fallback={<Placeholder height="chart" />}>
-							<Answered question={question} />
+							<Answered question={question} onStart={(start) => set({ start, end: undefined })} />
 						</Asked>
 					) : (
 						<Nothing
@@ -109,10 +131,32 @@ export function Paths() {
 	);
 }
 
-function Answered({ question }: { question: PathsQuestion }) {
+/** The answer to take away, once the steps have it: this asks nothing of its own. */
+function TakeAway({
+	question,
+	title,
+	asked,
+}: {
+	question: PathsQuestion;
+	title: string;
+	asked: boolean;
+}) {
+	const project = useProject();
+	const { data } = useQuery({ ...answer(project.id, question), enabled: false });
+	return <ExportMenu title={title} table={asked ? pathsTable(data?.results) : null} />;
+}
+
+function Answered({
+	question,
+	onStart,
+}: {
+	question: PathsQuestion;
+	/** Asks for the paths from a place picked in them. */
+	onStart: (start: string) => void;
+}) {
 	const project = useProject();
 	const { data } = useSuspenseQuery(answer(project.id, question));
-	return <PathsView data={data} />;
+	return <PathsView data={data} onStart={onStart} />;
 }
 
 /** The events, where steps are events; where paths start or end; how many steps and places. */

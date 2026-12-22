@@ -7,6 +7,8 @@ import {
 	funnelQuestion,
 	FunnelSearch,
 	funnelSearchOf,
+	startingPoints,
+	withMoved,
 	withStep,
 } from "./steps.ts";
 
@@ -144,5 +146,21 @@ describe("a funnel saved as an insight", () => {
 		]) {
 			expect(funnelSearchOf(other), JSON.stringify(other)).toBeNull();
 		}
+	});
+});
+
+describe("funnels to start from", () => {
+	it("are a visit, then the site's own events, then an SDK's goals", () => {
+		expect(startingPoints(["$pageview", "$autocapture", "purchase", "signed up"])).toEqual([
+			["$pageview", "purchase"],
+			["$pageview", "signed up"],
+			["$pageview", "$autocapture"],
+		]);
+		expect(startingPoints(["purchase"])).toEqual([]);
+	});
+
+	it("move a step a place, and none past either end", () => {
+		expect(withMoved(["a", "b", "c"], 1, 1)).toEqual(["a", "c", "b"]);
+		expect(withMoved(["a", "b"], 0, -1)).toEqual(["a", "b"]);
 	});
 });

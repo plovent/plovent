@@ -6,6 +6,7 @@
 
 import { afterEach, expect, test, vi } from "vitest";
 
+import { recentQueries } from "./recent.ts";
 import { button, click, renderApp, type Sent, settle, type, until } from "../../lib/stand-in.tsx";
 
 const ROWS = {
@@ -32,8 +33,18 @@ let unmount: (() => void) | undefined;
 
 afterEach(() => {
 	unmount?.();
+	localStorage.clear();
 	vi.unstubAllGlobals();
 });
+
+/** An item of the menu open, by its words. */
+function menuItem(text: string) {
+	const found = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+		(one) => one.textContent?.trim() === text,
+	);
+	if (!found) throw new Error(`no "${text}" in the menu: ${document.body.textContent}`);
+	return found;
+}
 
 const answer = (sent: Sent) => {
 	if (sent.method === "POST" && sent.path === "/sql") {
@@ -85,7 +96,7 @@ test("runs the query over the range, and shows its rows and what it read", async
 	});
 	expect(app.host.textContent).toContain("Chrome");
 	expect(app.host.textContent).toContain("989909");
-	expect(app.host.textContent).toContain("2 rows · 8.7 MB read · about $0.0004");
+	expect(app.host.textContent).toMatch(/2 rows · \d+\.\d s · 8\.7 MB read · about \$0\.0004/);
 });
 
 test("says a refusal plainly, where the rows would be", async () => {
@@ -124,6 +135,56 @@ test("saves the query run as an insight, named, and is then that insight's page"
 	expect(app.router.state.location.search).toMatchObject({ insight: 31 });
 	await settle();
 	expect(app.host.querySelector("h1")?.textContent).toBe("Browsers");
+});
+
+test("runs a refused query again when Run is pressed again, unchanged", async () => {
+	let refused = true;
+	const app = await renderApp(
+		`/sql?${new URLSearchParams({ query: JSON.stringify("SELECT browsr FROM events") })}`,
+		(sent) => (refused ? answer(sent) : sent.path === "/sql" ? Response.json(ROWS) : undefined),
+	);
+	unmount = app.unmount;
+	await until(() => app.host.querySelector('[role="alert"]') !== null);
+	refused = false;
+	await click(button("Run"));
+	await until(() => app.host.textContent.includes("Chrome"));
+	expect(app.host.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("starts from an example, keeps what is run among the recent, and forgets it when told", async () => {
+	const app = await renderApp("/sql", answer);
+	unmount = app.unmount;
+	const query = app.host.querySelector("textarea") as HTMLTextAreaElement;
+	expect(() => button("Recent")).toThrow();
+	await click(button("Examples"));
+	await click(menuItem("Pages by views"));
+	expect(query.value).toContain("GROUP BY pathname");
+	await click(button("Run"));
+	expect(recentQueries("shop")).toEqual([query.value]);
+	await click(button("Recent"));
+	await click(menuItem("Forget these"));
+	expect(recentQueries("shop")).toEqual([]);
+});
+
+test("keeps a query being written when another is started from", async () => {
+	const app = await renderApp("/sql", answer);
+	unmount = app.unmount;
+	type(app.host.querySelector("textarea") as HTMLTextAreaElement, "SELECT 2");
+	await click(button("Examples"));
+	await click(menuItem("Commonest events"));
+	expect(recentQueries("shop")).toEqual(["SELECT 2"]);
+});
+
+test("puts a column in where the cursor is", async () => {
+	const app = await renderApp("/sql", answer);
+	unmount = app.unmount;
+	const query = app.host.querySelector("textarea") as HTMLTextAreaElement;
+	type(query, "SELECT  FROM events");
+	query.setSelectionRange(7, 7);
+	await click(button("Tables, columns and properties"));
+	await click(button("browser"));
+	expect(query.value).toBe("SELECT browser FROM events");
+	expect(query.selectionStart).toBe(14);
 });
 
 /** A saved SQL insight as the API keeps one, its display more than this page's chart. */

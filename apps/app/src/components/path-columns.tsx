@@ -1,5 +1,6 @@
 import { Table } from "@cloudflare/kumo/components/table";
 import { ArrowRightIcon } from "@phosphor-icons/react";
+import { cx } from "@plovent/ui";
 import type { CSSProperties, ReactNode } from "react";
 
 import { formatCount } from "../lib/format.ts";
@@ -10,6 +11,8 @@ export interface PathPlace {
 	/** Said in full on hover: a long path is cut short on screen. */
 	title?: string;
 	count: number;
+	/** Opens the paths from it, where it's a place to start from. */
+	onPick?: () => void;
 	/** Its share of those at the first step, 0 to 1, drawn behind it. */
 	fill: number;
 }
@@ -38,20 +41,39 @@ export function PathColumns({ columns }: { columns: readonly PathColumn[] }) {
 						{column.places.map((place) => (
 							<li
 								key={place.key}
-								className="breakdown-row relative flex min-w-0 items-center justify-between gap-3 px-2 py-1.5"
+								className={cx(
+									"breakdown-row relative flex min-w-0",
+									!place.onPick && "items-center justify-between gap-3 px-2 py-1.5",
+								)}
 								style={{ "--fill": place.fill } as CSSProperties}
 								title={place.title}
 							>
-								<span className="relative min-w-0 truncate text-kumo-default">{place.label}</span>
-								<span className="relative tabular-nums text-kumo-strong">
-									{formatCount(place.count)}
-								</span>
+								{place.onPick ? (
+									<button
+										type="button"
+										onClick={place.onPick}
+										className="relative flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-corner px-2 py-1.5 text-start transition-transform duration-160 ease-out hover:underline focus-visible:outline-2 focus-visible:outline-kumo-brand active:scale-97 motion-reduce:transition-none motion-reduce:active:scale-100"
+									>
+										<PlaceCells place={place} />
+									</button>
+								) : (
+									<PlaceCells place={place} />
+								)}
 							</li>
 						))}
 					</ol>
 				</li>
 			))}
 		</ol>
+	);
+}
+
+function PlaceCells({ place }: { place: PathPlace }) {
+	return (
+		<>
+			<span className="relative min-w-0 truncate text-kumo-default">{place.label}</span>
+			<span className="relative tabular-nums text-kumo-strong">{formatCount(place.count)}</span>
+		</>
 	);
 }
 

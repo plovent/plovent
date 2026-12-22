@@ -16,6 +16,7 @@ import { useState } from "react";
 
 import { Card, Facts, Mono } from "../../components/cards.tsx";
 import { Confirm } from "../../components/confirm.tsx";
+import { ExportMenu } from "../../components/export-menu.tsx";
 import { Principal } from "../../components/principal.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
@@ -31,6 +32,7 @@ import { dashboards, insight as insightQuery, insightAnswered } from "../../lib/
 import { useProject } from "../../lib/search.ts";
 import { Approval } from "../errors/issue-actions.tsx";
 import { AnswerView } from "./answer-view.tsx";
+import { tableOf } from "./tables.ts";
 import { editorOf, kindOf, nameOf } from "./saved.ts";
 
 const route = getRouteApi("/insights/$id");
@@ -78,7 +80,7 @@ function InsightShown({ id }: { id: number }) {
 				{mayChange("insight:write") && <Delete insight={insight} />}
 			</PageHeader>
 			<PageBody>
-				<Card title={kindOf(insight)} wide>
+				<Card title={kindOf(insight)} wide aside={<TakeAway insight={insight} />}>
 					<Asked fallback={<Placeholder height="chart" />}>
 						<Answered id={insight.id} chart={insight.display?.chart} />
 					</Asked>
@@ -119,6 +121,18 @@ function Answered({ id, chart }: { id: number; chart: unknown }) {
 	return <AnswerView answered={data} chart={chart} />;
 }
 
+/** The answer to take away, once it's drawn: this asks nothing of its own. */
+function TakeAway({ insight }: { insight: SavedInsight }) {
+	const project = useProject();
+	const { data } = useQuery({ ...insightAnswered(project.id, insight.id), enabled: false });
+	return (
+		<ExportMenu
+			title={nameOf(insight)}
+			table={data ? tableOf(data.answer as { kind?: string }) : null}
+		/>
+	);
+}
+
 /** A moment as how long ago, in full on hover. */
 function When({ at }: { at: string }) {
 	return (
@@ -148,9 +162,11 @@ function OnDashboards({ insight }: { insight: SavedInsight }) {
 	return (
 		<Stack gap="m">
 			{on.size === 0 ? (
-				<Text variant="small" tone="muted">
-					On no dashboard yet.
-				</Text>
+				(isPending || all.length > 0) && (
+					<Text variant="small" tone="muted">
+						On no dashboard yet.
+					</Text>
+				)
 			) : (
 				<Stack as="ul" gap="xs">
 					{[...on].map((id) => (

@@ -6,7 +6,8 @@
 
 import { Stack, Text } from "@plovent/ui";
 
-import { BreakdownList, Mono } from "../../components/cards.tsx";
+import { BreakdownList } from "../../components/cards.tsx";
+import { EventName } from "../../components/event-name.tsx";
 import { Nothing } from "../../components/states.tsx";
 import type { AnswerTo, InsightAnswered, Question, SqlAnswered } from "../../lib/api.ts";
 import { formatCount, formatPercent, type Interval } from "../../lib/format.ts";
@@ -100,7 +101,7 @@ function FunnelView({ data }: { data: AnswerTo<Question<"funnel">> }) {
 							key: String(step.step),
 							label: (
 								<>
-									{step.step}. <Mono>{step.label}</Mono>
+									{step.step}. <EventName name={step.label} />
 								</>
 							),
 							fill: step.ofFirst / 100,
