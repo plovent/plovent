@@ -21220,7 +21220,9 @@ failed has left Access out, so it is not kept.
   added or taken out (`person_ids`, `distinct_ids`), and a person erased
   (`distinct_id`), and since 2026-12-12 a campaign link made, changed or
   archived with `link:write`, and the `links` settings with full access
-  (§5.71), and since 2026-12-15 error tracking's channels
+  (§5.71), and since 2026-12-22 a form made (`id` beside the rest) or changed
+  (`name`, `fields`, `redirect`, `retention_days`, `agents`, `turnstile`,
+  `enabled`) with `form:write`, never deleted (§5.65), and since 2026-12-15 error tracking's channels
   (`/v0/error_tracking/destinations`: read, made with `type`, `name`,
   `events`, `webhook_url`, `email_addresses` and `inputs`, changed, tested
   and deleted with `hog_function:write`, never another hog function), its

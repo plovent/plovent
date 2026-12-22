@@ -23,6 +23,8 @@ const SAMPLES: Record<string, string> = {
 	cohort: "12",
 	// A campaign link (§5.71).
 	"encodeURIComponent(link)": "0192f3a0-0000-7000-8000-000000000001",
+	// One of the site's forms (§5.65).
+	"encodeURIComponent(form)": "contact",
 	// An alert (§5.29).
 	"encodeURIComponent(alert)": "0193a0a0-0000-7000-8000-000000000001",
 	// A channel for error tracking's notices, by one of its functions (§5.22).

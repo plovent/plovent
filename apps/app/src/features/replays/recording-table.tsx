@@ -18,7 +18,7 @@ import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
-import { OneLine } from "../../components/bits.tsx";
+import { OffPhone, OneLine } from "../../components/bits.tsx";
 import { SiteIcon, ThumbnailLink } from "../../components/recording-thumbnail.tsx";
 import { Nothing } from "../../components/states.tsx";
 import { ApiError, type AnswerTo, ask, type Question } from "../../lib/api.ts";
@@ -212,8 +212,8 @@ function RecordingRow({
 							{recording.snapshot_source === "mobile" && <Badge variant="secondary">Mobile</Badge>}
 						</Row>
 						<Text variant="small" tone="muted">
-							<time dateTime={recording.start_time}>{started}</time> ·{" "}
-							{formatAgo(recording.start_time)}
+							<time dateTime={recording.start_time}>{started}</time>
+							<OffPhone> · {formatAgo(recording.start_time)}</OffPhone>
 							{opened && " · Opened"}
 						</Text>
 					</Stack>

@@ -40,11 +40,13 @@
  *   `…/create_insight_tile`, `…/create_text_tile`, `…/update_text_tile` and
  *   `…/delete_tile`: an insight or a note put on one, a note changed, a
  *   tile taken off.
+ * - `POST /v0/forms` and `PATCH /v0/forms/{id}`: one of the site's forms
+ *   made, changed, or turned on or off, with `form:write`.
  * - A token of its own for each call: five minutes long, its audience `/v0`,
  *   `purpose: "app_change"`, carrying of `error_tracking:write`,
  *   `feature_flag:write`, `experiment:write`, `cohort:write`, `person:write`,
  *   `insight:write`, `dashboard:write`, `project:write`, `link:write`,
- *   `alert:write`, `hog_function:write` and `full_access` what the person
+ *   `alert:write`, `hog_function:write`, `form:write` and `full_access` what the person
  *   holds, and for an alert's change its question's reads, `query:read`
  *   and `sql:read`, where held (`AppChange.reads`), and their projects. The API takes it on these routes alone
  *   (`apps/edge-self/src/app-page.ts`), as the person: held to the

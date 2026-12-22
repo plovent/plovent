@@ -65,6 +65,17 @@ const LINK_FIELDS = [
 	"utm_content",
 	"note",
 ] as const;
+/** A form's id (§5.65, `FORM_ID` of `forms.ts`), never the API's own paths beside it. */
+const FORM = "(?!(?:submissions|addresses|export|erase)$)[a-z0-9][a-z0-9_-]{0,63}";
+/** What a form is made or changed with from the Forms page, but for its id and whether it is on. */
+const FORM_FIELDS = [
+	"name",
+	"fields",
+	"redirect",
+	"retention_days",
+	"agents",
+	"turnstile",
+] as const;
 /** A Search Console connection's id (§5.72): `scc_` and a UUID's hex. */
 const SEARCH_CONNECTION = "scc_[0-9a-f]{32}";
 /** A Bing Webmaster Tools connection's id (§5.72): `bwc_` and a uuid's 32 hex digits. */
@@ -203,6 +214,8 @@ export const APP_CHANGE_SCOPES = [
 	// An alert's own destination made, which sends where its maker says (§5.29), and a channel for
 	// error tracking's notices made, changed, deleted or tested (§5.22).
 	"hog_function:write",
+	// One of the site's forms made, changed or turned off, never what people wrote (§5.65).
+	"form:write",
 ] as const;
 
 /**
@@ -218,7 +231,8 @@ export const APP_CHANGE_SCOPES = [
  * off (§5.28); and an alert made, changed, snoozed, deleted or tested, and
  * its own destinations made and taken off (§5.29); and a channel for error
  * tracking's notices made, changed, deleted or tested, and the threshold and
- * spike detection changed (§5.22). One path may be a change
+ * spike detection changed (§5.22); and one of the site's forms made, changed
+ * or turned off (§5.65). One path may be a change
  * by two methods (a flag's or a cohort's `PATCH` and `DELETE`).
  */
 export const APP_CHANGES: readonly AppChange[] = [
@@ -315,6 +329,10 @@ export const APP_CHANGES: readonly AppChange[] = [
 		path: new RegExp(`^/links/${LINK}$`),
 		fields: [...LINK_FIELDS, "archived"],
 	},
+	// One of the site's forms made, changed, or turned on or off (§5.65), with `form:write`: never
+	// deleted, as that takes what people wrote with it, nor told where to send it.
+	{ method: "POST", path: /^\/forms$/, fields: ["id", ...FORM_FIELDS] },
+	{ method: "PATCH", path: new RegExp(`^/forms/${FORM}$`), fields: [...FORM_FIELDS, "enabled"] },
 	// The Alerts page (§5.29), with `alert:write`: a live alert made; any alert renamed, turned on
 	// or off, snoozed or woken, its quiet hours or how it tells changed, a live one's `live`
 	// whole; deleted; a test sent; and its own destinations made (`hog_function:write` too) and

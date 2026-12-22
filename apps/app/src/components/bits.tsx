@@ -85,7 +85,7 @@ export function Snippet({ children }: { children: string }) {
 
 /** What a phone has no room for beside a row's name: a copy button. */
 export function OffPhone({ children }: { children: ReactNode }) {
-	return <span className="inline-flex max-sm:hidden">{children}</span>;
+	return <span className="inline-flex whitespace-pre max-sm:hidden">{children}</span>;
 }
 
 /**

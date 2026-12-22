@@ -186,6 +186,7 @@ export const mayChange = (
 		| "link:write"
 		| "alert:write"
 		| "hog_function:write"
+		| "form:write"
 		| "full_access",
 ) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
@@ -1653,8 +1654,34 @@ export interface FormSummary {
 	turnstile: "auto" | "required" | "off";
 	agents: "any" | "signed" | "off";
 	retention_days: number;
+	/** The page shown after sending; null for the one it came from. */
+	redirect: string | null;
+	/** The fields kept; null for every one. */
+	fields: string[] | null;
 	submissions?: { inbox: number; spam: number; agent: number };
 }
+
+/** What a form is made or changed with on the Forms page. */
+export type FormInput = Pick<
+	FormSummary,
+	"name" | "fields" | "redirect" | "retention_days" | "agents" | "turnstile"
+>;
+
+/** Makes a form, posted to `/_p/f/<id>` on the site. */
+export const createForm = (project: string, made: FormInput & { id: string }) =>
+	call<FormSummary>("/forms", { project, body: made });
+
+/** Changes a form, or turns it on or off. */
+export const changeForm = (
+	project: string,
+	form: string,
+	change: Partial<FormInput> & { enabled?: boolean },
+) =>
+	call<FormSummary>(`/forms/${encodeURIComponent(form)}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
 
 /** A submission, its values opened (API.md §5.65). */
 export interface FormSubmissionRow {

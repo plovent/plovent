@@ -578,6 +578,8 @@ describe("the app's changes", () => {
 			"error_tracking:write",
 			"experiment:write",
 			"feature_flag:write",
+			// One of the site's forms made or changed from the Forms page (§5.65).
+			"form:write",
 			"full_access",
 			// An alert's own destination made from the Alerts page (§5.29).
 			"hog_function:write",
@@ -1029,6 +1031,7 @@ describe("a cap that holds everything, in the app", () => {
 		"error_tracking:write",
 		"experiment:write",
 		"feature_flag:write",
+		"form:write",
 		"full_access",
 		"hog_function:write",
 		"insight:write",
@@ -1177,8 +1180,8 @@ describe("a cap that holds everything, in the app", () => {
 		// An editor's and the two, short of everything by destinations' write: no erasure, and no
 		// deciding as an approver, which only everything or the approver's own scope holds.
 		await store(user.id, BEFORE.replace(" hog_function:write", ""));
-		// Nor the props editor or campaign links, which a cap stored with less holds only where it
-		// was given (§5.67, §5.71); nor an alert's own destinations, destinations' write (§5.29).
+		// Nor the props editor, campaign links or forms, which a cap stored with less holds only where it
+		// was given (§5.67, §5.71, §5.65); nor an alert's own destinations, destinations' write (§5.29).
 		expect(await changes(go)).toEqual(
 			EVERY_CHANGE.filter(
 				(scope) =>
@@ -1186,6 +1189,7 @@ describe("a cap that holds everything, in the app", () => {
 					scope !== "change_request:write" &&
 					scope !== "slot_draft:write" &&
 					scope !== "link:write" &&
+					scope !== "form:write" &&
 					scope !== "hog_function:write",
 			),
 		);
