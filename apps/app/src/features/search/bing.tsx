@@ -22,6 +22,7 @@ import { Figures } from "../../components/cards.tsx";
 import { Segmented } from "../../components/shell.tsx";
 import { Sparkline } from "../../components/sparkline.tsx";
 import { Nothing } from "../../components/states.tsx";
+import { Capped } from "../../components/list-tools.tsx";
 import { ScrollX } from "../../components/table-parts.tsx";
 import type { AnswerTo, Question } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
@@ -186,42 +187,48 @@ export function Bing({
 
 function BingTable({ by, rows }: { by: "query" | "page"; rows: BingResults["rows"] }) {
 	return (
-		<ScrollX>
-			<Table>
-				<Table.Header>
-					<Table.Row>
-						<Table.Head>{by === "page" ? "Page" : "Query"}</Table.Head>
-						<Table.Head className="text-end">Clicks</Table.Head>
-						<Table.Head className="text-end max-sm:hidden">Impressions</Table.Head>
-						<Table.Head className="text-end" title="Clicks over impressions">
-							CTR
-						</Table.Head>
-						<Table.Head
-							className="whitespace-nowrap text-end"
-							title="Bing's average position, weighted by impressions"
-						>
-							Avg. position
-						</Table.Head>
-					</Table.Row>
-				</Table.Header>
-				<Table.Body>
-					{rows.map((row) => (
-						<Table.Row key={row.key}>
-							<Table.Cell className="min-w-48 max-w-0 w-1/2">
-								<Breaks>{by === "page" ? shortPage(row.key) : row.key}</Breaks>
-							</Table.Cell>
-							<Table.Cell className="text-end tabular-nums">{formatCount(row.clicks)}</Table.Cell>
-							<Table.Cell className="text-end tabular-nums max-sm:hidden">
-								{formatCount(row.impressions)}
-							</Table.Cell>
-							<Table.Cell className="text-end tabular-nums">{formatCtr(row.ctr)}</Table.Cell>
-							<Table.Cell className="text-end tabular-nums">
-								{formatPosition(row.position)}
-							</Table.Cell>
-						</Table.Row>
-					))}
-				</Table.Body>
-			</Table>
-		</ScrollX>
+		<Capped rows={rows} first={25}>
+			{(shown) => (
+				<ScrollX>
+					<Table>
+						<Table.Header>
+							<Table.Row>
+								<Table.Head>{by === "page" ? "Page" : "Query"}</Table.Head>
+								<Table.Head className="text-end">Clicks</Table.Head>
+								<Table.Head className="text-end max-sm:hidden">Impressions</Table.Head>
+								<Table.Head className="text-end" title="Clicks over impressions">
+									CTR
+								</Table.Head>
+								<Table.Head
+									className="whitespace-nowrap text-end"
+									title="Bing's average position, weighted by impressions"
+								>
+									Avg. position
+								</Table.Head>
+							</Table.Row>
+						</Table.Header>
+						<Table.Body>
+							{shown.map((row) => (
+								<Table.Row key={row.key}>
+									<Table.Cell className="min-w-48 max-w-0 w-1/2">
+										<Breaks>{by === "page" ? shortPage(row.key) : row.key}</Breaks>
+									</Table.Cell>
+									<Table.Cell className="text-end tabular-nums">
+										{formatCount(row.clicks)}
+									</Table.Cell>
+									<Table.Cell className="text-end tabular-nums max-sm:hidden">
+										{formatCount(row.impressions)}
+									</Table.Cell>
+									<Table.Cell className="text-end tabular-nums">{formatCtr(row.ctr)}</Table.Cell>
+									<Table.Cell className="text-end tabular-nums">
+										{formatPosition(row.position)}
+									</Table.Cell>
+								</Table.Row>
+							))}
+						</Table.Body>
+					</Table>
+				</ScrollX>
+			)}
+		</Capped>
 	);
 }

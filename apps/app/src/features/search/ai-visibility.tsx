@@ -25,6 +25,7 @@ import { Breaks, SubmitOnEnter } from "../../components/bits.tsx";
 import { Figures } from "../../components/cards.tsx";
 import { Sparkline } from "../../components/sparkline.tsx";
 import { Nothing } from "../../components/states.tsx";
+import { Capped } from "../../components/list-tools.tsx";
 import { ScrollX } from "../../components/table-parts.tsx";
 import {
 	addAiPrompt,
@@ -188,41 +189,45 @@ function PromptRates({ results }: { results: AiVisibilityResults }) {
 	const labels = new Map(results.engines.map((engine) => [engine.engine, engine.label]));
 	if (results.prompts.length === 0) return null;
 	return (
-		<ScrollX>
-			<Table>
-				<Table.Header>
-					<Table.Row>
-						<Table.Head>Prompt</Table.Head>
-						<Table.Head className="text-end">Citation rate</Table.Head>
-						<Table.Head>Latest answers</Table.Head>
-					</Table.Row>
-				</Table.Header>
-				<Table.Body>
-					{results.prompts.map((prompt) => (
-						<Table.Row key={prompt.prompt_id}>
-							<Table.Cell className="min-w-48 max-w-0 w-1/2">
-								<Breaks>{prompt.prompt}</Breaks>
-							</Table.Cell>
-							<Table.Cell className="text-end tabular-nums">
-								{formatRate(prompt.citation_rate)}
-							</Table.Cell>
-							<Table.Cell className="min-w-48">
-								<Row gap="2xs" flexWrap>
-									{Object.entries(prompt.latest).map(([engine, cited]) => (
-										<Badge
-											key={engine}
-											variant={cited === null ? "secondary" : cited ? "success" : "warning"}
-										>
-											{`${labels.get(engine) ?? engine}: ${cited === null ? "failed" : cited ? "cited" : "not cited"}`}
-										</Badge>
-									))}
-								</Row>
-							</Table.Cell>
-						</Table.Row>
-					))}
-				</Table.Body>
-			</Table>
-		</ScrollX>
+		<Capped rows={results.prompts}>
+			{(shown) => (
+				<ScrollX>
+					<Table>
+						<Table.Header>
+							<Table.Row>
+								<Table.Head>Prompt</Table.Head>
+								<Table.Head className="text-end">Citation rate</Table.Head>
+								<Table.Head>Latest answers</Table.Head>
+							</Table.Row>
+						</Table.Header>
+						<Table.Body>
+							{shown.map((prompt) => (
+								<Table.Row key={prompt.prompt_id}>
+									<Table.Cell className="min-w-48 max-w-0 w-1/2">
+										<Breaks>{prompt.prompt}</Breaks>
+									</Table.Cell>
+									<Table.Cell className="text-end tabular-nums">
+										{formatRate(prompt.citation_rate)}
+									</Table.Cell>
+									<Table.Cell className="min-w-48">
+										<Row gap="2xs" flexWrap>
+											{Object.entries(prompt.latest).map(([engine, cited]) => (
+												<Badge
+													key={engine}
+													variant={cited === null ? "secondary" : cited ? "success" : "warning"}
+												>
+													{`${labels.get(engine) ?? engine}: ${cited === null ? "failed" : cited ? "cited" : "not cited"}`}
+												</Badge>
+											))}
+										</Row>
+									</Table.Cell>
+								</Table.Row>
+							))}
+						</Table.Body>
+					</Table>
+				</ScrollX>
+			)}
+		</Capped>
 	);
 }
 
@@ -235,26 +240,30 @@ function Domains({ domains }: { domains: AiVisibilityResults["domains"] }) {
 					None yet.
 				</Text>
 			) : (
-				<Table>
-					<Table.Header>
-						<Table.Row>
-							<Table.Head>Domain</Table.Head>
-							<Table.Head className="text-end">Answers</Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						{domains.map((domain) => (
-							<Table.Row key={domain.host}>
-								<Table.Cell>
-									<Breaks>{domain.host}</Breaks>
-								</Table.Cell>
-								<Table.Cell className="text-end tabular-nums">
-									{formatCount(domain.answers)}
-								</Table.Cell>
-							</Table.Row>
-						))}
-					</Table.Body>
-				</Table>
+				<Capped rows={domains}>
+					{(shown) => (
+						<Table>
+							<Table.Header>
+								<Table.Row>
+									<Table.Head>Domain</Table.Head>
+									<Table.Head className="text-end">Answers</Table.Head>
+								</Table.Row>
+							</Table.Header>
+							<Table.Body>
+								{shown.map((domain) => (
+									<Table.Row key={domain.host}>
+										<Table.Cell>
+											<Breaks>{domain.host}</Breaks>
+										</Table.Cell>
+										<Table.Cell className="text-end tabular-nums">
+											{formatCount(domain.answers)}
+										</Table.Cell>
+									</Table.Row>
+								))}
+							</Table.Body>
+						</Table>
+					)}
+				</Capped>
 			)}
 		</Stack>
 	);
@@ -269,46 +278,50 @@ function Pages({ pages }: { pages: AiVisibilityResults["pages"] }) {
 					None of your pages was cited in these days.
 				</Text>
 			) : (
-				<ScrollX>
-					<Table>
-						<Table.Header>
-							<Table.Row>
-								<Table.Head>Page</Table.Head>
-								<Table.Head className="text-end">Answers</Table.Head>
-								<Table.Head
-									className="text-end"
-									title="Sessions an assistant sent whose first view was the page"
-								>
-									AI visits
-								</Table.Head>
-								<Table.Head
-									className="text-end max-sm:hidden"
-									title="Search crawlers' requests of the page, as your site's Worker counted them"
-								>
-									Crawls
-								</Table.Head>
-							</Table.Row>
-						</Table.Header>
-						<Table.Body>
-							{pages.map((page) => (
-								<Table.Row key={page.url}>
-									<Table.Cell className="min-w-48 max-w-0 w-1/2">
-										<Breaks>{shortPage(page.url)}</Breaks>
-									</Table.Cell>
-									<Table.Cell className="text-end tabular-nums">
-										{formatCount(page.answers)}
-									</Table.Cell>
-									<Table.Cell className="text-end tabular-nums">
-										{page.ai_sessions === null ? "–" : formatCount(page.ai_sessions)}
-									</Table.Cell>
-									<Table.Cell className="text-end tabular-nums max-sm:hidden">
-										{page.search_crawls === null ? "–" : formatCount(page.search_crawls)}
-									</Table.Cell>
-								</Table.Row>
-							))}
-						</Table.Body>
-					</Table>
-				</ScrollX>
+				<Capped rows={pages}>
+					{(shown) => (
+						<ScrollX>
+							<Table>
+								<Table.Header>
+									<Table.Row>
+										<Table.Head>Page</Table.Head>
+										<Table.Head className="text-end">Answers</Table.Head>
+										<Table.Head
+											className="text-end"
+											title="Sessions an assistant sent whose first view was the page"
+										>
+											AI visits
+										</Table.Head>
+										<Table.Head
+											className="text-end max-sm:hidden"
+											title="Search crawlers' requests of the page, as your site's Worker counted them"
+										>
+											Crawls
+										</Table.Head>
+									</Table.Row>
+								</Table.Header>
+								<Table.Body>
+									{shown.map((page) => (
+										<Table.Row key={page.url}>
+											<Table.Cell className="min-w-48 max-w-0 w-1/2">
+												<Breaks>{shortPage(page.url)}</Breaks>
+											</Table.Cell>
+											<Table.Cell className="text-end tabular-nums">
+												{formatCount(page.answers)}
+											</Table.Cell>
+											<Table.Cell className="text-end tabular-nums">
+												{page.ai_sessions === null ? "–" : formatCount(page.ai_sessions)}
+											</Table.Cell>
+											<Table.Cell className="text-end tabular-nums max-sm:hidden">
+												{page.search_crawls === null ? "–" : formatCount(page.search_crawls)}
+											</Table.Cell>
+										</Table.Row>
+									))}
+								</Table.Body>
+							</Table>
+						</ScrollX>
+					)}
+				</Capped>
 			)}
 		</Stack>
 	);

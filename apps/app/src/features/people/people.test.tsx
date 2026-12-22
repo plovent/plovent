@@ -7,7 +7,7 @@
 
 import { afterEach, expect, test, vi } from "vitest";
 
-import { button, click, renderApp, type Sent, type } from "../../lib/stand-in.tsx";
+import { button, click, renderApp, type Sent, type, until } from "../../lib/stand-in.tsx";
 import { filtersOf } from "./filters.ts";
 
 const PERSON = {
@@ -91,4 +91,20 @@ test("filters by every whole filter, numbers compared as numbers", () => {
 		{ type: "person", key: "seats", operator: "gt", value: 10 },
 		{ type: "person", key: "plan", operator: "is_not", value: "free" },
 	]);
+});
+
+test("keeps the list to people with an email in one press, and orders it from its card", async () => {
+	// jsdom lays nothing out, and Kumo's tabs scroll the one pressed into sight.
+	Reflect.set(Element.prototype, "scrollIntoView", () => {});
+	const app = await renderApp("/people?order=created_at", answer);
+	unmount = app.unmount;
+	await until(() => app.host.textContent.includes("ada@example.com"));
+	expect(app.sent.find((one) => one.path === "/query")?.body).toMatchObject({
+		order: "created_at",
+	});
+	await click(button("With an email"));
+	await until(() => asked(app.sent).at(-1) !== null);
+	expect(asked(app.sent).at(-1)).toEqual([{ type: "person", key: "email", operator: "is_set" }]);
+	await click(button("Everyone"));
+	expect(app.router.state.location.search).toEqual({ order: "created_at" });
 });

@@ -238,3 +238,14 @@ export function landingsOf(results: SearchAnswer | null | undefined): Landings |
 export type SearchFinding = NonNullable<
 	AnswerTo<{ kind: "search_opportunities" }>["results"]
 >["findings"][number];
+
+/** A file or a folder a site never serves, or another platform's: what scanners ask any host for. */
+const PROBED: readonly RegExp[] = [
+	/(?:^|\/)\.(?:env|git|svn|hg|aws|ssh|vscode|idea|docker|kube|npmrc|ds_store|ht(?:access|passwd))(?:[./_-]|$)/iu,
+	/(?:^|\/)wp-(?:admin|login|content|includes|config|json|cron)(?:[./]|$)/iu,
+	/(?:^|\/)(?:xmlrpc|phpinfo|eval-stdin|wlwmanifest)\.\w+$/iu,
+	/(?:^|\/)(?:phpmyadmin|cgi-bin|actuator|server-status|vendor\/phpunit)(?:\/|$)/iu,
+];
+
+/** Whether a path is one scanners try on every host (`/.env`, `/.git/config`), so no page of the site's to mend. */
+export const scannerProbe = (path: string): boolean => PROBED.some((probe) => probe.test(path));

@@ -9,27 +9,32 @@
 
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
+import { InlineCopyText } from "@cloudflare/kumo/components/inline-copy-text";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
 import { Row, Stack, Text } from "@plovent/ui";
-import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { OneLine, Scrolls } from "../../components/bits.tsx";
+import { Breaks, FieldWidth, OneLine, Scrolls } from "../../components/bits.tsx";
 import { Card, Facts, Mono } from "../../components/cards.tsx";
+import { EventName } from "../../components/event-name.tsx";
+import { EventPicker } from "../../components/event-picker.tsx";
 import { RangeChoice } from "../../components/range.tsx";
+import { Capped, CopyButton, DetailPlaceholder } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { ApiError, ask, mayChange, type PersonObject, type Question } from "../../lib/api.ts";
-import { formatAgo, formatCount, formatMoment } from "../../lib/format.ts";
-import { answer, person as personQuery } from "../../lib/queries.ts";
+import { eventLabel } from "../../lib/events.ts";
+import { formatAgo, formatCount, formatMoment, formatPlural } from "../../lib/format.ts";
+import { answer, eventNames, person as personQuery } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { RecordingTable } from "../replays/recording-table.tsx";
 import { Erase } from "./erase.tsx";
 import { When } from "./people.tsx";
-import { deviceOf, nameOf, placeOf, valueText } from "./who.ts";
+import { deviceOf, labelOf, placeOf, valueText } from "./who.ts";
 
 const route = getRouteApi("/people/$id");
 
@@ -38,7 +43,7 @@ const UP = { href: "/people", label: "People" };
 export function Person() {
 	const { id } = route.useParams();
 	return (
-		<Asked fallback={<PageHeader title="Person" up={UP} />}>
+		<Asked above={<PageHeader title="Person" up={UP} />} fallback={<DetailPlaceholder />}>
 			<PersonShown id={id} />
 		</Asked>
 	);
@@ -52,7 +57,7 @@ function PersonShown({ id }: { id: string }) {
 		...personQuery(project.id, id),
 		retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
 	});
-	const name = nameOf(person.properties, person.id);
+	const name = labelOf(person.properties, person.id, person.is_identified);
 	return (
 		<>
 			<PageHeader
@@ -60,12 +65,10 @@ function PersonShown({ id }: { id: string }) {
 				up={UP}
 				description={
 					<Row gap="xs" alignItems="center" flexWrap>
-						{person.is_identified ? (
-							<Badge variant="secondary">Identified</Badge>
-						) : (
-							<Badge variant="secondary">Anonymous</Badge>
-						)}
-						<Mono>{person.id}</Mono>
+						{person.is_identified && <Badge variant="secondary">Identified</Badge>}
+						<InlineCopyText value={person.id} labels={{ copyAction: "Copy their id" }}>
+							{person.id}
+						</InlineCopyText>
 					</Row>
 				}
 			>
@@ -88,11 +91,7 @@ function PersonShown({ id }: { id: string }) {
 						<TheirErrors person={person.id} />
 					</Asked>
 				</Card>
-				<Card title="Events">
-					<Asked fallback={<Placeholder height="list" />}>
-						<TheirEvents person={person.id} />
-					</Asked>
-				</Card>
+				<Events person={person.id} />
 				{mayChange("person:write") && (
 					<Card title="Erase" wide>
 						<Erase
@@ -125,8 +124,8 @@ function About({ person }: { person: PersonObject }) {
 						label: "Last seen",
 						value: person.last_seen_at ? <When at={person.last_seen_at} /> : "–",
 					},
-					{ label: "Where", value: place ?? "–" },
-					{ label: "On", value: device ?? "–" },
+					...(place ? [{ label: "Where", value: place }] : []),
+					...(device ? [{ label: "On", value: device }] : []),
 				]}
 			/>
 			<Stack gap="2xs">
@@ -135,20 +134,19 @@ function About({ person }: { person: PersonObject }) {
 						? "Distinct id"
 						: `${formatCount(person.distinct_ids.length)} distinct ids`}
 				</Text>
-				<Stack as="ul" gap="2xs">
-					{person.distinct_ids.slice(0, 50).map((distinct) => (
-						<Stack as="li" key={distinct} minWidth="0">
-							<OneLine title={distinct}>
-								<Mono>{distinct}</Mono>
-							</OneLine>
+				<Capped rows={person.distinct_ids} first={5}>
+					{(shown) => (
+						<Stack as="ul" gap="2xs">
+							{shown.map((distinct) => (
+								<Stack as="li" key={distinct} minWidth="0" alignItems="start">
+									<InlineCopyText value={distinct} title={distinct} variant="mono">
+										{distinct}
+									</InlineCopyText>
+								</Stack>
+							))}
 						</Stack>
-					))}
-				</Stack>
-				{person.distinct_ids.length > 50 && (
-					<Text variant="small" tone="muted">
-						And {formatCount(person.distinct_ids.length - 50)} more
-					</Text>
-				)}
+					)}
+				</Capped>
 			</Stack>
 		</Stack>
 	);
@@ -176,16 +174,26 @@ function Properties({ properties }: { properties: Record<string, unknown> }) {
 				value={typed}
 				onChange={(event) => setTyped(event.target.value)}
 			/>
+			{shown.length === 0 && (
+				<Text variant="small" tone="muted">
+					No property's name or value holds “{typed.trim()}”.
+				</Text>
+			)}
 			<Scrolls>
 				<Table>
 					<Table.Body>
 						{shown.map(([key, value]) => (
 							<Table.Row key={key}>
 								<Table.Cell className="w-1/3 align-top">
-									<Mono>{key}</Mono>
+									<Breaks>
+										<Mono>{key}</Mono>
+									</Breaks>
 								</Table.Cell>
 								<Table.Cell className="max-w-0 break-words">
 									<Text variant="small">{valueText(value)}</Text>
+								</Table.Cell>
+								<Table.Cell className="text-end">
+									<CopyButton text={valueText(value)} label={`Copy ${key}`} />
 								</Table.Cell>
 							</Table.Row>
 						))}
@@ -234,8 +242,12 @@ function TheirErrors({ person }: { person: string }) {
 					<Text weight="medium">
 						<Link href={`/errors/${issue.id}`}>{issue.name}</Link>
 					</Text>
+					<Text variant="small" wrap="pretty">
+						<Breaks>{issue.description}</Breaks>
+					</Text>
 					<Text variant="small" tone="muted">
-						{formatCount(issue.aggregations?.occurrences ?? issue.since_committed ?? 0)} times, last{" "}
+						{formatPlural(issue.aggregations?.occurrences ?? issue.since_committed ?? 0, "time")},
+						last{" "}
 						<time dateTime={issue.last_seen} title={formatMoment(issue.last_seen)}>
 							{formatAgo(issue.last_seen)}
 						</time>
@@ -251,14 +263,43 @@ const EVENTS_PAGE = 50;
 
 const COLUMNS = ["uuid", "timestamp", "event", "properties.$current_url"];
 
+/** What they did, kept to one event where one is picked. */
+function Events({ person }: { person: string }) {
+	const project = useProject();
+	const [event, setEvent] = useState<string | null>(null);
+	const { data: named = [] } = useQuery(eventNames(project.id));
+	return (
+		<Card
+			title="Events"
+			aside={
+				<FieldWidth>
+					<EventPicker
+						events={named.map((one) => one.name)}
+						value={event}
+						label="Event"
+						placeholder="Every event"
+						onChange={setEvent}
+						onClear={() => setEvent(null)}
+					/>
+				</FieldWidth>
+			}
+		>
+			<Asked fallback={<Placeholder height="list" />}>
+				<TheirEvents key={event} person={person} event={event} />
+			</Asked>
+		</Card>
+	);
+}
+
 /** What they did over the range, newest first, under every id of theirs. */
-function TheirEvents({ person }: { person: string }) {
+function TheirEvents({ person, event }: { person: string; event: string | null }) {
 	const project = useProject();
 	const { from, long } = useRange();
 	const asked: Question<"events"> = {
 		kind: "events",
 		window: { from },
 		person_id: person,
+		...(event === null ? {} : { event }),
 		columns: COLUMNS,
 		limit: EVENTS_PAGE,
 	};
@@ -272,16 +313,25 @@ function TheirEvents({ person }: { person: string }) {
 	});
 	const rows = data.pages.flatMap((page) => page.results?.rows ?? []);
 	if (!rows.length)
-		return <Nothing title="No events" description={`They did nothing in the last ${long}.`} />;
+		return (
+			<Nothing
+				title="No events"
+				description={
+					event === null
+						? `They did nothing in the last ${long}.`
+						: `They sent no ${eventLabel(event)} in the last ${long}.`
+				}
+			/>
+		);
 	return (
 		<Stack gap="m">
 			<Stack as="ol" gap="s">
 				{rows.map((row, i) => {
-					const [uuid, timestamp, event, url] = row as [string, string, string, unknown];
+					const [uuid, timestamp, named, url] = row as [string, string, string, unknown];
 					return (
 						<Stack as="li" key={typeof uuid === "string" ? `${uuid}-${i}` : i} gap="2xs">
 							<Row gap="s" alignItems="baseline" justifyContent="between">
-								<Mono>{event}</Mono>
+								<EventName name={named} />
 								<Text variant="small" tone="muted">
 									<time dateTime={timestamp} title={formatMoment(timestamp)}>
 										{formatAgo(timestamp)}

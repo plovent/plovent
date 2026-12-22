@@ -35,8 +35,9 @@ import {
 	positionMove,
 	rowLabel,
 	type SearchAnswer,
+	scannerProbe,
 } from "./search.ts";
-import { canonicalSaid, knownBy } from "./crawlers.tsx";
+import { byFix, canonicalSaid, type CrawlFinding, knownBy } from "./crawlers.tsx";
 import { inspectionSaid, type SiteAuditResults } from "./site-audit.tsx";
 
 const HAS = {
@@ -790,7 +791,7 @@ test("the Site audit tab says its last run and its findings, each opening its UR
 	await click(opener);
 	await until(() => app.host.textContent?.includes("https://example.com/b") ?? false);
 	expect(app.host.textContent).toContain("Give each page a title of its own.");
-	expect(app.host.textContent).toContain("https://example.com/a — “Same”, on 1 other page");
+	expect(app.host.textContent).toContain("https://example.com/a: “Same”, on 1 other page");
 });
 
 test("the Site audit tab tells a project naming no host what to set", async () => {
@@ -1097,4 +1098,35 @@ test("the AI visibility tab is not offered where the deployment runs none", asyn
 	unmount = app.unmount;
 	await until(() => app.host.textContent?.includes("Performance") ?? false);
 	expect(app.host.textContent).not.toContain("AI visibility");
+});
+
+test("a finding's advice is said once over what it's about, and scanners' paths are told from a site's", () => {
+	const broken = (path: string) => ({
+		kind: "broken_link" as const,
+		severity: "warning" as const,
+		host: "example.com",
+		path,
+		agent: null,
+		title: `${path} was not found`,
+		fix: "Fix the link.",
+	});
+	const groups = byFix([
+		broken("/a"),
+		{ ...broken("/c"), severity: "error", fix: "Answer it." },
+		broken("/b"),
+	] as CrawlFinding[]);
+	expect(groups.map((group) => [group.fix, group.findings.map((one) => one.path)])).toEqual([
+		["Fix the link.", ["/a", "/b"]],
+		["Answer it.", ["/c"]],
+	]);
+	for (const path of ["/.env", "/app/.env.local", "/.git/config", "/.svn/entries", "/wp-login.php"])
+		expect(scannerProbe(path), path).toBe(true);
+	for (const path of [
+		"/",
+		"/.well-known/security.txt",
+		"/environment",
+		"/blog/git/config",
+		"/old.php",
+	])
+		expect(scannerProbe(path), path).toBe(false);
 });

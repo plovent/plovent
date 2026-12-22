@@ -27,7 +27,7 @@ import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { type AnswerTo, ask, personByDistinctId, type Question } from "../../lib/api.ts";
 import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { useProject } from "../../lib/search.ts";
-import { filtersOf, type PersonFilter, type Where } from "./filters.ts";
+import { filtersOf, type PersonFilter, type Where, MOST_FILTERS } from "./filters.ts";
 import { PropertyFilters } from "./property-filters.tsx";
 import { deviceOf, labelOf, placeOf } from "./who.ts";
 
@@ -128,8 +128,9 @@ export function People() {
 									{ value: "known", label: "With an email" },
 								]}
 								onChange={(next) => {
-									if (next === "known") setWhere([...where, KNOWN]);
-									else
+									if (next === "known") {
+										if (where.length < MOST_FILTERS) setWhere([...where, KNOWN]);
+									} else
 										setWhere(
 											where.filter((_, i) => i !== known),
 											known,

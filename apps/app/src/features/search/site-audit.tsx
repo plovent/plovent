@@ -18,6 +18,7 @@ import { Box, Row, Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 
 import { Mono } from "../../components/cards.tsx";
+import { Capped } from "../../components/list-tools.tsx";
 import { Nothing } from "../../components/states.tsx";
 import type { AnswerTo } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
@@ -163,7 +164,11 @@ export function SiteAudit() {
 				<>
 					<Row gap="s" alignItems="center" flexWrap>
 						{(["error", "warning", "info"] as const).map((severity) => (
-							<Badge key={severity} variant={SEVERITY[severity].badge}>
+							<Badge
+								key={severity}
+								// None of a kind is no alarm: coloured only where there are some.
+								variant={tally[severity] === 0 ? "secondary" : SEVERITY[severity].badge}
+							>
 								{`${formatCount(tally[severity])} ${SEVERITY[severity].word.toLowerCase()}${tally[severity] === 1 ? "" : "s"}`}
 							</Badge>
 						))}
@@ -199,16 +204,20 @@ function Finding({ finding }: { finding: SiteAuditFinding }) {
 					<Text variant="small" wrap="pretty">
 						{finding.fix}
 					</Text>
-					<Stack as="ul" gap="xs">
-						{finding.urls.map((one) => (
-							<Box as="li" key={one.url}>
-								<Text variant="small" wrap="pretty">
-									<Mono>{one.url}</Mono>
-									{one.detail ? ` — ${one.detail}` : ""}
-								</Text>
-							</Box>
-						))}
-					</Stack>
+					<Capped rows={finding.urls}>
+						{(urls) => (
+							<Stack as="ul" gap="xs">
+								{urls.map((one) => (
+									<Box as="li" key={one.url}>
+										<Text variant="small" wrap="pretty">
+											<Mono>{one.url}</Mono>
+											{one.detail ? `: ${one.detail}` : ""}
+										</Text>
+									</Box>
+								))}
+							</Stack>
+						)}
+					</Capped>
 					{finding.count > shown && (
 						<Text variant="small" tone="muted">
 							{`And ${formatCount(finding.count - shown)} more, through the site_audit tool or POST /v0/query.`}
