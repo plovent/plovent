@@ -10,12 +10,14 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
 import { PlusIcon } from "@phosphor-icons/react";
-import { Stack, Text } from "@plovent/ui";
+import { Row, Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
+import { Find, holds } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { mayChange } from "../../lib/api.ts";
@@ -23,8 +25,11 @@ import { formatAgo, formatCount, formatMoment } from "../../lib/format.ts";
 import { cohorts as cohortsQuery } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 
+const DOCS = "https://plovent.com/docs/analytics#people-and-cohorts";
+
 export function Cohorts() {
 	const navigate = useNavigate();
+	const [typed, setTyped] = useState("");
 	return (
 		<>
 			<PageHeader
@@ -43,9 +48,20 @@ export function Cohorts() {
 				)}
 			</PageHeader>
 			<PageBody>
-				<Card title="Cohorts" wide>
+				<Card
+					title="Cohorts"
+					wide
+					aside={
+						<Find
+							label="Search cohorts by name or description"
+							placeholder="Name or description"
+							value={typed}
+							onChange={setTyped}
+						/>
+					}
+				>
 					<Asked fallback={<Placeholder height="list" />}>
-						<CohortTable />
+						<CohortTable typed={typed} />
 					</Asked>
 				</Card>
 			</PageBody>
@@ -53,7 +69,7 @@ export function Cohorts() {
 	);
 }
 
-function CohortTable() {
+function CohortTable({ typed }: { typed: string }) {
 	const project = useProject();
 	const { data } = useSuspenseQuery(cohortsQuery(project.id));
 	if (!data.length)
@@ -61,9 +77,20 @@ function CohortTable() {
 			<Nothing
 				title="No cohorts yet"
 				description="A cohort is people by their properties or what they did, such as everyone on the pro plan, or who signed up in the last 30 days."
+				action={
+					<Link href={DOCS} target="_blank" rel="noreferrer">
+						How cohorts work
+					</Link>
+				}
 			/>
 		);
-	const sorted = [...data].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+	const sorted = data
+		.filter((cohort) => holds(typed, cohort.name, cohort.description))
+		.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+	if (!sorted.length)
+		return (
+			<Nothing title="No cohort matches" description="None has that in its name or description." />
+		);
 	return (
 		<Table>
 			<Table.Header>
@@ -90,7 +117,14 @@ function CohortTable() {
 									</Text>
 								)}
 								<OnPhone>
-									<Badge variant="secondary">{cohort.is_static ? "Static" : "Dynamic"}</Badge>
+									<Row gap="xs" alignItems="center">
+										<Badge variant="secondary">{cohort.is_static ? "Static" : "Dynamic"}</Badge>
+										{cohort.count !== null && (
+											<Text variant="small" tone="muted">
+												{cohort.count === 1 ? "1 person" : `${formatCount(cohort.count)} people`}
+											</Text>
+										)}
+									</Row>
 								</OnPhone>
 							</Stack>
 						</Table.Cell>

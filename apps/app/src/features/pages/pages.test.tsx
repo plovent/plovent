@@ -234,7 +234,7 @@ describe("the Pages list", () => {
 			sent.path === "/pages" ? Response.json({ ...LIST(null), results: [] }) : undefined,
 		);
 		unmount = app.unmount;
-		await until(() => text().includes("no landing route yet"));
+		await until(() => text().includes("No landing route yet"));
 		expect(text()).toContain("building-landing-pages");
 		expect(text()).not.toContain("New page");
 	});

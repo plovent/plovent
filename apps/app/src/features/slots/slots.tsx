@@ -34,7 +34,13 @@ export function Slots() {
 				description="Change a slot's copy, images and choices on the site's own pages. Each change is a draft that a person approves before any visitor sees it."
 			/>
 			<PageBody>
-				<Asked fallback={<Placeholder height="list" />}>
+				<Asked
+					fallback={
+						<Card title="Slots" wide>
+							<Placeholder height="list" />
+						</Card>
+					}
+				>
 					<SlotsShown />
 				</Asked>
 			</PageBody>
@@ -81,10 +87,17 @@ function SlotsShown() {
 	const routes = Object.entries(data.routes);
 	if (routes.length === 0 && data.results.length === 0)
 		return (
-			<Nothing
-				title="No slots yet"
-				description="The site declares its slots with defineSlot, and its build uploads them. Once it has, its pages are here to edit."
-			/>
+			<Card title="Slots" wide>
+				<Nothing
+					title="No slots yet"
+					description="A slot is a part of a page, such as a headline or a button, that your code lets others change within limits it sets. The site declares its slots with defineSlot and its build uploads them; its pages are then here to edit."
+					action={
+						<Link href="https://plovent.com/docs/agents" target="_blank" rel="noreferrer">
+							Connect an agent to set one up
+						</Link>
+					}
+				/>
+			</Card>
 		);
 	return (
 		<>

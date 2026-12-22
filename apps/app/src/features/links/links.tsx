@@ -27,12 +27,13 @@ import {
 	useSuspenseQuery,
 } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { useDeferredValue, useEffect, useState } from "react";
+import { useDeferredValue, useState } from "react";
 
 import { Breaks, FieldWidth, OneLine, OnPhoneAcross } from "../../components/bits.tsx";
 import { Card, Figures, Mono } from "../../components/cards.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
 import { LineChart } from "../../components/line-chart.tsx";
+import { Find, useSettled } from "../../components/list-tools.tsx";
 import { Panel } from "../../components/panel.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
@@ -125,14 +126,11 @@ export function Links() {
 					stale={searched !== typed.trim()}
 					aside={
 						<Row gap="m" alignItems="center" flexWrap>
-							<Input
-								aria-label="Search the links"
-								placeholder="Search"
-								size="sm"
-								className="w-48"
-								maxLength={200}
+							<Find
+								label="Search the links"
+								placeholder="Key, address or note"
 								value={typed}
-								onChange={(event) => setTyped(event.target.value)}
+								onChange={setTyped}
 							/>
 							<Row gap="xs" alignItems="center" flexWrap>
 								<Text variant="small" tone="muted" wrap="nowrap">
@@ -252,17 +250,6 @@ function ModelPicker({
 	);
 }
 
-/** What is typed, once it has stopped changing for a moment: a search asked once, not at each key. */
-function useSettled(value: string, wait = 250): string {
-	const [settled, setSettled] = useState(value);
-	useEffect(() => {
-		if (value === settled) return;
-		const timer = setTimeout(() => setSettled(value), value === "" ? 0 : wait);
-		return () => clearTimeout(timer);
-	}, [value, settled, wait]);
-	return settled;
-}
-
 /** A destination without its scheme: what a row has room for, the whole address on hover. */
 const shortened = (url: string) => url.replace(/^https:\/\//u, "").replace(/\/$/u, "");
 
@@ -326,6 +313,11 @@ function LinkTable({
 			<Nothing
 				title={archived ? "No links" : "No links yet"}
 				description="A link is a short address that leads to a page and adds its campaign tags on the way, so a newsletter or a post carries one short address. Make one here, or ask your agent to with save_link."
+				action={
+					<Link href={DOCS} target="_blank" rel="noreferrer">
+						How links work
+					</Link>
+				}
 			/>
 		);
 	const clicks = clicked.data ? clicksByKey(clicked.data) : null;

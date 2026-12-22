@@ -15,9 +15,11 @@ import { PlusIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { Breaks, OnPhone, OnPhoneAcross } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
+import { Find, holds } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { type AlertObject, mayChange } from "../../lib/api.ts";
@@ -31,7 +33,8 @@ import { LiveAlertForm } from "./live-form.tsx";
 
 const route = getRouteApi("/alerts/");
 
-const DOCS = "https://plovent.com/docs/analytics";
+const DOCS = "https://plovent.com/docs/live-alerts";
+const SCHEDULED_DOCS = "https://plovent.com/docs/analytics#being-told-when-a-number-moves";
 
 export function Alerts() {
 	const { new: making, errors } = route.useSearch();
@@ -69,7 +72,7 @@ export function Alerts() {
 					}}
 				/>
 				{writes && !making && !errors && (
-					<Button variant="primary" icon={<PlusIcon />} onClick={() => setMaking(true)}>
+					<Button size="sm" variant="primary" icon={<PlusIcon />} onClick={() => setMaking(true)}>
 						New live alert
 					</Button>
 				)}
@@ -122,6 +125,8 @@ function AlertsTab({
 
 function AlertLists() {
 	const project = useProject();
+	// One search over both lists.
+	const [typed, setTyped] = useState("");
 	const { data } = useSuspenseQuery(alertsQuery(project.id));
 	if (data === null) {
 		return (
@@ -135,17 +140,40 @@ function AlertLists() {
 	}
 	const live = byUrgency(data.filter((alert) => alert.calculation_interval === "live"));
 	const scheduled = byUrgency(data.filter((alert) => alert.calculation_interval !== "live"));
+	const found = (alerts: readonly AlertObject[]) =>
+		alerts.filter((alert) =>
+			holds(
+				typed,
+				alert.name || "Untitled alert",
+				alert.insight_display_name,
+				alert.live ? conditionSentence(alert.live) : null,
+				stateOf(alert).label,
+			),
+		);
+	const find = (what: string) => (
+		<Find
+			label={`Search ${what} alerts by name, event or state`}
+			placeholder="Name, event or state"
+			value={typed}
+			onChange={setTyped}
+		/>
+	);
 	return (
 		<>
-			<Card title="Live alerts" wide>
+			<Card title="Live alerts" wide aside={live.length > 0 && find("live")}>
 				{live.length === 0 ? (
 					<Nothing
 						title="No live alerts yet"
 						description="A live alert watches one event as it's stored and tells your channels within seconds: a count over a window, a stop, a spike, or a value seen for the first time."
+						action={
+							<Link href={DOCS} target="_blank" rel="noreferrer">
+								How live alerts work
+							</Link>
+						}
 					/>
 				) : (
 					<>
-						<AlertTable alerts={live} live />
+						<AlertTable alerts={found(live)} live />
 						<Text variant="small" tone="muted" wrap="pretty">
 							Live alerts count each event as it's stored, before the table commits it, so their
 							counts are provisional. <Link href={DOCS}>How alerts work</Link>
@@ -153,14 +181,23 @@ function AlertLists() {
 					</>
 				)}
 			</Card>
-			<Card title="Scheduled alerts" wide>
+			<Card
+				title="Scheduled alerts"
+				wide
+				aside={live.length === 0 && scheduled.length > 0 && find("scheduled")}
+			>
 				{scheduled.length === 0 ? (
 					<Nothing
 						title="No scheduled alerts"
 						description="A scheduled alert checks a saved trend, funnel or SQL insight against a threshold. Ask your agent for one with create_alert, or make one through the API."
+						action={
+							<Link href={SCHEDULED_DOCS} target="_blank" rel="noreferrer">
+								How scheduled alerts work
+							</Link>
+						}
 					/>
 				) : (
-					<AlertTable alerts={scheduled} live={false} />
+					<AlertTable alerts={found(scheduled)} live={false} />
 				)}
 			</Card>
 		</>
@@ -176,6 +213,10 @@ function channelsOf(alert: AlertObject): string | null {
 }
 
 function AlertTable({ alerts, live }: { alerts: readonly AlertObject[]; live: boolean }) {
+	if (!alerts.length)
+		return (
+			<Text tone="muted">{live ? "No live alert matches." : "No scheduled alert matches."}</Text>
+		);
 	return (
 		<Table>
 			<Table.Header>
@@ -207,7 +248,6 @@ function AlertTable({ alerts, live }: { alerts: readonly AlertObject[]; live: bo
 												: `${CADENCES[alert.calculation_interval] ?? alert.calculation_interval}, on ${alert.insight_display_name ?? "its insight"}`}
 										</Breaks>
 									</Text>
-									{/* Where the channels' column is hidden, the channels under its name. */}
 									{/* On a phone, its state, channels and when it last told, their columns hidden. */}
 									{channelsOf(alert) !== null && (
 										<OnPhoneAcross>

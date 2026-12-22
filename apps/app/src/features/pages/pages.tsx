@@ -18,7 +18,7 @@ import { useState } from "react";
 import { Card, Mono } from "../../components/cards.tsx";
 import { Problem } from "../../components/form-parts.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
-import { Asked, Placeholder } from "../../components/states.tsx";
+import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import type { PageRow } from "../../lib/api.ts";
 import { formatAgo } from "../../lib/format.ts";
 import { pages } from "../../lib/queries.ts";
@@ -35,7 +35,13 @@ export function Pages() {
 				description="Landing pages made from the site's own sections, without a code change. Each is a draft until a person approves it going live."
 			/>
 			<PageBody>
-				<Asked fallback={<Placeholder height="list" />}>
+				<Asked
+					fallback={
+						<Card title="Pages" wide>
+							<Placeholder height="list" />
+						</Card>
+					}
+				>
 					<PagesShown />
 				</Asked>
 			</PageBody>
@@ -80,46 +86,59 @@ function PagesShown() {
 						</Text>
 					</Stack>
 				) : (
-					<Text wrap="pretty">
-						The site has no landing route yet. A developer installs it once, with the
-						building-landing-pages skill: a route whose sections are the site's own components. Once
-						its build is deployed, pages are made here.
-					</Text>
+					<Nothing
+						title="No landing route yet"
+						description="A developer, or their agent with the building-landing-pages skill, adds the route to the site once, its sections made of the site's own components. After the next deploy, pages are made here without one."
+						action={
+							<Link
+								href="https://plovent.com/docs/guides/landing-pages#install-the-landing-route"
+								target="_blank"
+								rel="noreferrer"
+							>
+								Install the landing route
+							</Link>
+						}
+					/>
 				)}
 			</Card>
 			{installed && <NewPage taken={data.results.map((one) => one.slug)} />}
-			<Card title="Pages" wide>
-				{data.results.length === 0 ? (
-					<Text tone="muted">No pages yet.</Text>
-				) : (
-					<Stack gap="m">
-						{data.results.map((row) => (
-							<Stack key={row.id} gap="xs">
-								<Row gap="s" flexWrap alignItems="center">
-									<RouterLink to="/pages/edit" search={{ id: row.id }}>
-										{row.path ?? row.slug}
-									</RouterLink>
-									<StatusBadge status={row.status} />
-									{row.live !== null && (
-										<Text variant="small" tone="muted">
-											live at version {row.live}
-											{row.live_indexable ? ", indexable" : ", out of search"}
-										</Text>
-									)}
-									{row.request && (
-										<Link href={row.request.approve_url ?? `/approvals/${row.request.id}`}>
-											Waiting for approval (#{row.request.id}, version {row.request.version})
-										</Link>
-									)}
-								</Row>
-								<Text variant="small" tone="muted">
-									Version {row.latest} by {row.updated_by.label} {formatAgo(row.updated_at)}
-								</Text>
-							</Stack>
-						))}
-					</Stack>
-				)}
-			</Card>
+			{(installed || data.results.length > 0) && (
+				<Card title="Pages" wide>
+					{data.results.length === 0 ? (
+						<Nothing
+							title="No pages yet"
+							description="Start one above by its address and title, then add its sections in the editor. It's a draft until a person approves it."
+						/>
+					) : (
+						<Stack gap="m">
+							{data.results.map((row) => (
+								<Stack key={row.id} gap="xs">
+									<Row gap="s" flexWrap alignItems="center">
+										<RouterLink to="/pages/edit" search={{ id: row.id }}>
+											{row.path ?? row.slug}
+										</RouterLink>
+										<StatusBadge status={row.status} />
+										{row.live !== null && (
+											<Text variant="small" tone="muted">
+												live at version {row.live}
+												{row.live_indexable ? ", indexable" : ", out of search"}
+											</Text>
+										)}
+										{row.request && (
+											<Link href={row.request.approve_url ?? `/approvals/${row.request.id}`}>
+												Waiting for approval (#{row.request.id}, version {row.request.version})
+											</Link>
+										)}
+									</Row>
+									<Text variant="small" tone="muted">
+										Version {row.latest} by {row.updated_by.label} {formatAgo(row.updated_at)}
+									</Text>
+								</Stack>
+							))}
+						</Stack>
+					)}
+				</Card>
+			)}
 		</>
 	);
 }

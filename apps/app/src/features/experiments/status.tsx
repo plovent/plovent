@@ -14,3 +14,11 @@ export function StatusBadge({ status }: { status: Experiment["status"] }) {
 	const shown = STATUS[status];
 	return <Badge variant={shown.variant}>{shown.label}</Badge>;
 }
+
+/** The statuses, by the word each is shown as. */
+export const STATUS_WORDS: Record<Experiment["status"], string> = {
+	draft: STATUS.draft.label,
+	running: STATUS.running.label,
+	paused: STATUS.paused.label,
+	stopped: STATUS.stopped.label,
+};

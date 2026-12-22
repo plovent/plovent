@@ -238,6 +238,8 @@ function Watch({
 	).rollback;
 	const next = (watch as { next_check_at?: string | null }).next_check_at;
 	const reason = (watch as { reason?: string | null }).reason;
+	// Said once: a rollback's banner has its reason, which the watch and its last check repeat.
+	const said = rollback?.breach.detail;
 	const cuts = ((watch as { cuts?: Cut[] }).cuts ?? []).filter((cut) => cut.restored_at === null);
 	return (
 		<Stack gap="xs">
@@ -254,7 +256,7 @@ function Watch({
 					</Text>
 				)}
 			</Row>
-			{reason && (
+			{reason && !(said && reason.includes(said)) && (
 				<Text variant="small" tone="muted" wrap="pretty">
 					{reason}
 				</Text>
@@ -285,9 +287,11 @@ function Watch({
 								<Text weight="medium">{one.name}</Text>: {VERDICT[one.verdict] ?? one.verdict}
 								{one.acknowledged ? ", overridden by a person" : ""}
 							</Text>
-							<Text variant="small" tone="muted" wrap="pretty">
-								{one.detail}
-							</Text>
+							{one.detail !== said && (
+								<Text variant="small" tone="muted" wrap="pretty">
+									{one.detail}
+								</Text>
+							)}
 							{one.warning && (
 								<Text variant="small" tone="muted" wrap="pretty">
 									{one.warning}

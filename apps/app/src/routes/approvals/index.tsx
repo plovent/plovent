@@ -1,5 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { Approvals } from "../../features/approvals/approvals.tsx";
+import { Approvals, ApprovalsSearch } from "../../features/approvals/approvals.tsx";
 
-export const Route = createFileRoute("/approvals/")({ component: Approvals });
+export const Route = createFileRoute("/approvals/")({
+	validateSearch: ApprovalsSearch,
+	component: Approvals,
+});

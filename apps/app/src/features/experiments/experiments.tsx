@@ -5,37 +5,40 @@
  * (`?new=true`, on a flag with `flag`).
  */
 
-import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
 import { PlusIcon } from "@phosphor-icons/react";
-import { Stack, Text } from "@plovent/ui";
+import { Row, Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
+import { useState } from "react";
 import * as v from "valibot";
 
 import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
+import { Choice } from "../../components/choice.tsx";
+import { Find, holds } from "../../components/list-tools.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import { mayChange } from "../../lib/api.ts";
+import { type Experiment, mayChange } from "../../lib/api.ts";
 import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { archivedExperiments, experiments } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { SHARED_PAGE } from "./links.tsx";
 import { NewExperiment } from "./new-experiment.tsx";
-import { StatusBadge } from "./status.tsx";
+import { STATUS_WORDS, StatusBadge } from "./status.tsx";
 
 /**
  * What the Experiments screen's URL holds: whether a new one's form is
  * open, and on which flag; and whether it lists those archived, which it
- * leaves out unless asked, as PostHog's does.
+ * leaves out unless asked, as PostHog's does, or one status alone.
  */
 export const ExperimentsSearch = v.object({
 	new: v.fallback(v.optional(v.boolean()), undefined),
 	flag: v.fallback(v.optional(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,400}$/))), undefined),
 	archived: v.fallback(v.optional(v.boolean()), undefined),
+	stage: v.fallback(v.optional(v.picklist(["draft", "running", "paused", "stopped"])), undefined),
 });
 
 const route = getRouteApi("/experiments/");
@@ -46,15 +49,19 @@ const SHOWN = [
 ];
 
 export function Experiments() {
-	const { new: making, flag, archived } = route.useSearch();
+	const { new: making, flag, archived, stage } = route.useSearch();
 	const navigate = route.useNavigate();
+	const [typed, setTyped] = useState("");
 	const close = () => {
 		void navigate({ search: (previous) => ({ ...previous, new: undefined, flag: undefined }) });
 	};
 	const may = mayChange("experiment:write");
 	return (
 		<>
-			<PageHeader title="Experiments">
+			<PageHeader
+				title="Experiments"
+				description="Variants of a flag measured against each other on the numbers you name, with when to stop."
+			>
 				<Segmented
 					label="Which"
 					value={archived ? "archived" : "current"}
@@ -71,6 +78,7 @@ export function Experiments() {
 				<Link href={SHARED_PAGE}>Shared metrics & holdouts</Link>
 				{may && !making && (
 					<Button
+						size="sm"
 						variant="primary"
 						icon={<PlusIcon />}
 						onClick={() => void navigate({ search: (previous) => ({ ...previous, new: true }) })}
@@ -85,9 +93,36 @@ export function Experiments() {
 						<NewExperiment flag={flag} onClose={close} />
 					</Card>
 				)}
-				<Card title={archived ? "Archived" : "Experiments"} wide>
+				<Card
+					title={archived ? "Archived" : "Experiments"}
+					wide
+					aside={
+						<Row gap="s" alignItems="center" flexWrap>
+							<Find
+								label="Search experiments by name or flag"
+								placeholder="Name or flag"
+								value={typed}
+								onChange={setTyped}
+							/>
+							<Choice
+								quiet
+								label="Status"
+								value={stage ?? "any"}
+								choices={{ any: "Any status", ...STATUS_WORDS }}
+								onChange={(next) => {
+									void navigate({
+										search: (previous) => ({
+											...previous,
+											stage: next === "any" ? undefined : (next as Experiment["status"]),
+										}),
+									});
+								}}
+							/>
+						</Row>
+					}
+				>
 					<Asked fallback={<Placeholder height="list" />}>
-						<ExperimentTable archived={archived === true} />
+						<ExperimentTable archived={archived === true} typed={typed} stage={stage} />
 					</Asked>
 				</Card>
 			</PageBody>
@@ -95,15 +130,23 @@ export function Experiments() {
 	);
 }
 
-function ExperimentTable({ archived }: { archived: boolean }) {
+function ExperimentTable({
+	archived,
+	typed,
+	stage,
+}: {
+	archived: boolean;
+	typed: string;
+	stage: Experiment["status"] | undefined;
+}) {
 	const project = useProject();
 	const { data } = useSuspenseQuery(
 		archived ? archivedExperiments(project.id) : experiments(project.id),
 	);
-	const shown = data.filter(
+	const listed = data.filter(
 		(experiment) => experiment.archived === archived && !experiment.deleted,
 	);
-	if (!shown.length && archived) {
+	if (!listed.length && archived) {
 		return (
 			<Nothing
 				title="None archived"
@@ -111,7 +154,7 @@ function ExperimentTable({ archived }: { archived: boolean }) {
 			/>
 		);
 	}
-	if (!shown.length) {
+	if (!listed.length) {
 		return (
 			<Nothing
 				title="No experiments yet"
@@ -128,6 +171,18 @@ function ExperimentTable({ archived }: { archived: boolean }) {
 			/>
 		);
 	}
+	const shown = listed.filter(
+		(experiment) =>
+			(stage === undefined || experiment.status === stage) &&
+			holds(typed, experiment.name, experiment.feature_flag_key),
+	);
+	if (!shown.length)
+		return (
+			<Nothing
+				title="No experiment matches"
+				description="None has that in its name or its flag's key and that status."
+			/>
+		);
 	return (
 		<Table>
 			<Table.Header>
@@ -172,7 +227,7 @@ function ExperimentTable({ archived }: { archived: boolean }) {
 									{formatAgo(experiment.start_date)}
 								</time>
 							) : (
-								<Badge variant="secondary">Not started</Badge>
+								<Text tone="muted">–</Text>
 							)}
 						</Table.Cell>
 					</Table.Row>

@@ -233,3 +233,39 @@ test("makes the page anew in another project: a form's draft isn't there to save
 	expect(() => button("Save the flag")).toThrow();
 	expect(patches(app.sent)).toEqual([]);
 });
+
+test("lists the flags typed for, or only those on, and turns one off from its row as it was read", async () => {
+	let kept = [flagOf(), flagOf({ id: 5, key: "banner", name: "Sale banner", active: false })];
+	const app = await renderApp("/flags", (sent) => {
+		if (sent.path === "/flags") return Response.json({ flags: kept });
+		if (sent.path === "/flags/checkout/disable") {
+			kept = kept.map((flag) => ({ ...flag, active: false }));
+			return Response.json({ flag: kept[0] });
+		}
+		return undefined;
+	});
+	unmount = app.unmount;
+	const rows = () => [...app.host.querySelectorAll("tbody tr")].map((row) => row.textContent);
+	await until(() => rows().length === 2);
+	const search = app.host.querySelector('input[type="search"]') as HTMLInputElement;
+	type(search, "SALE");
+	expect(rows()).toHaveLength(1);
+	expect(rows()[0]).toContain("banner");
+	expect(app.router.state.location.href).not.toContain("SALE");
+	type(search, "nothing like it");
+	expect(app.host.textContent).toContain("No flag matches");
+	type(search, "");
+	await click(app.host.querySelector('tbody [role="switch"]') as HTMLElement);
+	await until(() => rows()[0]?.includes("Off") ?? false);
+	expect(app.sent.find((one) => one.path === "/flags/checkout/disable")?.body).toEqual({
+		expected_version: 5,
+	});
+	app.unmount();
+	kept = [flagOf(), flagOf({ id: 5, key: "banner", active: false })];
+	const on = await renderApp("/flags?turned=on", (sent) =>
+		sent.path === "/flags" ? Response.json({ flags: kept }) : undefined,
+	);
+	unmount = on.unmount;
+	await until(() => on.host.textContent.includes("checkout"));
+	expect(on.host.textContent).not.toContain("banner");
+});
