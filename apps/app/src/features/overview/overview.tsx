@@ -4,27 +4,33 @@
  * Every figure is a question to the deployment's API (web_overview,
  * web_served, web_stats, a trend, web_vitals, search_performance and
  * web_ai_bots), so each card loads, fails and retries on its own. A page of
- * the Pages card opens the Google searches that led to it, where Search
- * Console is connected.
+ * the Pages card opens the ways to look closer at it, and the Google
+ * searches that led to it, where Search Console is connected.
  */
 
 import { Link } from "@cloudflare/kumo/components/link";
 import { Select } from "@cloudflare/kumo/components/select";
+import { Switch } from "@cloudflare/kumo/components/switch";
+import { Row, Stack, Text } from "@plovent/ui";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { getRouteApi } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
 import { ActorList } from "../../components/actors.tsx";
 import { BreakdownList, Card, CardTabs, Kpi, KpiRow, Mono } from "../../components/cards.tsx";
+import { SearchLink } from "../../components/form-parts.tsx";
 import { LineChart } from "../../components/line-chart.tsx";
 import { Panel } from "../../components/panel.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
+import { Wide } from "../../components/slot.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import type { Question } from "../../lib/api.ts";
 import {
 	formatCount,
 	formatFigure,
 	formatPeriodTitle,
+	formatPlural,
 	type Interval,
 	notesOn,
 } from "../../lib/format.ts";
@@ -32,20 +38,14 @@ import { answer, discovery, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { Drill } from "../search/search-page.tsx";
 import { SearchCard } from "../search/search-card.tsx";
+import { searchQuestion } from "../search/search.ts";
 import { AiBotsCard } from "./ai-bots.tsx";
 import { FindingsCard } from "./findings.tsx";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
 import { PageSpeedCard } from "./page-speed.tsx";
-import { label, type WebBreakdown } from "./values.ts";
+import { CHARTED, type Charted, isCharted, label, type WebBreakdown } from "./values.ts";
 
-/** The figures the chart can draw, and how a trend counts each: a figure's card charts it. */
-const CHARTED = {
-	visitors: { label: "Visitors", math: "dau" },
-	views: { label: "Page views", math: "total" },
-	sessions: { label: "Sessions", math: "unique_session" },
-} as const;
-type Charted = keyof typeof CHARTED;
-const isCharted = (key: string): key is Charted => key in CHARTED;
+const route = getRouteApi("/");
 
 const FIGURES: Record<string, { label: string; increaseIsBad?: boolean }> = {
 	visitors: { label: "Visitors" },
@@ -71,13 +71,27 @@ export function Overview() {
 
 /** The overview itself: its figures, the visitors line and the breakdowns. */
 function Overviewed() {
-	const [charted, setCharted] = useState<Charted>("visitors");
+	const { chart: charted = "visitors", before } = route.useSearch();
+	const navigate = route.useNavigate();
+	const setCharted = (chart: Charted) =>
+		void navigate({
+			search: (previous) => ({ ...previous, chart: chart === "visitors" ? undefined : chart }),
+		});
+	const { data: found } = useQuery(discovery());
 	return (
 		<>
 			<Asked fallback={<KpiPlaceholders />}>
 				<Figures charted={charted} onChart={setCharted} />
 			</Asked>
-			<ChartCard charted={charted} />
+			<ChartCard
+				charted={charted}
+				compared={before !== false}
+				onCompare={(on) =>
+					void navigate({
+						search: (previous) => ({ ...previous, before: on ? undefined : false }),
+					})
+				}
+			/>
 			<BreakdownCard
 				title="Pages"
 				head="Page"
@@ -87,7 +101,6 @@ function Overviewed() {
 					{ value: "exit_page", label: "Exit" },
 				]}
 			/>
-			<PageSpeedCard />
 			<BreakdownCard
 				title="Sources"
 				head="Source"
@@ -97,7 +110,6 @@ function Overviewed() {
 					{ value: "initial_utm_source", label: "UTM" },
 				]}
 			/>
-			<SearchCard />
 			<BreakdownCard
 				title="Devices"
 				head="Device"
@@ -116,6 +128,13 @@ function Overviewed() {
 					{ value: "language", label: "Languages" },
 				]}
 			/>
+			{/* The cards of one column above are four, so none leaves a hole; these take a row each. */}
+			<PageSpeedCard />
+			{found?.features.search_console === true && (
+				<Wide>
+					<SearchCard />
+				</Wide>
+			)}
 			<AiBotsCard />
 			<FindingsCard />
 		</>
@@ -245,7 +264,16 @@ const lineOf = (charted: Charted, from: string, interval: Interval) =>
 		compare: true,
 	}) satisfies Question<"trend">;
 
-function ChartCard({ charted }: { charted: Charted }) {
+function ChartCard({
+	charted,
+	compared,
+	onCompare,
+}: {
+	charted: Charted;
+	/** Whether the period before is drawn beside this one. */
+	compared: boolean;
+	onCompare: (on: boolean) => void;
+}) {
 	const { stale } = useRange();
 	const [opened, setOpened] = useState<Period | null>(null);
 	return (
@@ -255,13 +283,14 @@ function ChartCard({ charted }: { charted: Charted }) {
 				wide
 				stale={stale}
 				aside={
-					<Asked fallback={null}>
+					<Row gap="s" alignItems="center" flexWrap>
+						<Switch label="Compare" size="sm" checked={compared} onCheckedChange={onCompare} />
 						<PeriodChoice charted={charted} onOpen={setOpened} />
-					</Asked>
+					</Row>
 				}
 			>
 				<Asked fallback={<Placeholder height="chart" />}>
-					<Line charted={charted} onOpen={setOpened} />
+					<Line charted={charted} compared={compared} onOpen={setOpened} />
 				</Asked>
 			</Card>
 			<PeopleIn opened={opened} onClose={() => setOpened(null)} />
@@ -269,7 +298,15 @@ function ChartCard({ charted }: { charted: Charted }) {
 	);
 }
 
-function Line({ charted, onOpen }: { charted: Charted; onOpen: (period: Period) => void }) {
+function Line({
+	charted,
+	compared,
+	onOpen,
+}: {
+	charted: Charted;
+	compared: boolean;
+	onOpen: (period: Period) => void;
+}) {
 	const project = useProject();
 	const { from, interval, long } = useRange();
 	const { label } = CHARTED[charted];
@@ -281,15 +318,15 @@ function Line({ charted, onOpen }: { charted: Charted; onOpen: (period: Period) 
 	const { data: marked = [] } = useQuery(notes(project.id, periods[0] ?? from));
 	return (
 		<LineChart
-			label={`${label} each ${interval} over the last ${long}, against the ${long} before`}
+			label={`${label} each ${interval} over the last ${long}${compared ? `, against the ${long} before` : ""}`}
 			periods={results?.periods ?? []}
 			interval={interval}
 			timeZone={data.meta.timezone}
 			current={current}
-			previous={results?.previous?.series[0]?.values}
+			previous={compared ? results?.previous?.series[0]?.values : undefined}
 			format={formatCount}
-			currentName={label}
-			previousName="Before"
+			currentName={`${label}, the last ${long}`}
+			previousName={`The ${long} before`}
 			notes={notesOn(periods, marked)}
 			pickHint="Click for the people behind it"
 			onPick={(i) => {
@@ -301,13 +338,18 @@ function Line({ charted, onOpen }: { charted: Charted; onOpen: (period: Period) 
 	);
 }
 
-/** "People in…": a period of the chart's picked from a list, as clicking it on the chart does. */
+/**
+ * "Who came on": a period of the chart's picked from a list, as clicking it
+ * on the chart does. Only once the chart has its answer: its failure is the
+ * chart's to say, once.
+ */
 function PeriodChoice({ charted, onOpen }: { charted: Charted; onOpen: (period: Period) => void }) {
 	const project = useProject();
 	const { from, interval } = useRange();
 	const question = lineOf(charted, from, interval);
-	const { data } = useSuspenseQuery(answer(project.id, question));
-	const periods = data.results?.periods ?? [];
+	const { data } = useQuery({ ...answer(project.id, question), enabled: false });
+	if (!data?.results?.periods.length) return null;
+	const { periods } = data.results;
 	const values = data.results?.series[0]?.values ?? [];
 	const timeZone = data.meta.timezone;
 	// The latest first: the period most often asked about.
@@ -320,8 +362,8 @@ function PeriodChoice({ charted, onOpen }: { charted: Charted; onOpen: (period: 
 		.toReversed();
 	return (
 		<Select
-			aria-label={`People in a ${interval}`}
-			placeholder={`People in a ${interval}…`}
+			aria-label={`See who came in a ${interval}`}
+			placeholder={`See who came, by ${interval}`}
 			size="sm"
 			value={null}
 			onValueChange={(next) => {
@@ -412,11 +454,9 @@ function BreakdownCard({
 function Breakdown({ by, head }: { by: WebBreakdown; head: string }) {
 	const project = useProject();
 	const { from, long } = useRange();
-	const { data: found } = useQuery(discovery());
-	// A page opens the searches that led to it, where the deployment reads Search Console.
+	// A page opens what else is known of it.
 	const [opened, setOpened] = useState<{ path: string; visitors: number } | null>(null);
-	const searches =
-		found?.features.search_console === true && (by === "page" || by === "initial_page");
+	const pages = by.endsWith("page");
 	const { data } = useSuspenseQuery(
 		answer(project.id, { kind: "web_stats", breakdown: by, window: { from }, limit: 8 }),
 	);
@@ -431,33 +471,35 @@ function Breakdown({ by, head }: { by: WebBreakdown; head: string }) {
 				head={[head, "Visitors"]}
 				rows={rows.map((row, i) => {
 					const text = label(by, row.breakdown_value);
-					const shown: ReactNode = by.endsWith("page") ? <Mono>{text}</Mono> : text;
+					const shown: ReactNode = pages ? <Mono>{text}</Mono> : text;
 					const visitors = row.visitors?.[0] ?? 0;
 					return {
 						key: `${i}:${text}`,
 						label: shown,
 						fill: row.fill_fraction ?? 0,
 						value: formatCount(visitors),
-						...(searches && text.startsWith("/")
+						...(pages && text.startsWith("/")
 							? {
 									onPick: () => setOpened({ path: text, visitors }),
-									pickLabel: "The Google searches that led to it",
+									pickLabel: "More about this page",
 								}
 							: {}),
 					};
 				})}
 			/>
-			{searches && <PageSearches opened={opened} long={long} onClose={() => setOpened(null)} />}
+			{pages && <PageOpened opened={opened} long={long} onClose={() => setOpened(null)} />}
 		</>
 	);
 }
 
 /**
- * One page of the site's: its visitors over the range, and the top 20
- * Google searches that led to it, from Search Console's query and page
- * pairs, matched by its path on any host, its query string cut.
+ * One page of the site's: its visitors over the range, the ways to look
+ * closer at it (where people went from it, how they came to it, recordings
+ * of it), and where a Search Console property is connected, the top 20 Google
+ * searches that led to it, from its query and page pairs, matched by its
+ * path on any host, its query string cut.
  */
-function PageSearches({
+function PageOpened({
 	opened,
 	long,
 	onClose,
@@ -466,6 +508,14 @@ function PageSearches({
 	long: string;
 	onClose: () => void;
 }) {
+	const project = useProject();
+	const { from } = useRange();
+	// The Search card's own question, so nothing more is asked to know if a property is connected.
+	const { data: search } = useQuery({
+		...answer(project.id, searchQuestion(from, { dimension: "query", limit: 5 })),
+		enabled: false,
+	});
+	const status = search?.results?.status;
 	return (
 		<Panel
 			open={opened !== null}
@@ -473,20 +523,36 @@ function PageSearches({
 				if (!open) onClose();
 			}}
 			title={opened?.path ?? ""}
-			description={
-				opened
-					? `${formatCount(opened.visitors)} ${opened.visitors === 1 ? "visitor" : "visitors"} in the last ${long}. The Google searches that led to it, from Search Console:`
-					: ""
-			}
+			description={opened ? `${formatPlural(opened.visitors, "visitor")} in the last ${long}.` : ""}
 		>
 			{opened && (
-				<Asked fallback={<Placeholder height="list" />}>
-					<Drill
-						filter={{ path: opened.path }}
-						limit={20}
-						empty="No Google searches led to this page in Search Console's figures for these days."
-					/>
-				</Asked>
+				<Stack gap="m">
+					<Row gap="m" flexWrap>
+						<SearchLink to="/paths" search={{ start: opened.path }}>
+							Where people go from it
+						</SearchLink>
+						<SearchLink to="/paths" search={{ end: opened.path }}>
+							How people get to it
+						</SearchLink>
+						<SearchLink to="/replays" search={{ page: opened.path }}>
+							Recordings of it
+						</SearchLink>
+					</Row>
+					{status === "ok" && (
+						<Stack gap="xs">
+							<Text variant="small" tone="muted">
+								The Google searches that led to it, from Search Console:
+							</Text>
+							<Asked fallback={<Placeholder height="list" />}>
+								<Drill
+									filter={{ path: opened.path }}
+									limit={20}
+									empty="No Google searches led to this page in Search Console's figures for these days."
+								/>
+							</Asked>
+						</Stack>
+					)}
+				</Stack>
 			)}
 		</Panel>
 	);

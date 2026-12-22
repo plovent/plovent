@@ -75,8 +75,9 @@ export function Kpi({
 	const good = change != null && change !== 0 && change > 0 !== Boolean(increaseIsBad);
 	const Arrow = change != null && change < 0 ? ArrowDownRightIcon : ArrowUpRightIcon;
 	const card = (
-		<LayerCard>
-			<LayerCard.Primary className="flex flex-col gap-1.5">
+		// As tall as the one beside it, as a card is.
+		<LayerCard className="flex h-full flex-col">
+			<LayerCard.Primary className="flex grow flex-col gap-1.5">
 				<span className="text-sm text-kumo-subtle">{label}</span>
 				<span className="text-2xl font-semibold tabular-nums text-kumo-strong">{value}</span>
 				{change !== undefined && (

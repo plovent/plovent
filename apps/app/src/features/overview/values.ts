@@ -1,5 +1,20 @@
 import type { WebStats } from "@plovent/api/schema";
-import type * as v from "valibot";
+import * as v from "valibot";
+
+/** The figures the chart can draw, and how a trend counts each: a figure's card charts it. */
+export const CHARTED = {
+	visitors: { label: "Visitors", math: "dau" },
+	views: { label: "Page views", math: "total" },
+	sessions: { label: "Sessions", math: "unique_session" },
+} as const;
+export type Charted = keyof typeof CHARTED;
+export const isCharted = (key: string): key is Charted => key in CHARTED;
+
+/** What the overview keeps in the URL: the figure charted, and the period before where it is hidden. */
+export const OverviewSearch = v.object({
+	chart: v.fallback(v.optional(v.picklist(Object.keys(CHARTED) as Charted[])), undefined),
+	before: v.fallback(v.optional(v.literal(false)), undefined),
+});
 
 export type WebBreakdown = v.InferInput<typeof WebStats>["breakdown"];
 

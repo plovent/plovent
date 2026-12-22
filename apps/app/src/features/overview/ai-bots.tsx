@@ -9,19 +9,18 @@
  * (pages' Markdown, llms.txt), where it counted any.
  */
 
-import { Banner } from "@cloudflare/kumo/components/banner";
-import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
-import { InfoIcon } from "@phosphor-icons/react";
 import { Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 
 import { Card } from "../../components/cards.tsx";
-import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
+import { Asked, Placeholder } from "../../components/states.tsx";
 import type { AnswerTo } from "../../lib/api.ts";
-import { formatCount } from "../../lib/format.ts";
+import { eventLabel } from "../../lib/events.ts";
+import { formatCount, formatPlural } from "../../lib/format.ts";
 import { answer, discovery } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { CloudflareNote } from "./cloudflare-note.tsx";
 
 type Results = NonNullable<AnswerTo<{ kind: "web_ai_bots" }>["results"]>;
 type Figures = Results["total"];
@@ -61,36 +60,12 @@ function AiBots() {
 		results.sessions > 0 ? Math.round((results.total.visits / results.sessions) * 1000) / 10 : 0;
 	return (
 		<Stack gap="s">
-			{!read || cloudflare.status === "partial" ? (
-				<Banner
-					variant={cloudflare.status === "unavailable" ? "alert" : "default"}
-					icon={<InfoIcon weight="fill" />}
-					title={
-						cloudflare.status === "partial"
-							? "Cloudflare's count covers part of this range"
-							: cloudflare.status === "not_configured"
-								? "Showing the visits AI assistants sent; the bots' reads need Cloudflare"
-								: "Cloudflare's count couldn't be read; showing the visits AI assistants sent"
-					}
-					description={
-						<>
-							{cloudflare.detail}{" "}
-							<Link href={DOCS} target="_blank" rel="noreferrer">
-								How it's set up
-							</Link>
-						</>
-					}
-				/>
-			) : null}
 			{results.rows.length === 0 ? (
-				<Nothing
-					title="No AI bots or visits from AI assistants yet"
-					description={
-						read
-							? `Nothing in the last ${long} from an AI company's bots, or from its assistants.`
-							: `No visits from AI assistants in the last ${long}.`
-					}
-				/>
+				<Text wrap="pretty">
+					{read
+						? `Nothing from an AI company's bots or its assistants in the last ${long}.`
+						: `No visits from AI assistants in the last ${long}.`}
+				</Text>
 			) : (
 				<>
 					<Text variant="small" tone="muted">
@@ -103,6 +78,19 @@ function AiBots() {
 			)}
 			<Conversions conversions={results.conversions ?? null} />
 			<Agents agents={results.agents} long={long} />
+			{(!read || cloudflare.status === "partial") && (
+				<CloudflareNote
+					says={
+						cloudflare.status === "partial"
+							? "Cloudflare's count covers part of this range."
+							: cloudflare.status === "not_configured"
+								? "What AI companies' bots read of the site is Cloudflare's to count, so only visits are shown."
+								: "Cloudflare's count of what AI companies' bots read couldn't be fetched, so only visits are shown."
+					}
+					detail={cloudflare.detail}
+					docs={DOCS}
+				/>
+			)}
 		</Stack>
 	);
 }
@@ -116,7 +104,7 @@ function Conversions({ conversions }: { conversions: Results["conversions"] | nu
 	if (!conversions || conversions.ai.sessions === 0) return null;
 	return (
 		<Text variant="small" tone="muted">
-			{`Visits from AI assistants converted (${conversions.goal.event}) at ${percentOf(conversions.ai.rate)}, against ${percentOf(conversions.rest.rate)} for every other visit${conversions.ratio === null ? "" : `: ${conversions.ratio}×`}.`}
+			{`Visits from AI assistants converted (${eventLabel(conversions.goal.event)}) at ${percentOf(conversions.ai.rate)}, against ${percentOf(conversions.rest.rate)} for every other visit${conversions.ratio === null ? "" : `: ${conversions.ratio}×`}.`}
 		</Text>
 	);
 }
@@ -130,9 +118,16 @@ function Agents({ agents, long }: { agents: Results["agents"] | undefined; long:
 		.slice(0, 3)
 		.map((row) => row.agent)
 		.join(", ");
+	const asked = [
+		...(markdown > 0 ? [`${formatPlural(markdown, "page")} as Markdown`] : []),
+		...(agents.total.llms_txt > 0
+			? [`llms.txt ${formatPlural(agents.total.llms_txt, "time")}`]
+			: []),
+	];
+	if (!asked.length) return null;
 	return (
 		<Text variant="small" tone="muted">
-			{`Agents asked for ${formatCount(markdown)} pages as Markdown and llms.txt ${formatCount(agents.total.llms_txt)} times in the last ${long}${agents.identities.signed > 0 ? `, ${formatCount(agents.identities.signed)} signed with Web Bot Auth` : ""}${named ? `; most of all ${named}` : ""}.`}
+			{`Agents asked for ${asked.join(" and ")} in the last ${long}${agents.identities.signed > 0 ? `, ${formatCount(agents.identities.signed)} signed with Web Bot Auth` : ""}${named ? `; most of all ${named}` : ""}.`}
 		</Text>
 	);
 }

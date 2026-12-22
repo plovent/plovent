@@ -7,10 +7,7 @@
  * side can't be read, the card is the site's pages alone, and says why.
  */
 
-import { Banner } from "@cloudflare/kumo/components/banner";
-import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
-import { InfoIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -22,6 +19,7 @@ import type { AnswerTo } from "../../lib/api.ts";
 import { formatCount } from "../../lib/format.ts";
 import { answer, discovery, eventNames } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { CloudflareNote } from "./cloudflare-note.tsx";
 
 type Results = NonNullable<AnswerTo<{ kind: "web_vitals" }>["results"]>;
 type Rating = Results["by_lcp"][number]["rating"];
@@ -145,27 +143,6 @@ function PageSpeed({ goal }: { goal: string | null }) {
 	const read = cloudflare.status === "ok" || cloudflare.status === "partial";
 	return (
 		<Stack gap="s">
-			{!read || cloudflare.status === "partial" ? (
-				<Banner
-					variant={cloudflare.status === "unavailable" ? "alert" : "default"}
-					icon={<InfoIcon weight="fill" />}
-					title={
-						cloudflare.status === "partial"
-							? "Cloudflare's measure covers part of this range"
-							: cloudflare.status === "not_configured"
-								? "Showing your pages; their speed comes from Cloudflare Web Analytics"
-								: "Cloudflare's measure couldn't be read; showing your pages"
-					}
-					description={
-						<>
-							{cloudflare.detail}{" "}
-							<Link href={DOCS} target="_blank" rel="noreferrer">
-								How it's set up
-							</Link>
-						</>
-					}
-				/>
-			) : null}
 			{results.rows.length === 0 ? (
 				<Nothing
 					title="No pages yet"
@@ -185,11 +162,26 @@ function PageSpeed({ goal }: { goal: string | null }) {
 						</Text>
 					) : null}
 					<PagesTable rows={results.rows} read={read} goal={goal !== null} />
-					<Text variant="small" tone="muted" wrap="pretty">
-						Load, interaction and layout shift are the 75th percentile of real visitors' page loads,
-						as Cloudflare Web Analytics measures them. Pages are matched by path alone.
-					</Text>
+					{read && (
+						<Text variant="small" tone="muted" wrap="pretty">
+							Load, interaction and layout shift are the 75th percentile of real visitors' page
+							loads, as Cloudflare Web Analytics measures them. Pages are matched by path alone.
+						</Text>
+					)}
 				</>
+			)}
+			{(!read || cloudflare.status === "partial") && (
+				<CloudflareNote
+					says={
+						cloudflare.status === "partial"
+							? "Cloudflare's measure covers part of this range."
+							: cloudflare.status === "not_configured"
+								? "These are your pages. Their speed comes from Cloudflare Web Analytics."
+								: "These are your pages. Cloudflare's measure of their speed couldn't be fetched."
+					}
+					detail={cloudflare.detail}
+					docs={DOCS}
+				/>
 			)}
 		</Stack>
 	);
