@@ -41,13 +41,19 @@ export function RangeChoice() {
 			/>
 			<Input
 				aria-label="Another range: a count and h, d, w, m, q or y"
-				placeholder="6h, 2w, 3m"
+				placeholder="Other: 2w"
+				title="Another range: a number and h, d, w, m, q or y, such as 6h, 2w or 3m. Enter applies it."
 				size="sm"
 				className="w-24"
 				value={draft ?? (typed ? asked : "")}
 				aria-invalid={wrong}
 				onChange={(event) => {
 					setDraft(event.target.value);
+					setWrong(false);
+				}}
+				onBlur={() => {
+					// Left unapplied: back to the range in force, never one that only looks chosen.
+					setDraft(null);
 					setWrong(false);
 				}}
 				onKeyDown={(event) => {

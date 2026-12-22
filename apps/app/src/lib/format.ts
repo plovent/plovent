@@ -27,6 +27,13 @@ export function formatDuration(seconds: number) {
 	return `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m`;
 }
 
+/** An id short enough for a list, its end kept, as ids made together begin alike: `…b4c4514ed168`. */
+export const shortId = (id: string) => (id.length > 16 ? `…${id.slice(-12)}` : id);
+
+/** A count and its noun: 1 event, 2 events. */
+export const formatPlural = (n: number, one: string, many = `${one}s`) =>
+	`${formatCount(n)} ${n === 1 ? one : many}`;
+
 /** A percent given as percent, 0 to 100. */
 export const formatPercent = (n: number) => `${percent.format(n)}%`;
 

@@ -7,7 +7,7 @@ import { Link } from "@cloudflare/kumo/components/link";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar } from "@cloudflare/kumo/components/sidebar";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
-import { type Icon, UserCircleIcon } from "@phosphor-icons/react";
+import { type Icon, MagnifyingGlassIcon, UserCircleIcon } from "@phosphor-icons/react";
 import { LinkProvider } from "@cloudflare/kumo/utils";
 import { type ReactNode, useEffect, useState } from "react";
 
@@ -26,6 +26,9 @@ function useMode() {
 		document.documentElement.dataset.mode = dark ? "dark" : "light";
 	}, [dark]);
 }
+
+/** The palette's keys, as this machine's keyboard has them. */
+const FIND_KEYS = /Mac|iP(hone|ad)/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
 
 const FOLDED = "plovent.sidebar-folded";
 
@@ -75,6 +78,12 @@ export interface NavItem {
 	active: boolean;
 }
 
+/** Screens of one kind, under its name; the first group has none. */
+export interface NavGroup {
+	label?: string;
+	items: readonly NavItem[];
+}
+
 export interface ProjectChoice {
 	id: string;
 	name: string;
@@ -87,6 +96,7 @@ export function AppFrame({
 	project,
 	onProjectChange,
 	nav,
+	onFind,
 	account,
 	notice,
 	children,
@@ -96,7 +106,9 @@ export function AppFrame({
 	projects: readonly ProjectChoice[];
 	project: string;
 	onProjectChange: (id: string) => void;
-	nav: readonly NavItem[];
+	nav: readonly NavGroup[];
+	/** Opens the command palette, as ⌘K does. */
+	onFind: () => void;
 	/** The person's account page, where the host has one. */
 	account?: string | undefined;
 	/** A word to the person above every screen. */
@@ -157,19 +169,41 @@ export function AppFrame({
 						)}
 						<Sidebar.Group>
 							<Sidebar.Menu>
-								{nav.map((item) => (
-									<Sidebar.MenuButton
-										key={item.href}
-										href={item.href}
-										icon={item.icon}
-										active={item.active}
-										onClick={leave}
-									>
-										{item.label}
-									</Sidebar.MenuButton>
-								))}
+								<Sidebar.MenuButton
+									icon={MagnifyingGlassIcon}
+									aria-keyshortcuts="Meta+K Control+K"
+									onClick={() => {
+										leave();
+										onFind();
+									}}
+								>
+									<span className="flex w-full items-center justify-between gap-2 text-kumo-subtle">
+										Find anything
+										<kbd className="font-mono text-xs" aria-hidden>
+											{FIND_KEYS}
+										</kbd>
+									</span>
+								</Sidebar.MenuButton>
 							</Sidebar.Menu>
 						</Sidebar.Group>
+						{nav.map((group) => (
+							<Sidebar.Group key={group.label ?? ""}>
+								{group.label && <Sidebar.GroupLabel>{group.label}</Sidebar.GroupLabel>}
+								<Sidebar.Menu>
+									{group.items.map((item) => (
+										<Sidebar.MenuButton
+											key={item.href}
+											href={item.href}
+											icon={item.icon}
+											active={item.active}
+											onClick={leave}
+										>
+											{item.label}
+										</Sidebar.MenuButton>
+									))}
+								</Sidebar.Menu>
+							</Sidebar.Group>
+						))}
 					</Sidebar.Content>
 					<Sidebar.Footer>
 						{account && (
@@ -210,6 +244,13 @@ export function PageHeader({
 	description?: ReactNode;
 	children?: ReactNode;
 }) {
+	// The tab named for its screen, so several open are told apart.
+	useEffect(() => {
+		document.title = `${title} · Plovent`;
+		return () => {
+			document.title = "Plovent";
+		};
+	}, [title]);
 	return (
 		<header className="flex flex-wrap items-center gap-x-4 gap-y-3 pb-4 lg:pb-6">
 			<div className="me-auto flex min-w-0 flex-col gap-1">

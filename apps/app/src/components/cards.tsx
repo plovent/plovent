@@ -4,6 +4,8 @@ import { ArrowDownRightIcon, ArrowUpRightIcon } from "@phosphor-icons/react";
 import { cx } from "@plovent/ui";
 import type { CSSProperties, ReactNode } from "react";
 
+import { formatPercent } from "../lib/format.ts";
+
 /** A card on the page's grid, its title row above what it shows. Wide takes both columns. */
 export function Card({
 	title,
@@ -20,12 +22,13 @@ export function Card({
 	children: ReactNode;
 }) {
 	return (
-		<LayerCard className={cx("min-w-0", wide && "col-span-full")}>
+		<LayerCard className={cx("flex min-w-0 flex-col", wide && "col-span-full")}>
 			<LayerCard.Secondary className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
 				<span>{title}</span>
 				{aside}
 			</LayerCard.Secondary>
-			<LayerCard.Primary>
+			{/* As tall as the card beside it, so a short one has no hollow foot. */}
+			<LayerCard.Primary className="grow">
 				<div className={cx("stale-fade", stale && "is-stale")}>{children}</div>
 			</LayerCard.Primary>
 		</LayerCard>
@@ -93,7 +96,8 @@ export function Kpi({
 						) : (
 							<>
 								{change !== 0 && <Arrow size={14} weight="bold" aria-hidden />}
-								{Math.abs(change)}%<span className="sr-only"> against {against}</span>
+								{formatPercent(Math.abs(change))}
+								<span className="sr-only"> against {against}</span>
 							</>
 						)}
 					</span>
@@ -264,7 +268,9 @@ export function Figures({
 								)}
 								title={`Against ${against}`}
 							>
-								{figure.change === null ? "–" : `${figure.change > 0 ? "+" : ""}${figure.change}%`}
+								{figure.change === null
+									? "–"
+									: `${figure.change > 0 ? "+" : ""}${formatPercent(figure.change)}`}
 								<span className="sr-only"> against {against}</span>
 							</dd>
 						)}

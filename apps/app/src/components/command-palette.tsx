@@ -51,15 +51,19 @@ export function Commands({
 	project,
 	projects,
 	onProject,
+	open,
+	onOpen,
 }: {
 	screens: readonly Screen[];
 	/** The project whose insights and dashboards it finds. */
 	project: string;
 	projects: readonly { id: string; name: string }[];
 	onProject: (id: string) => void;
+	/** Whether the palette is open: the sidebar opens it too. */
+	open: boolean;
+	onOpen: (open: boolean) => void;
 }) {
 	const navigate = useNavigate();
-	const [open, setOpen] = useState(false);
 	const [keys, setKeys] = useState(false);
 	const [search, setSearch] = useState("");
 	// Read once the palette opens, never before: most visits never open it.
@@ -72,7 +76,7 @@ export function Commands({
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
 				event.preventDefault();
 				setSearch("");
-				setOpen((was) => !was);
+				onOpen(!open);
 				return;
 			}
 			if (event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
@@ -96,7 +100,7 @@ export function Commands({
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [navigate, screens]);
+	}, [navigate, screens, open, onOpen]);
 
 	const setRange = (range: string) =>
 		void navigate({
@@ -196,8 +200,14 @@ export function Commands({
 			.filter((group) => group.items.length > 0);
 	})();
 
+	const change = (next: boolean) => {
+		// Asked afresh each time it opens.
+		setSearch("");
+		onOpen(next);
+	};
+
 	const choose = (command: Command) => {
-		setOpen(false);
+		change(false);
 		command.run();
 	};
 
@@ -205,7 +215,7 @@ export function Commands({
 		<>
 			<CommandPalette.Root
 				open={open}
-				onOpenChange={setOpen}
+				onOpenChange={change}
 				items={groups}
 				value={search}
 				onValueChange={setSearch}

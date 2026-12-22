@@ -8,7 +8,6 @@
 
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
-import { Select } from "@cloudflare/kumo/components/select";
 import { XIcon } from "@phosphor-icons/react";
 import { Row, Stack } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
@@ -17,6 +16,7 @@ import { useState } from "react";
 
 import { FieldWidth, SubmitOnEnter } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
+import { Choice } from "../../components/choice.tsx";
 import { EventPicker } from "../../components/event-picker.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
@@ -161,38 +161,6 @@ export function Replays() {
 
 const labelsOf = <T extends Record<string, { label: string }>>(choices: T) =>
 	Object.fromEntries(Object.entries(choices).map(([key, choice]) => [key, choice.label]));
-
-/** One of a few, by its label. */
-function Choice({
-	label,
-	value,
-	choices,
-	onChange,
-}: {
-	label: string;
-	value: string;
-	choices: Record<string, string>;
-	onChange: (value: string) => void;
-}) {
-	const items = Object.entries(choices).map(([key, text]) => ({ value: key, label: text }));
-	return (
-		<Select
-			label={label}
-			size="sm"
-			value={value}
-			onValueChange={(next) => {
-				if (typeof next === "string" && next in choices) onChange(next);
-			}}
-			items={items}
-		>
-			{items.map((item) => (
-				<Select.Option key={item.value} value={item.value}>
-					{item.label}
-				</Select.Option>
-			))}
-		</Select>
-	);
-}
 
 /** Text taken on Enter or on leaving the field, so the list isn't asked again at each key. */
 function TextFilter({

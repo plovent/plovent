@@ -1,9 +1,11 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import { Empty } from "@cloudflare/kumo/components/empty";
-import { ArrowClockwiseIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import { ArrowClockwiseIcon, LockSimpleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { QueryErrorResetBoundary } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { Component, type ReactNode, Suspense } from "react";
+
+import { ApiError } from "../lib/api.ts";
 
 /**
  * Where a question's answer goes: its placeholder until the first answer,
@@ -40,8 +42,30 @@ export function Placeholder({ height }: { height: "kpi" | "chart" | "list" }) {
 	);
 }
 
-/** What went wrong asking, said where the answer would be, with a way to ask again. */
+/** The permission a refusal names, as the API writes it: `link:read`. */
+const SCOPE = /`([a-z_]+:[a-z_]+)`/;
+
+/**
+ * What went wrong asking, said where the answer would be, with a way to ask
+ * again. A refusal is no failure: it names the permission missing, and who
+ * can give it, as asking again would not.
+ */
 export function Failed({ error, retry }: { error: Error; retry: () => void }) {
+	if (error instanceof ApiError && error.status === 403) {
+		const scope = SCOPE.exec(error.message)?.[1];
+		return (
+			<Empty
+				size="sm"
+				icon={<LockSimpleIcon size={28} />}
+				title="You don't have access to this"
+				description={
+					scope
+						? `It needs the ${scope} permission. Whoever runs this deployment can add it to your account.`
+						: error.message
+				}
+			/>
+		);
+	}
 	return (
 		<div className="flex flex-col items-start gap-3 py-2 text-sm" role="alert">
 			<span className="flex items-start gap-2 text-kumo-danger">
