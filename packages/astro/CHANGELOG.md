@@ -1,5 +1,9 @@
 # @plovent/astro
 
+## 0.4.0
+
+- Sections renders forms saved in Pages. Pass preview to disable embedded submissions on signed previews.
+
 ## 0.3.1
 
 - **Dependencies:** `@plovent/vite` 0.3.2 and `@plovent/worker` 0.3.1, for `@plovent/browser`

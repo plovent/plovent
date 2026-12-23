@@ -11,9 +11,11 @@
 
 import { createHash } from "node:crypto";
 import { MemoryFlagStore, previewKeyFor, readPagePreview } from "@plovent/flags";
+import { FORM_SECTION } from "@plovent/schema/forms";
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import type { Caller } from "./auth.ts";
+import { SqlFormStore } from "./formstore.ts";
 import { type Json, libraryProject } from "./library.fixture.ts";
 import { PRESETS } from "./scopes.ts";
 
@@ -131,7 +133,7 @@ const SPRING = {
 	],
 };
 
-async function setup(options: { catalogue?: unknown } = {}) {
+async function setup(options: { catalogue?: unknown; forms?: SqlFormStore } = {}) {
 	const flags = new MemoryFlagStore();
 	const p = libraryProject(nodeSql(), {
 		id: "shop",
@@ -140,6 +142,9 @@ async function setup(options: { catalogue?: unknown } = {}) {
 		approvalPage: (id, project) => `${APP}/approve?request=${id}&project=${project}`,
 		experimentPoints: { start: async () => {} },
 		env: { PROJECT_TOKEN: "phc_shop" },
+		...(options.forms
+			? { forms: { store: () => options.forms as SqlFormStore, box: null, emailKey: null } }
+			: {}),
 	});
 	expect((await p.call("POST", "/v0/slots/catalogue", options.catalogue ?? CATALOGUE)).status).toBe(
 		200,
@@ -150,6 +155,69 @@ async function setup(options: { catalogue?: unknown } = {}) {
 }
 
 describe("a landing page made without a merge", () => {
+	it("offers built forms and hashes their layouts into the page, with no client-supplied markup", async () => {
+		const store = new SqlFormStore(nodeSql());
+		const p = await setup({ forms: store });
+		const layout = {
+			button: "Join",
+			blocks: [{ type: "email", name: "email", label: "Your email" }],
+		};
+		expect(
+			(await p.call("POST", "/v0/forms", { id: "waitlist", name: "Waitlist", layout })).status,
+		).toBe(201);
+		const offered = await p.as(MIA, "GET", "/v0/pages/sections");
+		expect(offered.body.sections).toContainEqual(
+			expect.objectContaining({
+				slot: FORM_SECTION,
+				fields: [
+					expect.objectContaining({
+						name: "form",
+						options: [{ value: "waitlist", label: "Waitlist" }],
+					}),
+				],
+			}),
+		);
+		const embed = { slot: FORM_SECTION, props: { form: "waitlist" } };
+		const made = await p.as(MIA, "POST", "/v0/pages", {
+			...SPRING,
+			sections: [hero("Sign up"), embed],
+		});
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		expect(made.body.version).toMatchObject({
+			content: {
+				sections: [
+					hero("Sign up"),
+					{
+						...embed,
+						props: { form: "waitlist", layout: { button: "Join" } },
+					},
+				],
+			},
+		});
+		await p.call("PATCH", "/v0/forms/waitlist", { layout: { ...layout, button: "Sign up" } });
+		const saved = await p.as(MIA, "GET", `/v0/pages/${made.body.id}`);
+		expect(saved.body.version).toMatchObject({
+			content: {
+				sections: [
+					hero("Sign up"),
+					{
+						...embed,
+						props: { form: "waitlist", layout: { button: "Join" } },
+					},
+				],
+			},
+		});
+		const forged = await p.as(MIA, "POST", "/v0/pages", {
+			...SPRING,
+			sections: [
+				{
+					...embed,
+					props: { ...embed.props, layout: { button: "Fake" } },
+				},
+			],
+		});
+		expect(forged.body.attr).toBe("sections[0].props.form");
+	});
 	it("is made by a person of the landing route's sections, at version 1, shown to no one, out of search", async () => {
 		const p = await setup();
 		const made = await p.as(MIA, "POST", "/v0/pages", SPRING);

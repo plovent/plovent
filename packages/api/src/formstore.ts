@@ -30,7 +30,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
 
-import type { FormLayout } from "./formlayout.ts";
+import type { FormLayout } from "@plovent/schema/forms";
 
 /** What a Durable Object's SQL is, as far as the store uses it. */
 export interface FormSql {
@@ -57,6 +57,7 @@ export interface StoredForm {
 	spam_retention_days: number;
 	/** Where a submission without script is sent after: a path on the site; null for the page it came from. */
 	redirect: string | null;
+	success_message?: string | null;
 	/** The fields kept; null for any. Others are dropped and named. */
 	fields: string[] | null;
 	/** How it is drawn, its questions among `fields`; none for a form whose page is written by hand. */

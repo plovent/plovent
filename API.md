@@ -17763,7 +17763,8 @@ never another site: one a browser would read as another host, such as
 `/.//other.example`, is passed over), then to the form's `redirect` if set.
 With neither path, a form built in the editor (`layout` present) sends the
 visitor to `/_p/f/<form>/sent` for “Thanks, we got it” and a link back.
-Refreshing that page doesn't send the form again. A failed Turnstile check
+Set `success_message` to customize the plain text (up to 200 characters).
+Blank or null uses the default. Refreshing the page does not send the form again. A failed Turnstile check
 shows an error instead (403). A form without a layout returns the visitor
 to the page it came from. All destinations stay on the site.
 A page's `fetch` with `Accept: application/json` (or a JSON body) is
@@ -17884,6 +17885,10 @@ Google account, through an OAuth app Plovent does not have); nor
 autoresponders (an email to whoever typed an address, which makes the site
 a sender to strangers).
 
+**In the editor.** Start with a contact, waitlist, lead capture or feedback
+template. Preview and test uses the draft fields and browser validation, with
+no intake, stored answers, analytics or destination deliveries.
+
 **Layout.** A form's `layout`, as the Forms page builds it: `blocks`, in
 order, and the words on its `button` (`Send` unless said). A block is a
 question (`type`: `text`, `email`, `phone`, `url`, `number`, `date`,
@@ -17900,7 +17905,7 @@ HTML does not follow a layout changed later: paste it again.
 | Method and path | Needs | Does |
 | --- | --- | --- |
 | `GET /v0/forms` | `form:read` | Each form, its `action`, settings and counts (inbox, spam, agents'); whether `ENCRYPTION_KEY` and email are set |
-| `POST /v0/forms` | `form:write` | A form: `id` (its address), `name`, `turnstile` (`auto`, `required`, `off`), `agents` (`any`, `signed`, `off`), `retention_days`, `spam_retention_days`, `redirect`, `fields`, `layout`, `unredacted_fields` |
+| `POST /v0/forms` | `form:write` | A form: `id` (its address), `name`, `turnstile` (`auto`, `required`, `off`), `agents` (`any`, `signed`, `off`), `retention_days`, `spam_retention_days`, `redirect`, `success_message`, `fields`, `layout`, `unredacted_fields` |
 | `GET /v0/forms/{id}`, `PATCH /v0/forms/{id}` | `form:read`; `form:write` to change | One form; changed, or turned off (`enabled: false`) |
 | `DELETE /v0/forms/{id}` | `form:write` and `form_submission:read` | The form and every submission it kept |
 | `GET /v0/forms/submissions` | `form_submission:read` | Newest first, opened: `form`, `view` (`inbox` unless `spam` or `all`), `before`, `limit` (50, at most 100) |
@@ -18260,6 +18265,14 @@ draft on a prerendered page is seen by its render, not in the frame, until
 on-demand rendering is built.
 
 ### 5.68 Landing pages made without a merge **[built]**
+
+**Form sections.** Add Form in the Pages editor and select an enabled form
+with a layout that can be submitted without a Turnstile widget. API callers
+send `{ "slot": "$form", "props": { "form": "contact" } }`. The saved version
+contains a copy of the layout. To publish changed questions, save and approve
+a new page version. The form ID still controls submission storage and delivery.
+Sites need the updated Astro or TanStack Start renderer. Pass `preview={page.preview}`
+to disable embedded submissions in the preview.
 
 Since 2026-11-18: a person with no access to
 the site's repository, a marketer, makes a landing page from the site's own

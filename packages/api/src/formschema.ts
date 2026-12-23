@@ -52,6 +52,12 @@ const FormLayout = describe(
 
 const FormFields = {
 	layout: v.optional(FormLayout),
+	success_message: v.optional(
+		describe(
+			v.nullable(v.string()),
+			"Plain text on the built-in confirmation page. Blank or null uses the default.",
+		),
+	),
 	name: v.optional(describe(v.string(), "What a person calls it: its id unless said")),
 	enabled: v.optional(describe(v.boolean(), "Whether it takes submissions: true unless said")),
 	turnstile: v.optional(
@@ -127,6 +133,7 @@ const Form = describe(
 		retention_days: v.number(),
 		spam_retention_days: v.number(),
 		redirect: v.nullable(v.string()),
+		success_message: v.nullable(v.string()),
 		fields: v.nullable(v.array(v.string())),
 		layout: FormLayout,
 		unredacted_fields: v.array(v.string()),

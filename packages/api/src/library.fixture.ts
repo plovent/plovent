@@ -71,6 +71,7 @@ export interface ProjectOptions {
 	editorOrigin?: ApiOptions["editorOrigin"];
 	/** AI visibility's object, keys and table (§5.72). */
 	aiVisibility?: ApiOptions["aiVisibility"];
+	forms?: ApiOptions["forms"];
 }
 
 /** A project over this SQL: its API, its library object's work, and its clock. */
@@ -84,6 +85,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 	const library = objectLibrary({ getByName: () => object } as never, id);
 	const flags = options.flags ?? new MemoryFlagStore();
 	const api: ApiOptions = {
+		forms: options.forms,
 		tokens,
 		flags,
 		now: () => now,

@@ -25,6 +25,7 @@
  *   person marked it indexable and approved it.
  */
 
+import { FORM_SECTION, formControls, type FormLayout, formMarkup } from "@plovent/schema/forms";
 import type { SlotDefinition, StandardSchemaV1 } from "./slots.ts";
 
 type Json = Record<string, unknown>;
@@ -92,6 +93,7 @@ export function landingSections(
 	};
 	for (const [index, section] of (content.sections ?? []).entries()) {
 		const slot = typeof section?.slot === "string" ? section.slot : "";
+		if (slot === FORM_SECTION) continue;
 		const definition = byKey.get(slot);
 		if (!definition) {
 			skip(index, slot, "the landing route renders no such section");
@@ -131,6 +133,27 @@ export function landingSections(
 		sections.push({ index, slot, definition: definition as SlotDefinition, props });
 	}
 	return { sections, skipped };
+}
+
+/** Render a form layout saved with the page version. All form text is escaped. */
+export function landingFormMarkup(
+	section: LandingContent["sections"][number],
+	{ preview = false, firstPartyPath = "/_p" }: { preview?: boolean; firstPartyPath?: string } = {},
+): string | null {
+	if (section.slot !== FORM_SECTION) return null;
+	const { form, layout } = section.props;
+	if (
+		typeof form !== "string" ||
+		!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(form) ||
+		!isObject(layout) ||
+		!Array.isArray(layout.blocks) ||
+		typeof layout.button !== "string"
+	)
+		return null;
+	const saved = layout as unknown as FormLayout;
+	return preview
+		? `<fieldset disabled aria-label="Form preview">${formControls(saved, false)}</fieldset>`
+		: formMarkup(saved, `${firstPartyPath}/f/${form}`);
 }
 
 /** What a landing page's head says. */

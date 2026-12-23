@@ -6,6 +6,8 @@
  * page's to hold a person to: a submission is not refused for them.
  */
 
+import type { FormLayout, FormQuestion, FormWords } from "@plovent/schema/forms";
+
 import { ApiError } from "./errors.ts";
 
 /** Questions a person answers, by the control each is drawn with. */
@@ -31,29 +33,6 @@ export const MAX_BLOCKS = 100;
 export const MAX_OPTIONS = 100;
 const MAX_LABEL = 500;
 const MAX_WORDS = 2_000;
-
-export interface FormQuestion {
-	type: (typeof QUESTIONS)[number];
-	/** The field it is kept as. */
-	name: string;
-	label: string;
-	required: boolean;
-	placeholder: string | null;
-	help: string | null;
-	/** What is chosen from; null for a question that is written. */
-	options: string[] | null;
-}
-
-export interface FormWords {
-	type: (typeof WORDS)[number];
-	text: string;
-}
-
-export interface FormLayout {
-	blocks: (FormQuestion | FormWords)[];
-	/** The words on its button. */
-	button: string;
-}
 
 const refuse = (detail: string, attr: string) =>
 	new ApiError(400, { type: "validation_error", code: "invalid_value", detail, attr });

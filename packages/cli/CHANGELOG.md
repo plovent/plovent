@@ -1,5 +1,9 @@
 # @plovent/cli
 
+## 0.1.2
+
+- Part of the coordinated site package release.
+
 ## 0.1.1
 
 - **No change to the commands.** Released through Plovent's release workflow, so its releases

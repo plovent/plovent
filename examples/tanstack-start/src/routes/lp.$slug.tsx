@@ -60,7 +60,12 @@ function Landing() {
 	if (!page.found) return <main>This page is unavailable for a moment. Try again shortly.</main>;
 	return (
 		<main>
-			<LandingSections content={page.content} sections={SECTIONS} defaults={SECTION_DEFAULTS} />
+			<LandingSections
+				content={page.content}
+				sections={SECTIONS}
+				defaults={SECTION_DEFAULTS}
+				preview={page.preview}
+			/>
 		</main>
 	);
 }

@@ -73,6 +73,7 @@ const FORM_FIELDS = [
 	"fields",
 	"layout",
 	"redirect",
+	"success_message",
 	"retention_days",
 	"agents",
 	"turnstile",

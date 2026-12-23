@@ -307,7 +307,11 @@ function resultPage(
 	headers: Record<string, string> = {},
 ) {
 	const escape = (text: string) =>
-		text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+		text
+			.replaceAll("&", "&amp;")
+			.replaceAll("<", "&lt;")
+			.replaceAll(">", "&gt;")
+			.replaceAll('"', "&quot;");
 	const title = status === 200 ? escape(message) : "Not sent";
 	return new Response(
 		`<!doctype html>
@@ -388,7 +392,20 @@ export async function submitForm(
 	const allow = asked.sent ? "GET" : "POST";
 	if (request.method !== allow) return new Response(null, { status: 405, headers: { allow } });
 	if (!FORM_ID.test(asked.form)) return refusal(request, json, 404, "unknown_form");
-	if (asked.sent) return resultPage(200, "Thanks, we got it", backTo(request));
+	if (asked.sent) {
+		const response = await io
+			.intake({
+				api_key: options.projectToken,
+				form: asked.form,
+				read_confirmation: true,
+			})
+			?.catch(() => undefined);
+		const body = response?.ok
+			? ((await response.json().catch(() => null)) as { message?: unknown } | null)
+			: null;
+		const message = typeof body?.message === "string" ? body.message.trim() : "";
+		return resultPage(200, message || "Thanks, we got it", backTo(request));
+	}
 	const host = new URL(request.url).host;
 	// A form of another site's posting here is none of this site's: by its `Origin`, and where
 	// that says nothing, by what the browser says of the page, which no page can change. A page

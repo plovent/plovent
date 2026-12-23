@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./forms": "./src/forms.ts",
     "./pricing": "./src/pricing.ts",
     "./brand": "./src/brand/index.ts"
   },

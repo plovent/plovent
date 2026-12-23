@@ -5,6 +5,7 @@
  * one.
  */
 
+import { formMarkup } from "@plovent/schema/forms";
 import type { FormBlock, FormInput, FormLayout, FormSummary } from "../../lib/api.ts";
 
 export type BlockType = FormBlock["type"];
@@ -65,6 +66,7 @@ export interface Draft {
 	/** Fields kept beside the blocks', as something else set them. */
 	extras: string[];
 	redirect: string;
+	successMessage: string;
 	days: string;
 	agents: FormSummary["agents"];
 	turnstile: FormSummary["turnstile"];
@@ -147,6 +149,7 @@ export const EMPTY: Draft = {
 	others: "drop",
 	extras: [],
 	redirect: "",
+	successMessage: "",
 	days: "90",
 	agents: "signed",
 	turnstile: "auto",
@@ -167,6 +170,7 @@ export function draftOf(form: FormSummary): Draft {
 		others: form.fields === null ? "keep" : "drop",
 		extras: fields.filter((field) => !asked.has(field)),
 		redirect: form.redirect ?? "",
+		successMessage: form.success_message ?? "",
 		days: String(form.retention_days),
 		agents: form.agents,
 		turnstile: form.turnstile,
@@ -319,68 +323,33 @@ export const inputOf = (draft: Draft): FormInput => ({
 			? null
 			: [...namesOf(draft.blocks).filter((name) => name !== null), ...draft.extras],
 	redirect: draft.redirect.trim() || null,
+	success_message: draft.successMessage.trim() || null,
 	retention_days: Number(draft.days),
 	agents: draft.agents,
 	turnstile: draft.turnstile,
 });
 
-const escape = (text: string) =>
-	text
-		.replaceAll("&", "&amp;")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;")
-		.replaceAll('"', "&quot;");
+const templates = {
+	Contact: { fields: ["name", "email", "message"], button: "Send" },
+	Waitlist: { fields: ["email"], button: "Join the waitlist" },
+	"Lead capture": { fields: ["name", "work_email", "company"], button: "Contact me" },
+	Feedback: { fields: ["email", "feedback"], button: "Send feedback" },
+} as const;
 
-const INPUTS: Partial<Record<BlockType, string>> = {
-	email: ' type="email" autocomplete="email"',
-	phone: ' type="tel" autocomplete="tel"',
-	url: ' type="url"',
-	number: ' type="number"',
-	date: ' type="date"',
-};
+export const FORM_TEMPLATES = Object.keys(templates) as (keyof typeof templates)[];
 
-/** A block as HTML, by lines. */
-function htmlOf(block: FormBlock): string[] {
-	if (!("name" in block)) {
-		const tag = block.type === "heading" ? "h2" : "p";
-		return [`<${tag}>${escape(block.text)}</${tag}>`];
+export function templateOf(name: (typeof FORM_TEMPLATES)[number]): Partial<Draft> {
+	const { fields, button } = templates[name];
+	const blocks = blocksOfFields(fields);
+	if (name === "Feedback") {
+		for (const block of blocks) {
+			if (block.name === "feedback") {
+				block.type = "textarea";
+				block.required = true;
+			} else block.required = false;
+		}
 	}
-	const label = escape(block.label);
-	const required = block.required ? " required" : "";
-	const name = `name="${escape(block.name)}"`;
-	const help = block.help ? ` <small>${escape(block.help)}</small>` : "";
-	const hint = block.placeholder ? ` placeholder="${escape(block.placeholder)}"` : "";
-	const options = block.options ?? [];
-	if (block.type === "checkbox")
-		return [
-			`<label><input type="checkbox" ${name} value="yes"${required}> ${label}${help}</label>`,
-		];
-	if (block.type === "radio" || block.type === "checkboxes") {
-		const type = block.type === "radio" ? "radio" : "checkbox";
-		return [
-			"<fieldset>",
-			`  <legend>${label}${help}</legend>`,
-			...options.map(
-				(option) =>
-					`  <label><input type="${type}" ${name} value="${escape(option)}"${required}> ${escape(option)}</label>`,
-			),
-			"</fieldset>",
-		];
-	}
-	if (block.type === "select")
-		return [
-			`<label>${label}`,
-			`  <select ${name}${required}>`,
-			'    <option value="">Choose one</option>',
-			...options.map((option) => `    <option>${escape(option)}</option>`),
-			`  </select>${help}`,
-			"</label>",
-		];
-	const control =
-		block.type === "textarea"
-			? `<textarea ${name}${hint}${required}></textarea>`
-			: `<input ${name}${INPUTS[block.type] ?? ""}${hint}${required}>`;
-	return [`<label>${label} ${control}${help}</label>`];
+	return { name, blocks, button };
 }
 
 /** The form as HTML to paste on a page of the site: its blocks, the honeypot and the button. */
@@ -391,12 +360,5 @@ export function markupOf(form: Pick<FormSummary, "action" | "fields" | "layout">
 			blocks: form.fields?.length ? blocksOfFields(form.fields) : EMPTY.blocks,
 			button: "Send",
 		});
-	return [
-		`<form method="post" action="${escape(form.action)}">`,
-		...layout.blocks.flatMap((block) => htmlOf(block).map((line) => `  ${line}`)),
-		"  <!-- Hidden from people. Bots fill it in, and are kept as spam. -->",
-		'  <input name="_gotcha" tabindex="-1" autocomplete="off" style="display:none">',
-		`  <button>${escape(layout.button)}</button>`,
-		"</form>",
-	].join("\n");
+	return formMarkup(layout, form.action);
 }

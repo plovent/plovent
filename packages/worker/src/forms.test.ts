@@ -45,7 +45,8 @@ function deployment(answer: (body: Json) => Response = (body) => accepted(body))
 	return {
 		sent,
 		fetch,
-		intakes: () => sent.filter((one) => one.path === "/posthog/form"),
+		intakes: () =>
+			sent.filter((one) => one.path === "/posthog/form" && one.body.read_confirmation !== true),
 		events: () => sent.filter((one) => one.path === "/posthog/batch/"),
 	};
 }
@@ -128,7 +129,11 @@ function options(
 
 describe("a form posted without script", () => {
 	it("shows a confirmation for a built form without repeating the submission on refresh", async () => {
-		const d = deployment((body) => accepted(body, { confirmation: true }));
+		const d = deployment((body) =>
+			body.read_confirmation === true
+				? Response.json({ message: "Welcome, <friend>!" })
+				: accepted(body, { confirmation: true }),
+		);
 		const request = post("/_p/f/contact", "name=Ada");
 		const response = await handle(request, page, options(d));
 		expect(response.status).toBe(303);
@@ -138,11 +143,11 @@ describe("a form posted without script", () => {
 		expect(sent.status).toBe(200);
 		expect(sent.headers.get("cache-control")).toBe("no-store");
 		const html = await sent.text();
-		expect(html).toContain("Thanks, we got it");
+		expect(html).toContain("Welcome, &lt;friend&gt;!");
 		expect(html).toContain('href="/contact?from=nav"');
 		expect(html).not.toContain("Ada");
 		const refreshed = await handle(new Request(url), page, options(d));
-		expect(await refreshed.text()).toContain("Thanks, we got it");
+		expect(await refreshed.text()).toContain("Welcome, &lt;friend&gt;!");
 		expect(d.intakes()).toHaveLength(1);
 	});
 

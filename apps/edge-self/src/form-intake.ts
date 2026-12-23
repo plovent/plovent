@@ -75,6 +75,18 @@ export async function formIntake(
 	if (!project) return refusal(401, "invalid_api_key", "`api_key` is no project's token here");
 	if (proxied !== undefined && proxied !== project)
 		return refusal(403, "wrong_project", "the proxy secret is another project's");
+	if (record.read_confirmation === true) {
+		const form =
+			typeof record.form === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(record.form)
+				? await forms.store(project).getForm(record.form)
+				: null;
+		return Response.json(
+			{ message: form?.enabled && form.layout ? (form.success_message ?? null) : null },
+			{
+				headers: { "cache-control": "no-store" },
+			},
+		);
+	}
 	if (proxied !== undefined) {
 		// A trusted proxy names its visitor in its headers, as `fromTheInternet` took them.
 		const said = record.visitor;

@@ -8,6 +8,7 @@
 
 import { Button } from "@cloudflare/kumo/components/button";
 import { TrashIcon } from "@phosphor-icons/react";
+import { FORM_SECTION } from "@plovent/schema/forms";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useState } from "react";
 
@@ -43,6 +44,7 @@ export const newKey = () => ++keys;
 
 /** A slot's name to read: "section.big-hero" is "Big hero". */
 export function sectionName(slot: string): string {
+	if (slot === FORM_SECTION) return "Form";
 	const words = slot
 		.replace(/^section\./, "")
 		.replace(/[._-]+/g, " ")
@@ -54,6 +56,8 @@ export function sectionName(slot: string): string {
 export function firstWords(fields: readonly SlotField[], values: Values): string {
 	for (const field of fields) {
 		const value = values[field.name];
+		if (field.name === "form" && field.kind === "enum")
+			return field.options?.find((option) => option.value === value)?.label ?? "";
 		if ((field.kind === "text" || field.kind === "textarea") && typeof value === "string") {
 			if (value.trim()) return value.trim();
 		}

@@ -94,7 +94,7 @@ import {
 	swappedSlot,
 } from "./slots.ts";
 
-import { type LandingContent, landingSections } from "./pages.ts";
+import { type LandingContent, landingFormMarkup, landingSections } from "./pages.ts";
 
 /** Whether a slot renders in a variant's fragment: a slot within it renders none of its own. */
 const FragmentContext = createContext(false);
@@ -407,6 +407,10 @@ export interface LandingSectionsProps {
 	sections: readonly SectionComponent[];
 	/** The code's props a slot needs beside the page's: its locked ones among them. */
 	defaults?: Readonly<Record<string, object>>;
+	/** Disable form submissions while showing a page preview. */
+	preview?: boolean;
+	/** Where the site handles first-party requests. */
+	firstPartyPath?: string;
 }
 
 /**
@@ -416,19 +420,30 @@ export interface LandingSectionsProps {
  * once in the logs (`landingSections` of `@plovent/vite/pages`), and each
  * rendered through its slot, so a slot experiment on it shows its variants.
  */
-export function LandingSections({ content, sections, defaults }: LandingSectionsProps): ReactNode {
+export function LandingSections({
+	content,
+	sections,
+	defaults,
+	preview,
+	firstPartyPath,
+}: LandingSectionsProps): ReactNode {
 	const byKey = new Map(sections.map((component) => [component.slot.key, component]));
 	const { sections: shown } = landingSections(
 		content,
 		sections.map((component) => component.slot as unknown as SlotDefinition<object>),
 		defaults,
 	);
-	return shown.map((one) =>
-		createElement(byKey.get(one.slot) as unknown as ComponentType<object>, {
-			key: `${one.index}:${one.slot}`,
-			...one.props,
-		}),
-	);
+	const checked = new Map(shown.map((section) => [section.index, section]));
+	return content.sections.map((section, index) => {
+		const key = `${index}:${section.slot}`;
+		const html = landingFormMarkup(section, { preview, firstPartyPath });
+		if (html) return createElement("div", { key, dangerouslySetInnerHTML: { __html: html } });
+		const one = checked.get(index);
+		const component = one && byKey.get(one.slot);
+		return component
+			? createElement(component as unknown as ComponentType<object>, { key, ...one.props })
+			: null;
+	});
 }
 
 export interface SlotComponent<P extends object> {

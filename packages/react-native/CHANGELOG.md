@@ -1,5 +1,9 @@
 # @plovent/react-native
 
+## 0.4.2
+
+- Part of the coordinated site package release.
+
 ## 0.4.1
 
 - **Ids in order:** the ids the client makes in one millisecond (events', sessions', the

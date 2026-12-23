@@ -19,6 +19,7 @@ import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Switch } from "@cloudflare/kumo/components/switch";
+import { FORM_SECTION } from "@plovent/schema/forms";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
@@ -75,7 +76,10 @@ export function sectionsOf(
 ): PageSection[] {
 	return sections.map((one) => ({
 		slot: one.slot,
-		props: propsOf(fieldsOf(one.slot), one.values),
+		props:
+			one.slot === FORM_SECTION
+				? { form: one.values.form }
+				: propsOf(fieldsOf(one.slot), one.values),
 	}));
 }
 
@@ -134,7 +138,10 @@ function Existing({ id }: { id: string }) {
 				sections: (content?.sections ?? []).map((one) => ({
 					key: newKey(),
 					slot: one.slot,
-					values: valuesOf(fieldsOf(one.slot), one.props),
+					values:
+						one.slot === FORM_SECTION
+							? { form: one.props.form }
+							: valuesOf(fieldsOf(one.slot), one.props),
 				})),
 			}}
 		/>
@@ -235,7 +242,9 @@ function Editor({ page, slug, start }: { page: PageRow | null; slug: string; sta
 						<Text weight="semibold">Sections</Text>
 						<SectionsBuilder
 							sections={draft.sections}
-							offered={sections.sections.map((one) => one.slot)}
+							offered={sections.sections
+								.filter((one) => one.slot !== FORM_SECTION || one.fields.length > 0)
+								.map((one) => one.slot)}
 							fieldsOf={fieldsOf}
 							onChange={(next) =>
 								setDraft((previous) => ({ ...previous, sections: next(previous.sections) }))

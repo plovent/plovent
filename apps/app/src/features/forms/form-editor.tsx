@@ -9,10 +9,12 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Input } from "@cloudflare/kumo/components/input";
+import { DEFAULT_SUCCESS_MESSAGE, MAX_SUCCESS_MESSAGE } from "@plovent/schema/forms";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { FormPreview } from "../../components/form-preview.tsx";
 import { FieldWidth, Snippet } from "../../components/bits.tsx";
 import { Card, Mono } from "../../components/cards.tsx";
 import { Choice } from "../../components/choice.tsx";
@@ -25,13 +27,16 @@ import {
 	type Draft,
 	draftOf,
 	EMPTY,
+	FORM_TEMPLATES,
 	idFrom,
 	idOf,
 	inputOf,
 	inTheWay,
+	layoutOf,
 	markupOf,
 	type Problems,
 	problemsOf,
+	templateOf,
 } from "./form.ts";
 
 const AGENTS = {
@@ -62,6 +67,7 @@ export function FormEditor({
 	const project = useProject();
 	const queryClient = useQueryClient();
 	const [draft, setDraft] = useState<Draft>(() => (form ? draftOf(form) : EMPTY));
+	const [preview, setPreview] = useState(false);
 	const set = (change: Partial<Draft>) => setDraft((previous) => ({ ...previous, ...change }));
 	const save = useMutation({
 		mutationFn: () =>
@@ -78,6 +84,14 @@ export function FormEditor({
 	return (
 		<Card title={form ? `Edit ${form.name}` : "New form"} wide>
 			<Stack gap="l">
+				{!form && !preview && (
+					<Choice
+						label="Start from a template"
+						value=""
+						choices={Object.fromEntries(FORM_TEMPLATES.map((name) => [name, name]))}
+						onChange={(name) => set(templateOf(name as (typeof FORM_TEMPLATES)[number]))}
+					/>
+				)}
 				<Row gap="s" alignItems="start" flexWrap>
 					<FieldWidth>
 						<Input
@@ -107,15 +121,36 @@ export function FormEditor({
 						/>
 					</FieldWidth>
 				</Row>
-				<FormBuilder
-					blocks={draft.blocks}
-					button={draft.button}
-					problems={problems.blocks}
-					onBlocks={(change) =>
-						setDraft((previous) => ({ ...previous, blocks: change(previous.blocks) }))
-					}
-					onButton={(button) => set({ button })}
-				/>
+				<Row gap="s">
+					<Button
+						size="sm"
+						variant={preview ? "ghost" : "secondary"}
+						onClick={() => setPreview(false)}
+					>
+						Build form
+					</Button>
+					<Button
+						size="sm"
+						variant={preview ? "secondary" : "ghost"}
+						onClick={() => setPreview(true)}
+						disabled={draft.blocks.length === 0}
+					>
+						Preview and test
+					</Button>
+				</Row>
+				{preview ? (
+					<TestForm draft={draft} />
+				) : (
+					<FormBuilder
+						blocks={draft.blocks}
+						button={draft.button}
+						problems={problems.blocks}
+						onBlocks={(change) =>
+							setDraft((previous) => ({ ...previous, blocks: change(previous.blocks) }))
+						}
+						onButton={(button) => set({ button })}
+					/>
+				)}
 				<Settings draft={draft} problems={problems} set={set} />
 				<Text variant="small" tone="muted" wrap="pretty">
 					Don't use a form to collect health, financial account or children's data. Card and social
@@ -152,6 +187,31 @@ export function FormEditor({
 	);
 }
 
+function TestForm({ draft }: { draft: Draft }) {
+	const [sent, setSent] = useState(false);
+	return (
+		<Stack gap="s">
+			<Text tone="muted" variant="small">
+				Test answers stay in this preview.
+			</Text>
+			{sent ? (
+				<>
+					<output className="font-medium">
+						{draft.redirect.trim()
+							? `This form would open ${draft.redirect.trim()}.`
+							: draft.successMessage.trim() || DEFAULT_SUCCESS_MESSAGE}
+					</output>
+					<Button size="sm" variant="secondary" onClick={() => setSent(false)}>
+						Test again
+					</Button>
+				</>
+			) : (
+				<FormPreview layout={layoutOf(draft)} onSubmit={() => setSent(true)} />
+			)}
+		</Stack>
+	);
+}
+
 /** What the form does with a submission. */
 function Settings({
 	draft,
@@ -173,7 +233,7 @@ function Settings({
 								label="Page shown after sending"
 								description={
 									draft.blocks.length
-										? "Leave blank to show “Thanks, we got it” after sending."
+										? "Leave blank to show the confirmation message."
 										: "Leave blank to return people to the page they came from."
 								}
 								placeholder="/thanks"
@@ -183,6 +243,19 @@ function Settings({
 								error={problems.redirect}
 							/>
 						</FieldWidth>
+						{draft.blocks.length > 0 && (
+							<FieldWidth>
+								<Input
+									label="Confirmation message"
+									size="sm"
+									placeholder={DEFAULT_SUCCESS_MESSAGE}
+									maxLength={MAX_SUCCESS_MESSAGE}
+									disabled={draft.redirect.trim() !== ""}
+									value={draft.successMessage}
+									onChange={(event) => set({ successMessage: event.target.value })}
+								/>
+							</FieldWidth>
+						)}
 						<FieldWidth>
 							<Input
 								label="Keep submissions for (days)"

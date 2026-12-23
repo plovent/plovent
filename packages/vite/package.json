@@ -1,6 +1,6 @@
 {
   "name": "@plovent/vite",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Plovent's Vite plugin: source maps uploaded for error tracking, the build's release, and the browser's capture started, for Vite sites on Cloudflare.",
   "keywords": [
     "analytics",
@@ -192,6 +192,9 @@
     }
   },
   "ploventBundle": {
+    "src/pages.ts": [
+      "@plovent/schema"
+    ],
     "src/cli.ts": [
       "@plovent/schema"
     ],

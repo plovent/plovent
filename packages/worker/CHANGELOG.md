@@ -1,5 +1,9 @@
 # @plovent/worker
 
+## 0.4.0
+
+- Form submissions support a custom confirmation message. The built-in page looks it up by form ID and can be refreshed safely.
+
 ## 0.3.1
 
 - **Dependencies:** `@plovent/browser` 0.2.2, whose ids count up within a millisecond. Nothing

@@ -1,5 +1,9 @@
 # @plovent/browser
 
+## 0.2.3
+
+- Part of the coordinated site package release.
+
 ## 0.2.2
 
 - **Ids in order:** the ids the client makes in one millisecond (events', sessions', windows')

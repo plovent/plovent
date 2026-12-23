@@ -58,6 +58,7 @@ import {
 	slotValueProblems,
 	type StoredCatalogue,
 } from "@plovent/flags";
+import { FORM_SECTION } from "@plovent/schema/forms";
 import * as v from "valibot";
 import { agentWritesOf } from "./agentpolicy.ts";
 import { INTENT_HEADER, PolicyRefusal, type Via } from "./agentwrites.ts";
@@ -65,6 +66,8 @@ import { type Escalation, escalate } from "./approvals.ts";
 import { type Caller, isLimited } from "./auth.ts";
 import { slotBrand } from "./brand.ts";
 import { ApiError, invalid, json, notConfigured, notFound } from "./errors.ts";
+import { FORM_ID } from "./forms.ts";
+import type { FormStore, StoredForm } from "./formstore.ts";
 import { problemOf } from "./issues.ts";
 import {
 	PageCreateRequest,
@@ -133,6 +136,7 @@ export const pageWriteScope = (caller: Caller, via: Via | undefined) =>
 /** What every page route is given. */
 export interface PagesAsked {
 	store: FlagStore;
+	forms?: FormStore | undefined;
 	project: string;
 	caller: Caller;
 	via?: Via | undefined;
@@ -285,6 +289,40 @@ const worstOf = (checks: readonly PageCheck[]): PageCheck["status"] =>
 export const pageProse = (content: PageContent): string =>
 	[content.title, content.description, proseOf(content.sections.map((one) => one.props))].join(" ");
 
+/** The built-in form section can collect answers using plain HTML. */
+function embeddable(form: StoredForm | null) {
+	return (
+		form?.enabled &&
+		form.layout &&
+		form.turnstile !== "required" &&
+		!(form.turnstile === "auto" && typeof form.turnstile_seen_at === "number")
+	);
+}
+
+async function snapshotForms(a: PagesAsked, sections: PageSection[]): Promise<PageSection[]> {
+	return Promise.all(
+		sections.map(async (section, index) => {
+			if (section.slot !== FORM_SECTION) return section;
+			const id = section.props.form;
+			const attr = `sections[${index}].props.form`;
+			if (
+				Object.keys(section.props).some((key) => key !== "form") ||
+				typeof id !== "string" ||
+				!FORM_ID.test(id)
+			)
+				throw invalid("invalid_value", "Send one form ID in the section's props.", attr);
+			const form = (await a.forms?.getForm(id)) ?? null;
+			if (!form?.layout || !embeddable(form))
+				throw invalid(
+					"invalid_value",
+					"Choose an enabled form built in Forms that can be submitted without a Turnstile widget.",
+					attr,
+				);
+			return { slot: FORM_SECTION, props: { form: id, layout: form.layout } };
+		}),
+	);
+}
+
 /**
  * A page's content checked: its shape and every section against its slot,
  * all before anything is written (400 at the first place, every problem in
@@ -314,6 +352,10 @@ async function checked(
 	const problems: { code: string; attr: string; detail: string }[] = [];
 	const entries = [];
 	for (const [i, section] of content.sections.entries()) {
+		if (section.slot === FORM_SECTION) {
+			entries.push(null);
+			continue;
+		}
 		const entry = slotEntry(catalogue, section.slot);
 		if (!entry || !landing.sections.includes(section.slot)) {
 			problems.push({
@@ -335,7 +377,7 @@ async function checked(
 			id: "schema",
 			name: "Schema and locked props",
 			status: "pass",
-			detail: `Each of its ${content.sections.length} sections is valid against its slot's deployed schema, and sets no locked prop.`,
+			detail: "Section data passed validation.",
 		},
 	];
 	let hosts: string[] = [];
@@ -533,6 +575,24 @@ export async function pageSections(a: PagesAsked): Promise<Response> {
 			fields: slotFields(entry.schema, { locked: entry.locked, enums: pack?.enums ?? null }),
 		});
 	}
+	if (a.forms && landing.routes.length > 0) {
+		const options = (await a.forms.listForms()).filter(embeddable).map((form) => ({
+			const: form.id,
+			title: form.name,
+		}));
+		const schema = {
+			type: "object",
+			properties: { form: { title: "Form", type: "string", oneOf: options } },
+			required: ["form"],
+		};
+		sections.push({
+			slot: FORM_SECTION,
+			version: 1,
+			schema,
+			locked: [],
+			fields: options.length ? slotFields(schema) : [],
+		});
+	}
 	return json({ landing: { routes: landing.routes, prefix: landing.prefix }, sections, brand });
 }
 
@@ -582,7 +642,7 @@ export async function createPage(a: PagesAsked, body: unknown): Promise<Response
 		description: sent.description ?? "",
 		canonical: sent.canonical ?? null,
 		indexable: sent.indexable ?? false,
-		sections: sent.sections.map((one): PageSection => ({ slot: one.slot, props: one.props })),
+		sections: await snapshotForms(a, sent.sections),
 	};
 	indexableHeld(person, false, content.indexable);
 	const id = newId();
@@ -654,9 +714,7 @@ export async function savePage(a: PagesAsked, body: unknown): Promise<Response> 
 		description: sent.description ?? base.content.description,
 		canonical: sent.canonical === undefined ? base.content.canonical : sent.canonical,
 		indexable: sent.indexable ?? base.content.indexable,
-		sections: sent.sections
-			? sent.sections.map((one): PageSection => ({ slot: one.slot, props: one.props }))
-			: base.content.sections,
+		sections: sent.sections ? await snapshotForms(a, sent.sections) : base.content.sections,
 	};
 	const latest = await versionOf(a, entry, entry.latest);
 	indexableHeld(person, latest.content.indexable || base.content.indexable, content.indexable);

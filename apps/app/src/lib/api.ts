@@ -10,6 +10,7 @@
  * to the contract fails this app's typecheck rather than its screens.
  */
 
+import type { FormLayout } from "@plovent/schema/forms";
 import type {
 	ExperimentChange,
 	ExperimentEndRequest,
@@ -1646,34 +1647,7 @@ export const variantHeatmap = (
 	);
 
 /** A block of a form's layout: a question, or words between them (API.md §5.65). */
-export type FormBlock =
-	| {
-			type:
-				| "text"
-				| "email"
-				| "phone"
-				| "url"
-				| "number"
-				| "date"
-				| "textarea"
-				| "select"
-				| "radio"
-				| "checkboxes"
-				| "checkbox";
-			name: string;
-			label: string;
-			required: boolean;
-			placeholder: string | null;
-			help: string | null;
-			options: string[] | null;
-	  }
-	| { type: "heading" | "paragraph"; text: string };
-
-export interface FormLayout {
-	blocks: FormBlock[];
-	/** The words on its button. */
-	button: string;
-}
+export type { FormBlock, FormLayout } from "@plovent/schema/forms";
 
 /** A form, as `GET /v0/forms` lists it (API.md §5.65). */
 export interface FormSummary {
@@ -1686,6 +1660,7 @@ export interface FormSummary {
 	retention_days: number;
 	/** With no redirect, a built form shows a confirmation and a hand-written one returns to its page. */
 	redirect: string | null;
+	success_message?: string | null;
 	/** The fields kept; null for every one. */
 	fields: string[] | null;
 	/** What the Forms page built; null for a form whose page is written by hand. */
@@ -1696,7 +1671,14 @@ export interface FormSummary {
 /** What a form is made or changed with on the Forms page. */
 export type FormInput = Pick<
 	FormSummary,
-	"name" | "fields" | "layout" | "redirect" | "retention_days" | "agents" | "turnstile"
+	| "name"
+	| "fields"
+	| "layout"
+	| "redirect"
+	| "success_message"
+	| "retention_days"
+	| "agents"
+	| "turnstile"
 >;
 
 /** Makes a form, posted to `/_p/f/<id>` on the site. */

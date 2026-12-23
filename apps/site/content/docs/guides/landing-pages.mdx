@@ -66,6 +66,12 @@ const xml = landingSitemap(await landingPages(), { origin: "https://example.com"
 
 Your site's Worker reads which version of each page is live as it reads its flags: nothing new to set up.
 
+Use **Form** in the Pages editor to select a form built in Plovent. The page
+version keeps the form layout, and submissions arrive in that form’s inbox.
+To use changed questions on a live page, save and approve a new version.
+Update the site’s Plovent packages and pass `preview={page.preview}` to
+`<LandingSections>` or `<Sections>` so embedded forms are disabled in previews.
+
 ## Pages from a table
 
 A page per row of a table (a comparison per competitor, a page per city) is what Google's spam policies call scaled content when its pages say the same thing with a name swapped. `tablePages` holds a table to what makes each row worth a page before your build goes on: required fields, unique fields and slugs, and no two rows' text alike (from 0.6 a warning, from 0.8 a failure). Each row's page stays out of search until a person reviewed it.

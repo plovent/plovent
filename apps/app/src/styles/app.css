@@ -252,3 +252,17 @@
 		grid-row: var(--y) / span var(--h);
 	}
 }
+
+@utility form-preview {
+	@apply grid max-w-lg gap-3;
+
+	& label {
+		@apply block;
+	}
+	& :is(input:not([type="radio"], [type="checkbox"]), textarea, select) {
+		@apply block w-full rounded-corner border border-kumo-line bg-kumo-base px-2 py-1;
+	}
+	& button {
+		@apply w-fit rounded-corner border border-kumo-line px-3 py-1;
+	}
+}

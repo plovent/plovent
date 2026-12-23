@@ -201,8 +201,13 @@ describe("a form's definition (§5.65)", () => {
 				{ type: "radio", name: "size", label: "Size", options: ["Small", " Large "] },
 			],
 		};
-		const made = await p.call("POST", "/v0/forms", { ...CONTACT, layout });
+		const made = await p.call("POST", "/v0/forms", {
+			...CONTACT,
+			layout,
+			success_message: "  You're on the list.  ",
+		});
 		expect(made.status, made.text).toBe(201);
+		expect(made.body.success_message).toBe("You're on the list.");
 		expect(made.body.fields).toEqual(["email", "size"]);
 		expect((await p.submit({ size: "Small" })).body.confirmation).toBe(true);
 		expect(made.body.layout).toEqual({
@@ -230,6 +235,8 @@ describe("a form's definition (§5.65)", () => {
 			button: "Send",
 		});
 		const patch = (body: Json) => p.call("PATCH", "/v0/forms/contact", body);
+		expect((await patch({ success_message: "x".repeat(201) })).body.attr).toBe("success_message");
+		expect((await patch({ success_message: null })).body.success_message).toBeNull();
 		// A field its page sends beside the layout's is kept too; one of the layout's is never dropped.
 		expect((await patch({ fields: ["email", "size", "source"] })).status).toBe(200);
 		expect((await patch({ fields: ["email"] })).body.attr).toBe("fields");

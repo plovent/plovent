@@ -41,6 +41,30 @@ afterEach(() => {
 });
 
 describe("a landing page's sections", () => {
+	it("renders a saved form layout safely and disables it in preview", () => {
+		const content = page([
+			{
+				slot: "$form",
+				props: {
+					form: "waitlist",
+					layout: {
+						blocks: [{ type: "paragraph", text: "<script>Oops</script>" }],
+						button: "Join",
+					},
+				},
+			},
+		]);
+		const html = renderToString(
+			createElement(LandingSections, { content, sections: [], firstPartyPath: "/stats" }),
+		);
+		expect(html).toContain('action="/stats/f/waitlist"');
+		expect(html).toContain("&lt;script&gt;Oops&lt;/script&gt;");
+		const preview = renderToString(
+			createElement(LandingSections, { content, sections: [], preview: true }),
+		);
+		expect(preview).toContain("<fieldset disabled");
+		expect(preview).not.toContain("<form");
+	});
 	it("are the page's, in its order, checked against the schemas as built, the rest skipped and said once", () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const content = page([

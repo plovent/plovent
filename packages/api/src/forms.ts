@@ -60,6 +60,7 @@ import {
 } from "@plovent/destinations";
 import type { SecretBox } from "@plovent/secrets";
 import { ApiError, invalid, json, notConfigured, notFound } from "./errors.ts";
+import { MAX_SUCCESS_MESSAGE } from "@plovent/schema/forms";
 import { layoutFrom, layoutNames } from "./formlayout.ts";
 import {
 	type FormAddress,
@@ -187,6 +188,7 @@ export function formJson(
 		retention_days: form.retention_days,
 		spam_retention_days: form.spam_retention_days,
 		redirect: form.redirect,
+		success_message: form.success_message ?? null,
 		fields: form.fields,
 		// One made before layouts has none.
 		layout: form.layout ?? null,
@@ -207,6 +209,7 @@ const FORM_KEYS = new Set([
 	"retention_days",
 	"spam_retention_days",
 	"redirect",
+	"success_message",
 	"fields",
 	"layout",
 	"unredacted_fields",
@@ -289,6 +292,17 @@ export function formFrom(
 	const redirect = body.redirect === undefined ? (current?.redirect ?? null) : body.redirect;
 	if (redirect !== null && (typeof redirect !== "string" || !sitePath(redirect)))
 		throw invalid("invalid_value", "a path on the site, such as `/thanks`, or null", "redirect");
+	const successMessage =
+		body.success_message === undefined ? (current?.success_message ?? null) : body.success_message;
+	if (
+		successMessage !== null &&
+		(typeof successMessage !== "string" || successMessage.trim().length > MAX_SUCCESS_MESSAGE)
+	)
+		throw invalid(
+			"invalid_value",
+			`text up to ${MAX_SUCCESS_MESSAGE} characters, or null`,
+			"success_message",
+		);
 	const layout =
 		body.layout === undefined
 			? (current?.layout ?? null)
@@ -327,6 +341,7 @@ export function formFrom(
 				? (current?.spam_retention_days ?? DEFAULT_SPAM_RETENTION_DAYS)
 				: days(body.spam_retention_days, "spam_retention_days"),
 		redirect,
+		success_message: successMessage?.trim() || null,
 		fields,
 		layout,
 		unredacted_fields:

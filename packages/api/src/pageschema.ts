@@ -28,11 +28,11 @@ const VERSION = v.pipe(v.number(), v.integer(), v.minValue(1));
 export const PageSectionInput = v.strictObject({
 	slot: describe(
 		v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
-		"A section slot's key: one the deployed catalogue says the landing route renders",
+		"A section slot from the landing route's catalogue, or `$form` for a saved form",
 	),
 	props: describe(
 		Json,
-		"Its props, whole: its slot's schema checks them, its locked props never set",
+		'Props checked against the slot schema. For `$form`, send only `{ "form": "form-id" }`.',
 	),
 });
 

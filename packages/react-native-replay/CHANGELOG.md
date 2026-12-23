@@ -1,5 +1,9 @@
 # @plovent/react-native-replay
 
+## 0.3.1
+
+- Part of the coordinated site package release.
+
 ## 0.3.0
 
 - **Trigger groups.** A project whose recording settings use trigger groups (remote config's

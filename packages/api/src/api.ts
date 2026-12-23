@@ -1575,6 +1575,7 @@ function pagesAsked(a: Asked, request: Request = a.request): pagesApi.PagesAsked
 	const hosts = () => siteHosts(a);
 	return {
 		store: flagsOf(a),
+		forms: a.options.forms?.store(projectOf(a.env)),
 		project: projectOf(a.env),
 		caller: a.caller,
 		via: a.options.via,

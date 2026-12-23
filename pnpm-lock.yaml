@@ -532,6 +532,9 @@ importers:
       '@phosphor-icons/react':
         specifier: 'catalog:'
         version: 2.1.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@plovent/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@plovent/ui':
         specifier: workspace:*
         version: link:../../packages/ui
