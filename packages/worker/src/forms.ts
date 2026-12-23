@@ -317,13 +317,8 @@ function resultPage(
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="light dark">
 <title>${title}</title>
-<style>
-body { margin: 18vh auto; padding: 0 1.5rem; max-width: 32rem; font: 1rem/1.5 system-ui, sans-serif }
-h1 { font-size: 1.75rem; line-height: 1.2; letter-spacing: -.025em }
-a { color: inherit; text-underline-offset: .2em }
-</style>
-<main>
-<h1>${title}</h1>
+<main style="margin:18vh auto;padding:0 1.5rem;max-width:32rem;font:1rem/1.5 system-ui,sans-serif">
+<h1 style="font-size:1.75rem;line-height:1.2;letter-spacing:-.025em">${title}</h1>
 ${status === 200 ? "" : `<p>${escape(message)}</p>`}
 <a href="${escape(back)}">Go back</a>
 </main>
