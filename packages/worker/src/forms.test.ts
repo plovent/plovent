@@ -127,6 +127,43 @@ function options(
 }
 
 describe("a form posted without script", () => {
+	it("shows a confirmation for a built form without repeating the submission on refresh", async () => {
+		const d = deployment((body) => accepted(body, { confirmation: true }));
+		const request = post("/_p/f/contact", "name=Ada");
+		const response = await handle(request, page, options(d));
+		expect(response.status).toBe(303);
+		const url = new URL(response.headers.get("location") ?? "", request.url);
+		expect(url.href).toBe("https://shop.example.com/_p/f/contact/sent");
+		const sent = await handle(new Request(url, { headers: request.headers }), page, options(d));
+		expect(sent.status).toBe(200);
+		expect(sent.headers.get("cache-control")).toBe("no-store");
+		const html = await sent.text();
+		expect(html).toContain("Thanks, we got it");
+		expect(html).toContain('href="/contact?from=nav"');
+		expect(html).not.toContain("Ada");
+		const refreshed = await handle(new Request(url), page, options(d));
+		expect(await refreshed.text()).toContain("Thanks, we got it");
+		expect(d.intakes()).toHaveLength(1);
+	});
+
+	it("prefers a built form's explicit destinations and keeps JSON replies unchanged", async () => {
+		const d = deployment((body) => accepted(body, { confirmation: true, redirect: "/done" }));
+		const submit = (fields: string) => handle(post("/_p/f/contact", fields), page, options(d));
+		expect((await submit("name=Ada")).headers.get("location")).toBe("/done");
+		expect((await submit("_next=/custom")).headers.get("location")).toBe("/custom");
+		const reply = await handle(post("/_p/f/contact", "{}", json), page, options(d));
+		expect(await reply.json()).toEqual({ ok: true, id: expect.any(String) });
+	});
+
+	it("does not confirm a built form when the Turnstile check failed", async () => {
+		const d = deployment((body) =>
+			accepted(body, { confirmation: true, status: "spam", spam: "turnstile", record: false }),
+		);
+		const response = await handle(post("/_p/f/contact", "name=Ada"), page, options(d));
+		expect(response.status).toBe(403);
+		expect(await response.text()).toContain("The check did not pass");
+	});
+
 	it("is handed over as the site's own word, and the visitor sent on to its _next", async () => {
 		const d = deployment();
 		const response = await handle(

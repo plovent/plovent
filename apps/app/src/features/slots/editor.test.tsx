@@ -166,6 +166,9 @@ describe("the props editor", () => {
 		unmount = app.unmount;
 		await until(() => iframe() !== null && text().includes("Headline"));
 		const frame = iframe() as HTMLIFrameElement;
+		const columns = frame.closest(".grid-cols-editor");
+		expect(columns?.children).toHaveLength(2);
+		expect(columns?.querySelector(":scope > .col-span-full")).toBeNull();
 		expect(frame.getAttribute("src")).toBe(`${SITE}/?__plovent_preview=pe1.session1`);
 		// Never navigating the app away, nor opening it as its own origin's.
 		expect(frame.getAttribute("sandbox")).toBe(

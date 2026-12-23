@@ -78,7 +78,7 @@ const FormFields = {
 	redirect: v.optional(
 		describe(
 			v.nullable(v.string()),
-			"Where a submission without script is sent after, a path on the site such as `/thanks`; null for the page it came from",
+			"A path on the site such as `/thanks`. With no path, a form with a layout shows a confirmation and a hand-written form returns to its page.",
 		),
 	),
 	fields: v.optional(

@@ -845,8 +845,11 @@ kept in your account ([API.md §5.65][api]). Make the form at the deployment
   (`TURNSTILE_SECRET_KEY`, or `forms: { turnstileSecret }`): siteverify
   with the visitor's address and an idempotency key, its hostname held to
   the site's. The same token sent again is the same submission.
-- Without script, the visitor is sent on (303) to `_next`, a path on the
-  site. A `fetch` with `Accept: application/json` gets `{ok, id}`, or
+- Without script, the visitor is sent on (303) to `_next` or the form's
+  `redirect`, both paths on the site. With neither set, a form built in
+  the editor shows “Thanks, we got it” and a link back. A hand-written
+  form without a layout returns the visitor to the original page.
+  A `fetch` with `Accept: application/json` gets `{ok, id}`, or
   `{ok: false, error}`: `turnstile_failed`, `rate_limited`, `unknown_form`.
 - Agents post to `/_p/f/<form>/agent`, with no Turnstile and a tighter rate.
 - It goes to the deployment as first-party capture does, through `binding`

@@ -171,7 +171,11 @@ function Settings({
 						<FieldWidth>
 							<Input
 								label="Page shown after sending"
-								description="Left blank, people go back to the page they came from."
+								description={
+									draft.blocks.length
+										? "Leave blank to show “Thanks, we got it” after sending."
+										: "Leave blank to return people to the page they came from."
+								}
 								placeholder="/thanks"
 								size="sm"
 								value={draft.redirect}

@@ -6,7 +6,8 @@
  *
  * - **Without script**: the form posts, and the visitor is sent on (303) to
  *   its `_next` field's path on the site, else the form's `redirect`, else the
- *   page it came from. **With it**: a `fetch` asking for JSON (`Accept:
+ *   confirmation page for a built form or the original page for a hand-written
+ *   form. **With it**: a `fetch` asking for JSON (`Accept:
  *   application/json`, or a JSON body) is answered `{ok, id}`, and the page
  *   says what it likes.
  * - **Honeypot**: `_gotcha`, a field a person never sees (Formspree's and
@@ -89,17 +90,21 @@ export interface FormIo {
 	waitUntil(task: Promise<unknown>): void;
 }
 
-/** The form a request posts, and whether by the agents' path; undefined for any other request. */
-export function formAsked(
-	request: Request,
-	base: string,
-): { form: string; agent: boolean } | undefined {
+interface FormRoute {
+	form: string;
+	agent: boolean;
+	sent: boolean;
+}
+
+/** A form's submission, agent or confirmation path. */
+export function formAsked(request: Request, base: string): FormRoute | undefined {
 	const { pathname } = new URL(request.url);
 	const prefix = `${base}${FORMS_PATH}/`;
 	if (!pathname.startsWith(prefix)) return undefined;
 	const [form = "", rest, ...more] = pathname.slice(prefix.length).split("/");
-	if (more.length > 0 || (rest !== undefined && rest !== "agent")) return undefined;
-	return { form, agent: rest === "agent" };
+	if (more.length > 0 || (rest !== undefined && rest !== "agent" && rest !== "sent"))
+		return undefined;
+	return { form, agent: rest === "agent", sent: rest === "sent" };
 }
 
 /** Whether the sender asked for JSON: a page's `fetch`, not a form's navigation. */
@@ -271,12 +276,17 @@ function asLocation(path: string): string | undefined {
 	return `${url.pathname}${url.search}${url.hash}`;
 }
 
-/** Where a submission without script goes after: `_next`, the form's own, the page it came from, the home page. */
-function nextOf(request: Request, next: string | undefined, redirect: string | null): string {
+/** An explicit destination, with the page's choice taking precedence. */
+function nextOf(next: string | undefined, redirect: string | null): string | undefined {
 	for (const path of [next, redirect]) {
 		const location = path && sitePath(path) ? asLocation(path) : undefined;
 		if (location) return location;
 	}
+	return undefined;
+}
+
+/** The page the form came from, falling back to the site's home page. */
+function backTo(request: Request): string {
 	const referer = request.headers.get("referer");
 	if (referer && URL.canParse(referer)) {
 		const page = new URL(referer);
@@ -289,8 +299,8 @@ function nextOf(request: Request, next: string | undefined, redirect: string | n
 	return "/";
 }
 
-/** A page for a form posted without script that was refused: what happened, and the way back. */
-function refusedPage(
+/** The result of a form posted without script, with a way back to the site. */
+function resultPage(
 	status: number,
 	message: string,
 	back: string,
@@ -298,8 +308,26 @@ function refusedPage(
 ) {
 	const escape = (text: string) =>
 		text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+	const title = status === 200 ? escape(message) : "Not sent";
 	return new Response(
-		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Not sent</title><p>${escape(message)}</p><p><a href="${escape(back)}">Go back</a></p>`,
+		`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>${title}</title>
+<style>
+body { margin: 18vh auto; padding: 0 1.5rem; max-width: 32rem; font: 1rem/1.5 system-ui, sans-serif }
+h1 { font-size: 1.75rem; line-height: 1.2; letter-spacing: -.025em }
+a { color: inherit; text-underline-offset: .2em }
+</style>
+<main>
+<h1>${title}</h1>
+${status === 200 ? "" : `<p>${escape(message)}</p>`}
+<a href="${escape(back)}">Go back</a>
+</main>
+</html>`,
 		{
 			status,
 			headers: {
@@ -334,7 +362,7 @@ function refusal(
 			{ ok: false, error: code, detail: message },
 			{ status, headers: { "cache-control": "no-store", ...headers } },
 		);
-	return refusedPage(status, message, nextOf(request, undefined, null), headers);
+	return resultPage(status, message, backTo(request), headers);
 }
 
 /** Of the visitor's flags as decided here, each an experiment split them in, at its variant's key. */
@@ -356,16 +384,16 @@ export function variantKeysOf(flags: Record<string, unknown>): Record<string, st
  */
 export async function submitForm(
 	request: Request,
-	asked: { form: string; agent: boolean },
+	asked: FormRoute,
 	options: { projectToken: string; forms?: FormsOptions | undefined },
 	io: FormIo,
 	at: number = Date.now(),
 ): Promise<Response> {
 	const json = wantsJson(request);
-	if (request.method !== "POST") {
-		return new Response(null, { status: 405, headers: { allow: "POST" } });
-	}
+	const allow = asked.sent ? "GET" : "POST";
+	if (request.method !== allow) return new Response(null, { status: 405, headers: { allow } });
 	if (!FORM_ID.test(asked.form)) return refusal(request, json, 404, "unknown_form");
+	if (asked.sent) return resultPage(200, "Thanks, we got it", backTo(request));
 	const host = new URL(request.url).host;
 	// A form of another site's posting here is none of this site's: by its `Origin`, and where
 	// that says nothing, by what the browser says of the page, which no page can change. A page
@@ -452,6 +480,7 @@ export async function submitForm(
 		id: string;
 		spam?: string;
 		record: boolean;
+		confirmation?: boolean;
 		redirect: string | null;
 		form_name: string;
 		fields: string[];
@@ -481,17 +510,24 @@ export async function submitForm(
 		);
 	}
 	const turnstileRefused = answer.status === "spam" && answer.spam === "turnstile";
+	// A failed check can be retried. Other spam is answered as sent.
+	if (turnstileRefused && (json || answer.confirmation)) {
+		const detail = "The check did not pass. Please try again.";
+		if (!json) return resultPage(403, detail, backTo(request));
+		return Response.json(
+			{ ok: false, error: "turnstile_failed", detail },
+			{ status: 403, headers: { "cache-control": "no-store" } },
+		);
+	}
 	if (json) {
-		// A token refused is said, for the page to reset its widget; other spam is answered as sent.
-		if (turnstileRefused)
-			return Response.json(
-				{ ok: false, error: "turnstile_failed", detail: "The check did not pass: try again." },
-				{ status: 403, headers: { "cache-control": "no-store" } },
-			);
 		return Response.json({ ok: true, id: answer.id }, { headers: { "cache-control": "no-store" } });
 	}
+	// A fresh GET lets the visitor reload the confirmation without posting twice.
+	const location =
+		nextOf(next, answer.redirect) ??
+		(answer.confirmation ? `./${asked.form}/sent` : backTo(request));
 	return new Response(null, {
 		status: 303,
-		headers: { location: nextOf(request, next, answer.redirect), "cache-control": "no-store" },
+		headers: { location, "cache-control": "no-store" },
 	});
 }

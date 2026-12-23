@@ -204,6 +204,7 @@ describe("a form's definition (§5.65)", () => {
 		const made = await p.call("POST", "/v0/forms", { ...CONTACT, layout });
 		expect(made.status, made.text).toBe(201);
 		expect(made.body.fields).toEqual(["email", "size"]);
+		expect((await p.submit({ size: "Small" })).body.confirmation).toBe(true);
 		expect(made.body.layout).toEqual({
 			blocks: [
 				{ type: "heading", text: "Say hello" },
@@ -313,6 +314,7 @@ describe("a submission taken (§5.65)", () => {
 			status: "accepted",
 			record: true,
 			form_name: "Contact",
+			confirmation: false,
 			fields: ["name", "email", "message"],
 			redirect: null,
 		});

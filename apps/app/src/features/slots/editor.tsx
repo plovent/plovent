@@ -125,7 +125,7 @@ export function SlotEditor() {
 				description="Pick a slot on the page, change its props, and save a draft. Nothing changes for visitors until a person approves it."
 			/>
 			<EditorColumns>
-				<Card title="Page" wide>
+				<Card title="Page">
 					<Stack gap="s">
 						<Row gap="xs" flexWrap alignItems="end">
 							<Grow>
@@ -183,7 +183,7 @@ export function SlotEditor() {
 						</Text>
 					</Stack>
 				</Card>
-				<Card title={search.slot ? `Slot ${search.slot}` : "Slots"} wide>
+				<Card title={search.slot ? `Slot ${search.slot}` : "Slots"}>
 					<Stack gap="m">
 						{frameSlots && frameSlots.length > 0 && (
 							<Row gap="xs" flexWrap>

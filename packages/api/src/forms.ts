@@ -442,6 +442,8 @@ export interface FormAnswer {
 	spam?: SpamVerdict;
 	/** Whether the Worker records `form_submitted`: a person's submission, not spam. */
 	record: boolean;
+	/** Show the built-in confirmation when no destination is set. */
+	confirmation: boolean;
 	redirect: string | null;
 	form_name: string;
 	fields: string[];
@@ -848,6 +850,7 @@ export async function takeSubmission(
 			id: wire.id,
 			...(spam ? { spam } : {}),
 			record: taken.status === "taken" && !spam && !wire.agent,
+			confirmation: Boolean(form.layout) && !wire.agent,
 			redirect: form.redirect,
 			form_name: form.name,
 			fields: submission.fields,

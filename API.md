@@ -17760,8 +17760,13 @@ against Cloudflare's Turnstile server-side validation page on 2026-11-18.
 
 Without script the Worker answers 303 to `_next` (a path on the site,
 never another site: one a browser would read as another host, such as
-`/.//other.example`, is passed over), else the form's `redirect`, else the
-page it came from, each held to the same. A page's `fetch` with `Accept: application/json` (or a JSON body) is
+`/.//other.example`, is passed over), then to the form's `redirect` if set.
+With neither path, a form built in the editor (`layout` present) sends the
+visitor to `/_p/f/<form>/sent` for “Thanks, we got it” and a link back.
+Refreshing that page doesn't send the form again. A failed Turnstile check
+shows an error instead (403). A form without a layout returns the visitor
+to the page it came from. All destinations stay on the site.
+A page's `fetch` with `Accept: application/json` (or a JSON body) is
 answered `{"ok": true, "id"}`, or `{"ok": false, "error"}` with the status:
 `turnstile_failed` (403, for the page to reset its widget), `rate_limited`
 (429, with `Retry-After`), `unknown_form` (404), `too_large` (413). URL-encoded,

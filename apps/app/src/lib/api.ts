@@ -1684,7 +1684,7 @@ export interface FormSummary {
 	turnstile: "auto" | "required" | "off";
 	agents: "any" | "signed" | "off";
 	retention_days: number;
-	/** The page shown after sending; null for the one it came from. */
+	/** With no redirect, a built form shows a confirmation and a hand-written one returns to its page. */
 	redirect: string | null;
 	/** The fields kept; null for every one. */
 	fields: string[] | null;
