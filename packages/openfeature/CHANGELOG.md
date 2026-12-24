@@ -1,5 +1,9 @@
 # @plovent/openfeature
 
+## 0.1.3
+
+- Report the installed SDK version in capture request headers.
+
 ## 0.1.2
 
 - Part of the coordinated site package release.

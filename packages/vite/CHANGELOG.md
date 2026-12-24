@@ -1,5 +1,9 @@
 # @plovent/vite
 
+## 0.4.1
+
+- Pass the signed preview state through the bundled landing page examples.
+
 ## 0.4.0
 
 - LandingSections renders forms saved in Pages. Pass preview to disable embedded submissions on signed previews.
