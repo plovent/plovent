@@ -28,6 +28,7 @@ const loadPage = createServerFn({ method: "GET" })
 			// JSON the deployment checked against its hash: what a server function hands the page.
 			content: page.content as LandingContent,
 			indexable: page.indexable,
+			preview: page.preview,
 			origin: new URL(request.url).origin,
 		};
 	});
