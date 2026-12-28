@@ -18,6 +18,7 @@ import {
 	hostProblem,
 	inputOf,
 	landingOf,
+	missingBatches,
 	pathProblem,
 	problemsOf,
 	sendable,
@@ -150,6 +151,20 @@ describe("what the list asks", () => {
 		);
 	});
 
+	it("batches the missing keys within both the filter and request size limits", () => {
+		const links = Array.from({ length: 1002 }, (_, i) => ({ key: String(i).padStart(64, "a") }));
+		const batches = missingBatches(links, new Map([[String(0).padStart(64, "a"), 0]]));
+		expect(batches.map((keys) => keys.length)).toEqual([500, 500, 1]);
+		expect(batches.flat()).toEqual(links.slice(1).map((link) => link.key));
+		for (const keys of batches) {
+			const question = clicksQuestion("-7d", keys);
+			expect(JSON.stringify(question).length).toBeLessThan(65536);
+			const group = question.filters?.[0];
+			if (!group || !("any" in group)) throw new Error("Expected a link key filter");
+			expect(group.any).toHaveLength(Math.ceil(keys.length / 100));
+			expect(group.any.flatMap((filter) => ("value" in filter ? filter.value : []))).toEqual(keys);
+		}
+	});
 	it("is each link's credit under the model the project's answer is ordered by", () => {
 		expect(creditQuestion("purchase", "-7d")).toEqual({
 			kind: "attribution",

@@ -233,6 +233,34 @@ describe.skipIf(!hasDuckDb())("attribution, asked through the API", () => {
 		expect(got.rows.find((row) => row.breakdown_value === null)?.last_touch.conversions).toBe(3);
 	});
 
+	it("selects link rows after sharing credit and keeps totals even without a match", async () => {
+		const { ask, call } = await project(undefined, [
+			visit("p4", "2026-02-16 10:00:00", { $current_url: "https://shop.example.com/?plv_l=alpha" }),
+			visit("p4", "2026-02-18 10:00:00", { $current_url: "https://shop.example.com/?plv_l=beta" }),
+			bought("p4", "2026-02-19 10:00:00", 30),
+		]);
+		const question = { breakdown: "link", exclude_unattributed: true };
+		const all = await ask(question);
+		expect(all.rows[0]?.breakdown_value).toBe("beta");
+		const only = await ask({ ...question, link_keys: ["alpha"], limit: 1 });
+		expect(only.rows).toEqual([all.rows[1]]);
+		expect(only.rows[0]?.linear.conversions).toBe(0.5);
+		expect(only.has_more).toBe(false);
+		for (const missing of [{ link_keys: ["none"] }, { link_keys: ["alpha"], offset: 1 }]) {
+			const empty = await ask({ ...question, ...missing });
+			expect(empty.rows).toEqual([]);
+			expect(empty.totals).toEqual(all.totals);
+		}
+		expect(
+			(
+				await call("POST", "/v0/query", {
+					kind: "attribution",
+					conversion_goal: { event: "purchase" },
+					link_keys: ["alpha"],
+				})
+			).status,
+		).toBe(400);
+	});
 	it("reads the project's lookback and model where the question says nothing", async () => {
 		const { ask, call } = await project({ attribution: { window_days: 30 } });
 		expect((await call("GET", "/v0/project/settings")).body.attribution).toEqual({

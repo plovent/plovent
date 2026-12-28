@@ -54,6 +54,7 @@ function api(
 		page?: number;
 		/** A clicks answer as full as the question allows, without `summer`. */
 		clicksFull?: boolean;
+		creditFull?: boolean;
 		change?: (sent: Sent) => Response | undefined;
 	} = {},
 ) {
@@ -96,7 +97,12 @@ function api(
 			return Response.json(settings);
 		}
 		if (sent.method === "POST" && sent.path === "/query") {
-			const asked = sent.body as { kind: string; interval?: string };
+			const asked = sent.body as {
+				kind: string;
+				interval?: string;
+				filters?: unknown;
+				link_keys?: string[];
+			};
 			if (asked.kind === "trend" && asked.interval === "day") {
 				// One link's clicks each day of the week, and the week before's.
 				const days = (start: number) =>
@@ -118,6 +124,14 @@ function api(
 				});
 			}
 			if (asked.kind === "trend" && start.clicksFull) {
+				if (asked.filters)
+					return Response.json({
+						kind: "trend",
+						results: {
+							series: [{ label: "$link_click", breakdown: ["summer"], data: [], total: 3 }],
+						},
+						meta: {},
+					});
 				const series = Array.from({ length: 1000 }, (_, i) => ({
 					label: "$link_click",
 					breakdown: [i === 0 ? "spring" : `other${i}`],
@@ -141,7 +155,10 @@ function api(
 					kind: "attribution",
 					results: {
 						order_by: { model: "last_touch", field: "conversions" },
-						rows: [{ breakdown_value: "spring", last_touch: credit(7.5), linear: credit(2.25) }],
+						has_more: !!start.creditFull && !asked.link_keys,
+						rows: asked.link_keys
+							? [{ breakdown_value: "summer", last_touch: credit(1), linear: credit(0.5) }]
+							: [{ breakdown_value: "spring", last_touch: credit(7.5), linear: credit(2.25) }],
 					},
 					meta: {},
 				});
@@ -476,15 +493,57 @@ test("reads past the newest page of links by its cursor", async () => {
 	expect(() => button("Show older links")).toThrow();
 });
 
-test("says a link's clicks are unknown where the answer was as full as the question allows", async () => {
-	const app = await renderApp("/links", api({ clicksFull: true }), HAS);
+test("fills missing click and credit rows without recounting the top links", async () => {
+	const app = await renderApp(
+		"/links?goal=%22purchase%22",
+		api({
+			clicksFull: true,
+			creditFull: true,
+			links: [link("spring"), link("summer"), link("quiet")],
+		}),
+		HAS,
+	);
 	unmount = app.unmount;
-	await until(() => rows(app.host)[0]?.[3] === "1,000");
-	// Not among the most clicked 1,000: left out, so not said to be none.
-	expect(rows(app.host)[1]?.[3]).toBe("–");
-	expect(app.host.querySelector('[title="Not among the 1,000 most clicked links"]')).not.toBeNull();
+	await until(() => rows(app.host)[1]?.[4] === "1" && rows(app.host)[1]?.[3] === "3");
+	expect(rows(app.host).map((row) => row.slice(3, 5))).toEqual([
+		["1,000", "7.5"],
+		["3", "1"],
+		["0", "0"],
+	]);
+	const queries = app.sent.filter((one) => one.path === "/query").map((one) => one.body);
+	expect(queries.filter((body) => (body as { interval?: string }).interval !== "day")).toHaveLength(
+		4,
+	);
+	expect(queries).toContainEqual(expect.objectContaining({ link_keys: ["summer", "quiet"] }));
+	expect(queries).toContainEqual(
+		expect.objectContaining({
+			filters: [
+				{
+					any: [{ type: "event", key: "$link_key", operator: "exact", value: ["summer", "quiet"] }],
+				},
+			],
+		}),
+	);
 });
 
+test("keeps known counts when the follow-up question fails and never shows a false zero", async () => {
+	const base = api({ clicksFull: true });
+	const app = await renderApp(
+		"/links",
+		(sent) => {
+			if (sent.path === "/query" && (sent.body as { filters?: unknown }).filters)
+				return Response.json(
+					{ error: { code: "unavailable", message: "Unavailable" } },
+					{ status: 400 },
+				);
+			return base(sent);
+		},
+		HAS,
+	);
+	unmount = app.unmount;
+	await until(() => !!app.host.querySelector('[title="Could not load clicks"]'));
+	expect(rows(app.host).map((row) => row[3])).toEqual(["1,000", "–"]);
+});
 test("reads credit under another model from the same answer, the model kept in the URL", async () => {
 	const app = await renderApp(
 		`/links?${new URLSearchParams({ goal: JSON.stringify("purchase") })}`,

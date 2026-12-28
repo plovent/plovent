@@ -166,6 +166,8 @@ export interface AttributionQuery {
 	filters?: FilterNode;
 	person_properties?: "at_event" | "current";
 	breakdown: AttributionBreakdown;
+	/** Limit the displayed rows, never the touches sharing each conversion. */
+	link_keys?: readonly string[];
 	/** Whole days, `LOOKBACK_DAYS.min` to `LOOKBACK_DAYS.max`. */
 	lookback_days: number;
 	/** Every conversion, or each person's earliest in the window alone. */
@@ -501,14 +503,19 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
     FROM acredit
     GROUP BY dim
 )`);
+	// Put requested links first *after* assigning credit and computing global totals.
+	// If none match, still carry one row for totals with rank zero, outside every page.
+	const selection = query.link_keys?.length
+		? `, CASE WHEN dim IN (${query.link_keys.map((key) => literal(key)).join(", ")}) THEN 1 ELSE 0 END AS wanted`
+		: "";
 	ctes.push(`ag2 AS (
     SELECT *, sum(attributed_here) OVER () AS attributed, sum(attributed_value_here) OVER () AS attributed_value,
-        CASE WHEN dim = '' THEN 1 ELSE 0 END AS blank
+        CASE WHEN dim = '' THEN 1 ELSE 0 END AS blank${selection}
     FROM ag
 )`);
 	const ordered = `${COLUMN[query.order_by.model]}_${query.order_by.field === "value" ? "v" : "c"}`;
 	ctes.push(
-		`numbered AS (SELECT *, row_number() OVER (ORDER BY ${ordered} DESC, visitors DESC, blank ASC, dim ASC) AS rn FROM ag2)`,
+		`numbered AS (SELECT *, row_number() OVER (ORDER BY ${selection ? "wanted DESC, " : ""}${ordered} DESC, visitors DESC, blank ASC, dim ASC) AS rn FROM ag2)`,
 	);
 
 	const figures = [
@@ -523,10 +530,10 @@ export function attributionQuery(input: AttributionQuery, given: BuildOptions): 
 	const totals = ["conversions", "unlinked", "value", "currencies"];
 	const number = (sql: string, name: string) => `CAST(${sql} AS DOUBLE) AS ${name}`;
 	// The first row always, for what every row says of the whole: a page past the last still has its totals.
-	const sql = `SELECT 'row' AS part, dim, ${number("rn", "rn")}, ${figures.map((name) => number(name, name)).join(", ")},
+	const sql = `SELECT 'row' AS part, dim, ${number(selection ? "rn * wanted" : "rn", "rn")}, ${figures.map((name) => number(name, name)).join(", ")},
     ${totals.map((name) => number("NULL", name)).join(", ")}
 FROM numbered
-WHERE rn = 1 OR (rn > ${offset} AND rn <= ${offset + limit + 1})
+WHERE rn = 1 OR (${selection ? "wanted = 1 AND " : ""}rn > ${offset} AND rn <= ${offset + limit + 1})
 UNION ALL
 SELECT 'total' AS part, CAST(NULL AS VARCHAR) AS dim, ${number("0", "rn")}, ${figures.map((name) => number("NULL", name)).join(", ")},
     ${number("coalesce(sum(w), 0)", "conversions")}, ${number("coalesce(sum(CASE WHEN pk IS NULL THEN w ELSE 0 END), 0)", "unlinked")},

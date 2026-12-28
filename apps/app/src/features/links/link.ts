@@ -141,13 +141,27 @@ export function landingOf(draft: Draft): string | null {
 }
 
 /** The question whose answer is each link's clicks over the range: one number a key. */
-export const clicksQuestion = (from: string): Question<"trend"> => ({
+export const clicksQuestion = (from: string, keys?: string[]): Question<"trend"> => ({
 	kind: "trend",
 	window: { from },
 	interval: "total",
 	series: [{ event: "$link_click", math: "total" }],
 	breakdowns: [{ type: "event", property: "$link_key" }],
 	breakdown_limit: COUNTED_AT_MOST,
+	...(keys
+		? {
+				filters: [
+					{
+						any: Array.from({ length: Math.ceil(keys.length / 100) }, (_, i) => ({
+							type: "event" as const,
+							key: "$link_key",
+							operator: "exact" as const,
+							value: keys.slice(i * 100, i * 100 + 100),
+						})),
+					},
+				],
+			}
+		: {}),
 });
 
 /**
@@ -156,6 +170,17 @@ export const clicksQuestion = (from: string): Question<"trend"> => ({
  * left out rather than have none.
  */
 export const COUNTED_AT_MOST = 1000;
+
+/** Keep each request under 64 KiB even for 64-character keys. */
+export function missingBatches(
+	links: readonly Pick<LinkObject, "key">[],
+	counts: ReadonlyMap<string, number>,
+) {
+	const keys = links.map((link) => link.key).filter((key) => !counts.has(key));
+	return Array.from({ length: Math.ceil(keys.length / 500) }, (_, i) =>
+		keys.slice(i * 500, i * 500 + 500),
+	);
+}
 
 /** The question whose answer is one link's clicks in each period of the range, and of the range before. */
 export const linkClicksQuestion = (
@@ -182,11 +207,16 @@ export function clicksByKey(answer: AnswerTo<Question<"trend">>): Map<string, nu
 }
 
 /** The question whose answer is each link's credited conversions of a goal, under the project's own model. */
-export const creditQuestion = (goal: string, from: string): Question<"attribution"> => ({
+export const creditQuestion = (
+	goal: string,
+	from: string,
+	keys?: string[],
+): Question<"attribution"> => ({
 	kind: "attribution",
 	window: { from },
 	conversion_goal: { event: goal },
 	breakdown: "link",
+	...(keys ? { link_keys: keys } : {}),
 	exclude_unattributed: true,
 	limit: COUNTED_AT_MOST,
 });

@@ -1548,6 +1548,14 @@ const AttributionModel = v.picklist(ATTRIBUTION_MODELS);
 export const Attribution = v.strictObject({
 	kind: v.literal("attribution"),
 	...common,
+	link_keys: v.optional(
+		v.pipe(
+			list(v.pipe(v.string(), v.regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)), 1, 500),
+			v.description(
+				"For a link breakdown, return only these rows after allocating credit across all visits. Totals still cover the whole question.",
+			),
+		),
+	),
 	conversion_goal: ConversionGoal,
 	breakdown: v.optional(
 		v.pipe(

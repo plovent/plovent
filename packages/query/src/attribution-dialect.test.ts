@@ -75,7 +75,10 @@ const mail = {
 
 const EVENTS: Made[] = [
 	// Three touches, then two conversions.
-	...visit("u1", "2020-01-05 09:00:00", "/landing", paid),
+	...visit("u1", "2020-01-05 09:00:00", "/landing", {
+		...paid,
+		$current_url: "https://shop.test/landing?plv_l=spring",
+	}),
 	...visit("u1", "2020-01-08 09:00:00", "/blog", mail),
 	...visit("u1", "2020-01-09 09:00:00", "/"),
 	buy("u1", "2020-01-10 09:00:00", 100),
@@ -124,6 +127,14 @@ function plans(given: BuildOptions): Array<[string, QueryPlan]> {
 			attributionQuery({ ...QUERY, breakdown }, given),
 		]),
 		["each person's first conversion", attributionQuery({ ...QUERY, conversions: "first" }, given)],
+		[
+			"one requested link after attribution",
+			attributionQuery({ ...QUERY, breakdown: "link", link_keys: ["spring"] }, given),
+		],
+		[
+			"a link with no visits",
+			attributionQuery({ ...QUERY, breakdown: "link", link_keys: ["missing"] }, given),
+		],
 		["without direct traffic", attributionQuery({ ...QUERY, exclude_direct: true }, given)],
 		[
 			"without direct traffic, by campaign",

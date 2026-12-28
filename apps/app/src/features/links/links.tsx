@@ -21,6 +21,7 @@ import { PlusIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
 import {
 	useMutation,
+	useQueries,
 	useQuery,
 	useQueryClient,
 	useSuspenseInfiniteQuery,
@@ -55,6 +56,7 @@ import { formatCredit, type Model, MODEL_ORDER, MODELS } from "../attribution/qu
 import { Approval } from "../errors/issue-actions.tsx";
 import { percentChange } from "../search/search.ts";
 import {
+	missingBatches,
 	clicksByKey,
 	clicksQuestion,
 	COUNTED_AT_MOST,
@@ -290,6 +292,41 @@ function LinkTable({
 		enabled: goal !== null && links.length > 0,
 		throwOnError: false,
 	});
+	// Keep the common case at one question per metric. On overflow, ask only
+	// for missing links on loaded pages. A failed batch must never imply zero.
+	const clicks = clicked.data?.results ? clicksByKey(clicked.data) : null;
+	const credit = goal !== null && credited.data ? creditByKey(credited.data, asked) : null;
+	const model = credit ? MODELS[credit.model].label : undefined;
+	const series = clicked.data?.results?.series;
+	const clicksCut =
+		!!series && (series.length >= COUNTED_AT_MOST || series.some((line) => line.other));
+	const creditCut = credited.data?.results?.has_more === true;
+	const clickKeys = clicksCut && clicks ? missingBatches(links, clicks) : [];
+	const creditKeys = creditCut && credit ? missingBatches(links, credit.credit) : [];
+	const extraClicks = useQueries({
+		queries: clickKeys.map((keys) => ({
+			...answer(project.id, clicksQuestion(from, keys)),
+			throwOnError: false,
+		})),
+	});
+	const extraCredit = useQueries({
+		queries: creditKeys.map((keys) => ({
+			...answer(project.id, creditQuestion(goal ?? "", from, keys)),
+			throwOnError: false,
+		})),
+	});
+	extraClicks.forEach(({ data }, i) => {
+		if (!data?.results) return;
+		const counts = clicksByKey(data);
+		for (const key of clickKeys[i] ?? []) clicks?.set(key, counts.get(key) ?? 0);
+	});
+	extraCredit.forEach(({ data }, i) => {
+		if (!data?.results || data.results.has_more) return;
+		const counts = creditByKey(data, credit?.model);
+		for (const key of creditKeys[i] ?? []) credit?.credit.set(key, counts?.credit.get(key) ?? 0);
+	});
+	const loadingClicks = extraClicks.some((batch) => batch.isFetching);
+	const loadingCredit = extraCredit.some((batch) => batch.isFetching);
 	const archive = useMutation({
 		mutationFn: (link: LinkObject) => changeLink(project.id, link.id, { archived: !link.archived }),
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["links", project.id] }),
@@ -320,12 +357,6 @@ function LinkTable({
 				}
 			/>
 		);
-	const clicks = clicked.data ? clicksByKey(clicked.data) : null;
-	const credit = goal !== null && credited.data ? creditByKey(credited.data, asked) : null;
-	const model = credit ? MODELS[credit.model].label : undefined;
-	// A link missing from an answer this full may have been left out: unknown, not none.
-	const clicksCut = clicks !== null && clicks.size >= COUNTED_AT_MOST;
-	const creditCut = credit !== null && credit.credit.size >= COUNTED_AT_MOST;
 	/** A link's buttons: in their own column, or under its name on a phone. */
 	const actions = (link: LinkObject, edit: (link: LinkObject) => void) => (
 		<>
@@ -415,7 +446,7 @@ function LinkTable({
 										answered={clicks !== null}
 										cut={clicksCut}
 										format={formatCount}
-										left="Not among the 1,000 most clicked links"
+										left={loadingClicks ? "Loading clicks" : "Could not load clicks"}
 									/>
 								</Table.Cell>
 								{goal !== null && (
@@ -425,7 +456,7 @@ function LinkTable({
 											answered={credit !== null}
 											cut={creditCut}
 											format={formatCredit}
-											left="Not among the 1,000 most credited links"
+											left={loadingCredit ? "Loading credit" : "Could not load credit"}
 										/>
 									</Table.Cell>
 								)}

@@ -3231,8 +3231,11 @@ async function askAttribution(
 	);
 	const goal = goalOf(question.conversion_goal, setting);
 	if (!goal) throw invalid("required", "`conversion_goal` is required", "conversion_goal");
+	if (question.link_keys && question.breakdown !== "link")
+		throw invalid("invalid_value", "Only a link breakdown takes link_keys.", "link_keys");
 	const kept = answering.settings?.attribution;
 	const query: AttributionQuery = {
+		...(question.link_keys ? { link_keys: question.link_keys } : {}),
 		window,
 		goal,
 		...(setting.filters ? { filters: setting.filters } : {}),
