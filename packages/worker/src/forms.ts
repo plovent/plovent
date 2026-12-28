@@ -355,7 +355,12 @@ function refusal(
 	code: string,
 	headers: Record<string, string> = {},
 ): Response {
-	const message = MESSAGES[status] ?? (MESSAGES[503] as string);
+	const message =
+		code === "form_changed"
+			? "This form has changed. Your answers were not saved. Reload the form and try again."
+			: code === "required_answer" || code === "invalid_answer"
+				? "Check your answers and fill in all required fields before sending."
+				: (MESSAGES[status] ?? (MESSAGES[503] as string));
 	if (json)
 		return Response.json(
 			{ ok: false, error: code, detail: message },
@@ -521,7 +526,7 @@ export async function submitForm(
 			})().catch(() => undefined),
 		);
 	}
-	const turnstileRefused = answer.status === "spam" && answer.spam === "turnstile";
+	const turnstileRefused = answer.spam === "turnstile";
 	// A failed check can be retried. Other spam is answered as sent.
 	if (turnstileRefused && (json || answer.confirmation)) {
 		const detail = "The check did not pass. Please try again.";

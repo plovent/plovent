@@ -353,12 +353,15 @@ export function templateOf(name: (typeof FORM_TEMPLATES)[number]): Partial<Draft
 }
 
 /** The form as HTML to paste on a page of the site: its blocks, the honeypot and the button. */
-export function markupOf(form: Pick<FormSummary, "action" | "fields" | "layout">): string {
+export function markupOf(
+	form: Pick<FormSummary, "action" | "fields" | "layout">,
+	siteKey?: string,
+): string {
 	const layout =
 		form.layout ??
 		layoutOf({
 			blocks: form.fields?.length ? blocksOfFields(form.fields) : EMPTY.blocks,
 			button: "Send",
 		});
-	return formMarkup(layout, form.action);
+	return formMarkup(layout, form.action, siteKey);
 }

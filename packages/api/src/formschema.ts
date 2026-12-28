@@ -90,7 +90,7 @@ const FormFields = {
 	fields: v.optional(
 		describe(
 			v.nullable(v.array(v.string())),
-			`The fields kept, at most ${MAX_FIELDS}; null for any`,
+			`The fields kept, at most ${MAX_FIELDS}. Use null for any. A built form rejects unexpected nonempty answers. A hand-written form drops them.`,
 		),
 	),
 	unredacted_fields: v.optional(

@@ -209,7 +209,9 @@ describe("a form's definition (§5.65)", () => {
 		expect(made.status, made.text).toBe(201);
 		expect(made.body.success_message).toBe("You're on the list.");
 		expect(made.body.fields).toEqual(["email", "size"]);
-		expect((await p.submit({ size: "Small" })).body.confirmation).toBe(true);
+		expect((await p.submit({ email: "ada@example.com", size: "Small" })).body.confirmation).toBe(
+			true,
+		);
 		expect(made.body.layout).toEqual({
 			blocks: [
 				{ type: "heading", text: "Say hello" },
@@ -312,6 +314,57 @@ describe("a form's definition (§5.65)", () => {
 });
 
 describe("a submission taken (§5.65)", () => {
+	it("never confirms discarded answers from an older published layout", async () => {
+		const p = await setup();
+		const layout = (name: string) => ({
+			blocks: [
+				{ type: "email", name, label: "Email" },
+				{ type: "text", name: "name", label: "Name" },
+			],
+		});
+		expect(
+			(await p.call("POST", "/v0/forms", { ...CONTACT, layout: layout("email") })).status,
+		).toBe(201);
+		expect(
+			(await p.call("PATCH", "/v0/forms/contact", { layout: layout("work_email") })).status,
+		).toBe(200);
+		for (const fields of [
+			{ email: "ada@example.com" },
+			{ email: "ada@example.com", name: "Ada" },
+		]) {
+			expect(await p.submit(fields)).toMatchObject({ status: 400, body: { code: "form_changed" } });
+		}
+		expect(p.sql.exec("SELECT * FROM submissions").toArray()).toHaveLength(0);
+		expect((await p.submit({ work_email: "ada@example.com" })).body).toMatchObject({
+			status: "accepted",
+			confirmation: true,
+			fields: ["work_email"],
+		});
+	});
+	it("checks required, typed and choice answers before saving", async () => {
+		const p = await setup();
+		const blocks = [
+			{ type: "email", name: "email", label: "Email", required: true },
+			{ type: "checkboxes", name: "choices", label: "Choices", options: ["A", "B"] },
+			{ type: "date", name: "day", label: "Day" },
+		];
+		expect((await p.call("POST", "/v0/forms", { ...CONTACT, layout: { blocks } })).status).toBe(
+			201,
+		);
+		const email = "ada@example.com";
+		for (const fields of [
+			{},
+			{ email: " " },
+			{ email: "bad" },
+			{ email: [email, email] },
+			{ email, choices: ["A", "C"] },
+			{ email, day: "2025-02-29" },
+		])
+			expect((await p.submit(fields)).status).toBe(400);
+		expect((await p.submit({ email, choices: ["A", "B"], day: "2024-02-29" })).body.status).toBe(
+			"accepted",
+		);
+	});
 	it("is kept sealed, told to the form's destinations with its values, and recorded by the Worker", async () => {
 		const p = await setup();
 		await p.call("POST", "/v0/forms", CONTACT);

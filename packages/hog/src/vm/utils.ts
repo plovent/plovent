@@ -115,6 +115,9 @@ export function setNestedValue(obj: any, chain: any[], value: any): void {
         if (lastKey <= 0) {
             throw new Error(`Hog arrays start from index 1`)
         }
+        if (!Number.isInteger(lastKey) || lastKey > obj.length) {
+            throw new Error(`Index ${lastKey} out of range for array of length ${obj.length}`)
+        }
         obj[lastKey - 1] = value
     } else {
         throw new Error(`Can not set ${chain} on element of type ${typeof obj}`)

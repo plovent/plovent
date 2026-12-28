@@ -32,6 +32,15 @@ const CHANNEL: ErrorChannel = {
 };
 
 describe("the Errors tab's drafts", () => {
+	it("sends a Cursor preference as a boolean and preserves it on unrelated changes", () => {
+		const draft = newDraft("cursor_agent");
+		expect(channelOf(draft).inputs?.auto_create_pr).toBe(true);
+		const channel = { ...CHANNEL, type: "cursor_agent" as const, auto_create_pr: false };
+		expect(changeOf(channel, draftOf(channel))).toEqual({});
+		expect(changeOf(channel, { ...draftOf(channel), autoCreatePR: true })).toEqual({
+			inputs: { auto_create_pr: true },
+		});
+	});
 	it("hears all four by default, a coding agent never a new issue", () => {
 		expect(defaultEvents("slack")).toHaveLength(4);
 		expect(defaultEvents("devin_session")).not.toContain("$error_tracking_issue_created");

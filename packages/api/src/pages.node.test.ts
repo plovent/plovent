@@ -194,8 +194,15 @@ describe("a landing page made without a merge", () => {
 				],
 			},
 		});
+		const submit = () => p.as(MIA, "POST", `/v0/pages/${made.body.id}/submit`, {});
+		const pending = await submit();
+		expect(pending.status, JSON.stringify(pending.body)).toBe(202);
 		await p.call("PATCH", "/v0/forms/waitlist", { layout: { ...layout, button: "Sign up" } });
+		expect(await submit()).toMatchObject({ status: 409, body: { code: "page_form_changed" } });
+		const request = pending.body.request as Json;
+		await p.as(ED, "POST", `/v0/approvals/${String(request.id)}/approve`, {});
 		const saved = await p.as(MIA, "GET", `/v0/pages/${made.body.id}`);
+		expect(saved.body.live).toBeNull();
 		expect(saved.body.version).toMatchObject({
 			content: {
 				sections: [

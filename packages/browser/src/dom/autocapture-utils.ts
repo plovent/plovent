@@ -145,7 +145,7 @@ export function makeSafeText(s: string | null | undefined): string | null {
  * children's, which may be sensitive, and with values that look like card or
  * social security numbers scrubbed.
  */
-export function getSafeText(el: Element): string {
+export function getSafeText(el: Element, separator = ""): string {
 	let elText = "";
 
 	if (
@@ -156,7 +156,8 @@ export function getSafeText(el: Element): string {
 	) {
 		each(el.childNodes, (child) => {
 			if (isTextNode(child) && child.textContent) {
-				elText += makeSafeText(child.textContent) ?? "";
+				const safe = makeSafeText(child.textContent);
+				if (safe) elText += (elText ? separator : "") + safe;
 			}
 		});
 	}
@@ -370,7 +371,8 @@ function controlLabelText(control: Element): ElementWithText {
 	let firstAriaLabel = "";
 	const collect = (node: Element) => {
 		if (isElementNode(node) && shouldCaptureElement(node) && !isSensitiveElement(node)) {
-			text += ` ${getSafeText(node)}`;
+			// Keep control labels readable across icons without changing captured event text.
+			text += ` ${getSafeText(node, " ")}`;
 			firstAriaLabel = firstAriaLabel || node.getAttribute("aria-label") || "";
 			each(node.childNodes, collect);
 		}

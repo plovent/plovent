@@ -499,9 +499,7 @@ describe("TestExecuteHogEvalActivity", () => {
 		vmUserError(source, properties, expected),
 	);
 
-	// Plovent's VM extends an array assigned past its end, where PostHog's Python VM raises "Index
-	// 1 out of range for array of length 0": this passes once `@plovent/hog` refuses it.
-	it.fails("test_hog_eval_vm_user_errors_return_skipped[array-assignment-index]", () =>
+	it("test_hog_eval_vm_user_errors_return_skipped[array-assignment-index]", () =>
 		vmUserError(
 			"let calls := []; calls[1] := 'tool_call'; return true",
 			{},

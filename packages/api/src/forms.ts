@@ -603,6 +603,48 @@ export function contentSpam(values: readonly string[]): boolean {
 	return (text.match(/https?:\/\//giu) ?? []).length > 3;
 }
 
+/** Validate the original answers before using the redacted values. */
+function validateAnswers(form: StoredForm, fields: FormWire["fields"], dropped: string[]) {
+	if (!form.layout) return;
+	// A published page can outlive its layout. Never acknowledge a discarded answer.
+	for (const name of dropped) {
+		const value = fields[name];
+		if (value === undefined || (Array.isArray(value) ? value.some(Boolean) : value !== ""))
+			throw invalid(
+				"form_changed",
+				"The form has changed. Reload it before submitting again.",
+				"fields",
+			);
+	}
+	for (const block of form.layout.blocks) {
+		if (!("name" in block)) continue;
+		const value = Object.hasOwn(fields, block.name) ? fields[block.name] : undefined;
+		const answers = value === undefined ? [] : Array.isArray(value) ? value : [value];
+		const attr = `fields.${block.name}`;
+		if (block.required && !answers.some((answer) => answer.trim()))
+			throw invalid("required_answer", "This question needs an answer.", attr);
+		if (block.type !== "checkboxes" && answers.length > 1)
+			throw invalid("invalid_answer", "Send a single answer.", attr);
+		for (const answer of answers) {
+			if (!answer && !block.required && block.type !== "checkboxes") continue;
+			if (
+				(block.options && !block.options.includes(answer)) ||
+				(block.type === "checkbox" && answer !== "yes") ||
+				(block.type === "email" && !isEmailAddress(answer.trim())) ||
+				(block.type === "url" && !URL.canParse(answer)) ||
+				(block.type === "number" &&
+					(!/^-?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/.test(answer) ||
+						!Number.isFinite(Number(answer)))) ||
+				(block.type === "date" &&
+					(!/^\d{4}-\d{2}-\d{2}$/.test(answer) ||
+						!Number.isFinite(Date.parse(answer)) ||
+						new Date(answer).toISOString().slice(0, 10) !== answer))
+			)
+				throw invalid("invalid_answer", "Check the answer to this question.", attr);
+		}
+	}
+}
+
 /** The values to keep: the form's fields, none of the controls, card numbers and SSNs redacted. */
 function keptFields(
 	form: StoredForm,
@@ -808,6 +850,7 @@ export async function takeSubmission(
 			Array.isArray(value) ? value : [value],
 		);
 		const spam = spamOf(form, wire, texts);
+		if (!spam) validateAnswers(form, wire.fields, dropped);
 		const emails = [
 			...new Set(
 				texts.map((text) => text.trim().toLowerCase()).filter((text) => isEmailAddress(text)),

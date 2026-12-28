@@ -105,7 +105,7 @@ export function formControls(layout: FormLayout, honeypot = true): string {
 		...(honeypot
 			? [
 					"<!-- Hidden from people. Bots fill it in, and are kept as spam. -->",
-					'<input name="_gotcha" tabindex="-1" autocomplete="off" style="display:none">',
+					'<input name="_gotcha" tabindex="-1" autocomplete="off" hidden>',
 				]
 			: []),
 		`<button type="submit">${escape(layout.button)}</button>`,
@@ -114,6 +114,12 @@ export function formControls(layout: FormLayout, honeypot = true): string {
 		.join("\n");
 }
 
-export function formMarkup(layout: FormLayout, action: string): string {
-	return `<form method="post" action="${escape(action)}">\n${formControls(layout)}\n</form>`;
+export function formMarkup(layout: FormLayout, action: string, siteKey?: string): string {
+	const widget = siteKey
+		? `  <div class="cf-turnstile" data-sitekey="${escape(siteKey)}"></div>\n`
+		: "";
+	const loader = siteKey
+		? '\n<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>'
+		: "";
+	return `<form method="post" action="${escape(action)}">\n${widget}${formControls(layout)}\n</form>${loader}`;
 }

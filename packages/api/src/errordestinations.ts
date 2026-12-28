@@ -263,6 +263,12 @@ function channelJson(channel: Channel, statuses: ReadonlyMap<string, { state: nu
 		name: channelName(channel),
 		type: channel.kind,
 		template_id: channel.fns[0]?.template_id ?? null,
+		...(channel.kind === "cursor_agent"
+			? {
+					auto_create_pr:
+						keptInputs(channel.fns[0] as StoredHogFunction).auto_create_pr?.value !== false,
+				}
+			: {}),
 		events: ERROR_EVENTS.filter((event) => heard.has(event)),
 		enabled: channel.fns.every((fn) => fn.enabled),
 		status: healthOf(channel, statuses),
@@ -837,7 +843,11 @@ const STARTS_WORK: ReadonlySet<ErrorChannelKind> = new Set([
  * Never a Claude Code routine's, Devin's or Cursor's, which would start a
  * session: 409.
  */
-export async function testErrorDestination(c: ErrorDestinationsContext, id: string) {
+export async function testErrorDestination(
+	c: ErrorDestinationsContext,
+	id: string,
+	admit: () => Promise<void>,
+) {
 	const { deps, channel } = await channelAt(c, id);
 	if (STARTS_WORK.has(channel.kind)) {
 		throw conflict(
@@ -853,6 +863,7 @@ export async function testErrorDestination(c: ErrorDestinationsContext, id: stri
 		c.now,
 		() => crypto.randomUUID(),
 	);
+	await admit();
 	const outcome = await testInvocation(runnable, globals, {
 		mock: false,
 		fetch: deps.fetch,

@@ -140,6 +140,19 @@ describe("what is sent", () => {
 });
 
 describe("the HTML to paste", () => {
+	it("places the widget inside the form with its public key and loads Turnstile", () => {
+		const html = markupOf(
+			{ action: "/_p/f/signup", fields: ["email"], layout: null },
+			"public_test-key",
+		);
+		const page = new DOMParser().parseFromString(html, "text/html");
+		expect(page.querySelector("form .cf-turnstile")?.getAttribute("data-sitekey")).toBe(
+			"public_test-key",
+		);
+		expect(page.querySelector("script")?.src).toBe(
+			"https://challenges.cloudflare.com/turnstile/v0/api.js",
+		);
+	});
 	it("posts to the form, with each field, the honeypot and nothing a name could break out of", () => {
 		const html = markupOf({
 			action: "/_p/f/contact",

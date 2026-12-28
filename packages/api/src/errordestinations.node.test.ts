@@ -14,6 +14,7 @@ import { MemoryFlagStore } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { type ApiEnv, handleApi } from "./api.ts";
+import { libraryProject } from "./library.fixture.ts";
 import { MemoryTokenStore } from "./tokens.ts";
 
 type Json = Record<string, unknown>;
@@ -33,6 +34,7 @@ const THRESHOLD = "$error_tracking_issue_threshold";
 const SLACK = "https://hooks.slack.com/services/T0/B0/x";
 
 async function project() {
+	const { library } = libraryProject(nodeSql());
 	const flags = new MemoryFlagStore();
 	const tokens = new MemoryTokenStore();
 	const clock = { now: Date.parse("2026-12-15T12:00:00Z") };
@@ -54,6 +56,7 @@ async function project() {
 			ENV,
 			{
 				tokens,
+				library,
 				flags,
 				now: () => clock.now,
 				destinations: { object, box, fetch },
@@ -63,7 +66,11 @@ async function project() {
 		);
 		if (!response) throw new Error(`nothing answered ${method} ${path}`);
 		const text = await response.text();
-		return { status: response.status, body: (text ? JSON.parse(text) : {}) as Json };
+		return {
+			status: response.status,
+			headers: response.headers,
+			body: (text ? JSON.parse(text) : {}) as Json,
+		};
 	};
 	const issue = async (scopes: string[]) => {
 		const made = await call("POST", "/v0/tokens", { label: "an agent", scopes });
@@ -76,7 +83,7 @@ async function project() {
 		);
 	const list = async () =>
 		(await call("GET", "/v0/error_tracking/destinations")).body.destinations as Json[];
-	return { call, issue, kept, list, sent, box };
+	return { call, issue, kept, list, sent, box, clock };
 }
 
 const eventsOf = (fn: StoredHogFunction) => (fn.filters.events ?? []).map((event) => event.id);
@@ -239,6 +246,27 @@ describe("error tracking's channels (§5.22)", () => {
 		expect(p.sent).toEqual([]);
 	});
 
+	it("returns the Cursor PR setting without exposing credentials", async () => {
+		const p = await project();
+		const made = await p.call("POST", "/v0/error_tracking/destinations", {
+			type: "cursor_agent",
+			inputs: {
+				repository: "https://github.com/example/site",
+				api_key: "private-key",
+				auto_create_pr: false,
+			},
+		});
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		expect(made.body.auto_create_pr).toBe(false);
+		expect(JSON.stringify(made.body)).not.toContain("private-key");
+		const updated = await p.call(
+			"PATCH",
+			`/v0/error_tracking/destinations/${made.body.id as string}`,
+			{ inputs: { auto_create_pr: true } },
+		);
+		expect(updated.body.auto_create_pr).toBe(true);
+		expect((await p.list())[0]?.auto_create_pr).toBe(true);
+	});
 	it("tests a channel for real through what was kept, once", async () => {
 		const p = await project();
 		const made = await p.call("POST", "/v0/error_tracking/destinations", {
@@ -255,6 +283,27 @@ describe("error tracking's channels (§5.22)", () => {
 		expect(p.sent[0]?.body).toContain("[TEST]");
 	});
 
+	it("limits real test sends across channels and releases capacity after a minute", async () => {
+		const p = await project();
+		const make = async (path: string) => {
+			const result = await p.call("POST", "/v0/error_tracking/destinations", {
+				type: "webhook",
+				webhook_url: `https://hooks.example/${path}`,
+			});
+			expect(result.status).toBe(201);
+			return result.body.id as string;
+		};
+		const first = await make("first");
+		const second = await make("second");
+		const test = (id: string) => p.call("POST", `/v0/error_tracking/destinations/${id}/test`);
+		for (let n = 0; n < 10; n++) expect((await test(first)).status).toBe(200);
+		const rejected = await test(second);
+		expect(rejected.status).toBe(429);
+		expect(rejected.headers.get("retry-after")).toBe("50");
+		expect(p.sent).toHaveLength(10);
+		p.clock.now += 60000;
+		expect((await test(second)).status).toBe(200);
+	});
 	it("deletes a channel, a function hearing other events too keeping them", async () => {
 		const p = await project();
 		const shared = await p.call("POST", "/v0/hog_functions", {

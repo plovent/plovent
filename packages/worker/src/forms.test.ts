@@ -160,14 +160,17 @@ describe("a form posted without script", () => {
 		expect(await reply.json()).toEqual({ ok: true, id: expect.any(String) });
 	});
 
-	it("does not confirm a built form when the Turnstile check failed", async () => {
-		const d = deployment((body) =>
-			accepted(body, { confirmation: true, status: "spam", spam: "turnstile", record: false }),
-		);
-		const response = await handle(post("/_p/f/contact", "name=Ada"), page, options(d));
-		expect(response.status).toBe(403);
-		expect(await response.text()).toContain("The check did not pass");
-	});
+	it.each(["spam", "duplicate"])(
+		"does not confirm a built form when the Turnstile check failed (%s)",
+		async (status) => {
+			const d = deployment((body) =>
+				accepted(body, { confirmation: true, status, spam: "turnstile", record: false }),
+			);
+			const response = await handle(post("/_p/f/contact", "name=Ada"), page, options(d));
+			expect(response.status).toBe(403);
+			expect(await response.text()).toContain("The check did not pass");
+		},
+	);
 
 	it("is handed over as the site's own word, and the visitor sent on to its _next", async () => {
 		const d = deployment();
@@ -342,6 +345,12 @@ describe("a form posted without script", () => {
 		});
 	});
 
+	it("tells a visitor when a previous layout would lose answers", async () => {
+		const d = deployment(() => Response.json({ code: "form_changed" }, { status: 400 }));
+		const result = await handle(post("/_p/f/contact", "email=ada@example.com"), page, options(d));
+		expect(result.status).toBe(400);
+		expect(await result.text()).toContain("Your answers were not saved");
+	});
 	it("is refused as the deployment refuses it, in a page with its Retry-After", async () => {
 		const d = deployment(() =>
 			Response.json({ code: "rate_limited" }, { status: 429, headers: { "retry-after": "120" } }),

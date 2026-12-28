@@ -42,6 +42,7 @@ export const ErrorDestination = v.object({
 		"Slack's, Discord's or Teams' incoming webhook, email, a webhook, a coding agent's preset, or `other`: a function made another way, its inputs changed through `/v0/hog_functions`",
 	),
 	template_id: v.nullable(v.string()),
+	auto_create_pr: v.optional(v.boolean()),
 	events: describe(v.array(ErrorEvent), "Which of the four it hears"),
 	enabled: describe(v.boolean(), "Whether every one of its functions is on"),
 	status: describe(

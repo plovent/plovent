@@ -323,6 +323,27 @@ async function snapshotForms(a: PagesAsked, sections: PageSection[]): Promise<Pa
 	);
 }
 
+/** Both submission and approval must still refer to the reviewed form layouts. */
+async function checkPublishedForms(a: PagesAsked, version: PageVersion) {
+	const { content } = version;
+	if (!content.sections.some((section) => section.slot === FORM_SECTION)) return;
+	const sections = await snapshotForms(
+		a,
+		content.sections.map((section) =>
+			section.slot === FORM_SECTION
+				? { slot: FORM_SECTION, props: { form: section.props.form } }
+				: section,
+		),
+	);
+	if (pageHash({ ...content, sections }) !== version.hash)
+		throw new ApiError(409, {
+			type: "invalid_request",
+			code: "page_form_changed",
+			detail:
+				"An embedded form has changed. Save the page again and review the updated form before publishing.",
+		});
+}
+
 /**
  * A page's content checked: its shape and every section against its slot,
  * all before anything is written (400 at the first place, every problem in
@@ -847,6 +868,7 @@ async function askToPublish(
 			detail: `Version ${version.version} of landing page \`${entry.slug}\` is live already.`,
 		});
 	}
+	await checkPublishedForms(a, version);
 	const until = a.now() + PAGE_PREVIEW_DEFAULT_SECONDS * 24 * 1000;
 	const origin = await originFor(a, undefined).catch(() => null);
 	const preview = origin
@@ -958,6 +980,7 @@ export async function publishPage(a: PagesAsked, body: unknown): Promise<Respons
 			detail: `Version ${version.version} of landing page \`${entry.slug}\` failed a check: it is never made live.`,
 		});
 	}
+	await checkPublishedForms(a, version);
 	const published = await storeOf(a.store)({
 		op: "publish",
 		id: entry.id,

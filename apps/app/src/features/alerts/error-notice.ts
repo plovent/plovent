@@ -122,6 +122,7 @@ export interface ChannelDraft {
 	address: string;
 	/** A coding agent's fields; a secret left blank on a change keeps it. */
 	inputs: Record<string, string>;
+	autoCreatePR: boolean;
 	events: ErrorEventId[];
 }
 
@@ -130,6 +131,7 @@ export const newDraft = (kind: ErrorKind = "slack"): ChannelDraft => ({
 	name: "",
 	address: "",
 	inputs: {},
+	autoCreatePR: true,
 	events: defaultEvents(kind),
 });
 
@@ -139,6 +141,7 @@ export const draftOf = (channel: ErrorChannel): ChannelDraft => ({
 	name: channel.name,
 	address: "",
 	inputs: {},
+	autoCreatePR: channel.auto_create_pr ?? true,
 	events: [...channel.events],
 });
 
@@ -180,12 +183,21 @@ function whereOfDraft(
 }
 
 /** A coding agent's fields as typed, blanks left out. */
-function inputsOfDraft(draft: ChannelDraft): Record<string, string> | undefined {
+function inputsOfDraft(
+	draft: ChannelDraft,
+	current?: ErrorChannel,
+): Record<string, string | boolean> | undefined {
 	if (!isAgent(draft.kind)) return undefined;
 	const typed = Object.entries(draft.inputs)
 		.map(([key, value]) => [key, value.trim()] as const)
 		.filter(([, value]) => value !== "");
-	return typed.length > 0 ? Object.fromEntries(typed) : undefined;
+	const inputs: Record<string, string | boolean> = Object.fromEntries(typed);
+	if (
+		draft.kind === "cursor_agent" &&
+		(!current || (current.auto_create_pr ?? true) !== draft.autoCreatePR)
+	)
+		inputs.auto_create_pr = draft.autoCreatePR;
+	return Object.keys(inputs).length ? inputs : undefined;
 }
 
 /** A new channel, as `POST /v0/error_tracking/destinations` takes it. */
@@ -209,7 +221,7 @@ export function changeOf(channel: ErrorChannel, draft: ChannelDraft): ErrorChann
 	if (events.join() !== channel.events.join()) change.events = events;
 	if (channel.type !== "other") {
 		Object.assign(change, whereOfDraft({ ...draft, kind: channel.type }));
-		const inputs = inputsOfDraft({ ...draft, kind: channel.type });
+		const inputs = inputsOfDraft({ ...draft, kind: channel.type }, channel);
 		if (inputs) change.inputs = inputs;
 	}
 	return change;

@@ -141,6 +141,27 @@ test("builds a form of blocks, then gives the HTML that puts it on the site", as
 	expect(app.host.querySelector("pre")?.textContent).toContain('action="/_p/f/contact-us"');
 });
 
+test.each([
+	{ turnstile: "required" },
+	{ turnstile: "auto", turnstile_seen_at: "2026-12-01T00:00:00Z" },
+])("requires a site key for protected HTML %o", async (protection) => {
+	const app = await renderApp("/forms", (sent) =>
+		sent.path === "/forms"
+			? Response.json({
+					results: [{ ...form("contact", "Contact"), ...protection }],
+					encryption: true,
+				})
+			: answer(true)(sent),
+	);
+	unmount = app.unmount;
+	await until(() => app.host.textContent.includes("Get the HTML"));
+	await click(button("HTML for Contact"));
+	const key = app.host.querySelector<HTMLInputElement>('input[placeholder="Site key"]');
+	if (!key) throw new Error("missing site key");
+	expect(app.host.querySelector("pre")).toBeNull();
+	typeIn(key, "public-key");
+	expect(app.host.querySelector("pre")?.textContent).toContain('data-sitekey="public-key"');
+});
 test("turns a form off from its row", async () => {
 	const app = await renderApp("/forms", (sent) =>
 		sent.method === "PATCH" ? Response.json(form("contact", "Contact")) : answer(true)(sent),

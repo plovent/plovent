@@ -2782,7 +2782,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		parameters: [ID],
 		responses: {
 			"200": answer("What the test did", "ErrorDestinationTest"),
-			...failures(401, 403, 404, 409, 501),
+			...failures(401, 403, 404, 409, 429, 501),
 		},
 	},
 	cloudflareConnection: {

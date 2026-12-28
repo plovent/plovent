@@ -20,7 +20,7 @@ import { Card, Mono } from "../../components/cards.tsx";
 import { Choice } from "../../components/choice.tsx";
 import { CopyButton } from "../../components/list-tools.tsx";
 import { changeForm, createForm, type FormSummary } from "../../lib/api.ts";
-import { forms } from "../../lib/queries.ts";
+import { forms, pageSections } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { FormBuilder } from "./form-builder.tsx";
 import {
@@ -75,7 +75,10 @@ export function FormEditor({
 				? changeForm(project.id, form.id, inputOf(draft))
 				: createForm(project.id, { id: idOf(draft), ...inputOf(draft) }),
 		onSuccess: async (saved) => {
-			await queryClient.invalidateQueries({ queryKey: forms(project.id).queryKey, exact: true });
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: forms(project.id).queryKey, exact: true }),
+				queryClient.invalidateQueries({ queryKey: pageSections(project.id).queryKey, exact: true }),
+			]);
 			onSaved(saved);
 		},
 	});
@@ -152,6 +155,13 @@ export function FormEditor({
 					/>
 				)}
 				<Settings draft={draft} problems={problems} set={set} />
+				{form?.layout && (
+					<Text variant="small" tone="muted" wrap="pretty">
+						Changes take effect immediately. If you change questions, update the HTML on your site
+						and save and republish any landing pages using this form. Older versions may stop
+						accepting answers.
+					</Text>
+				)}
 				<Text variant="small" tone="muted" wrap="pretty">
 					Don't use a form to collect health, financial account or children's data. Card and social
 					security numbers are removed before anything is kept.
@@ -284,7 +294,9 @@ function Settings({
 						<Choice
 							label="Fields your page sends that aren't here"
 							value={draft.others}
-							choices={OTHERS}
+							choices={
+								draft.blocks.length ? { ...OTHERS, drop: "Reject unexpected answers" } : OTHERS
+							}
 							onChange={(others) => set({ others: others as Draft["others"] })}
 						/>
 					</Row>
@@ -301,14 +313,19 @@ function Settings({
 
 /** The HTML that puts a form on the site, and what the site needs to answer it. */
 export function FormMarkup({ form, onClose }: { form: FormSummary; onClose: () => void }) {
-	const html = markupOf(form);
+	const [key, setKey] = useState("");
+	const needsWidget =
+		form.turnstile === "required" || (form.turnstile === "auto" && !!form.turnstile_seen_at);
+	const siteKey = key.trim();
+	const valid = /^[a-zA-Z0-9_-]+$/.test(siteKey);
+	const html = needsWidget && !valid ? null : markupOf(form, needsWidget ? siteKey : undefined);
 	return (
 		<Card
 			title={`Put ${form.name} on your site`}
 			wide
 			aside={
 				<Row gap="xs" alignItems="center">
-					<CopyButton text={html} label="Copy the form's HTML" />
+					{html && <CopyButton text={html} label="Copy the form's HTML" />}
 					<Button size="sm" variant="ghost" onClick={onClose}>
 						Done
 					</Button>
@@ -321,7 +338,17 @@ export function FormMarkup({ form, onClose }: { form: FormSummary; onClose: () =
 					again. Your site answers <Mono>{form.action}</Mono> itself, so it needs Plovent on its
 					server, as the TanStack Start and Astro plugins set up. A script tag alone isn't enough.
 				</Text>
-				<Snippet>{html}</Snippet>
+				{needsWidget && (
+					<Input
+						label="Public Turnstile site key"
+						placeholder="Site key"
+						value={key}
+						onChange={(event) => setKey(event.target.value)}
+						description="Enter the public site key to generate the HTML. Set the matching secret as TURNSTILE_SECRET_KEY on your site’s Worker. Never paste the secret here."
+						error={siteKey && !valid ? "Check the public site key." : undefined}
+					/>
+				)}
+				{html && <Snippet>{html}</Snippet>}
 			</Stack>
 		</Card>
 	);

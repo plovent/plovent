@@ -284,6 +284,7 @@ import {
 	alertJson,
 	type AlertsDeps,
 	checkEstimateJson,
+	admitTestDelivery,
 	createAlert,
 	deleteAlert,
 	listAlerts,
@@ -4027,7 +4028,12 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
 		return new Response(null, { status: 204 });
 	},
-	testErrorDestination: async (a) => json(await testErrorDestination(errorDestinationsOf(a), a.id)),
+	testErrorDestination: async (a) =>
+		json(
+			await testErrorDestination(errorDestinationsOf(a), a.id, () =>
+				admitTestDelivery(libraryOf(a), a.now()),
+			),
+		),
 	cloudflareConnection: (a) =>
 		getCloudflareConnection(
 			issuesOf(a.options.issues),

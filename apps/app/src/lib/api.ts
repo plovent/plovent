@@ -1656,6 +1656,7 @@ export interface FormSummary {
 	enabled: boolean;
 	action: string;
 	turnstile: "auto" | "required" | "off";
+	turnstile_seen_at?: string | null;
 	agents: "any" | "signed" | "off";
 	retention_days: number;
 	/** With no redirect, a built form shows a confirmation and a hand-written one returns to its page. */

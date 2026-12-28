@@ -410,6 +410,13 @@ function ChannelForm({ channel, onDone }: { channel: ErrorChannel | null; onDone
 				</Text>
 			) : agent ? (
 				<Row gap="s" alignItems="start" flexWrap>
+					{kind === "cursor_agent" && (
+						<Checkbox
+							label="Create a pull request automatically"
+							checked={draft.autoCreatePR}
+							onCheckedChange={(checked) => set({ autoCreatePR: !!checked })}
+						/>
+					)}
 					{agent.map((field) => (
 						<Wider key={field.key}>
 							<Input

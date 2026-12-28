@@ -949,6 +949,23 @@ export async function withAlertsSwept<T>(
 // ---------------------------------------------------------------------------
 // Test delivery.
 
+/** Real test sends share the project's rolling minute, across alerts and error channels. */
+export async function admitTestDelivery(library: LibraryClient, now: number) {
+	const admitted = await library.admitAlertTestDelivery(now);
+	if ("retryAt" in admitted) {
+		const seconds = Math.max(1, Math.ceil((admitted.retryAt - now) / 1000));
+		throw new ApiError(
+			429,
+			{
+				type: "throttled_error",
+				code: "throttled",
+				detail: `Request was throttled. Expected available in ${seconds} seconds.`,
+			},
+			{ "retry-after": String(seconds) },
+		);
+	}
+}
+
 /**
  * `POST /v0/alerts/{id}/test-delivery`, PostHog's `test_delivery`: the
  * alert's `$insight_alert_firing`, its breach a test's and its name marked,
@@ -966,19 +983,7 @@ export async function testAlertDelivery(
 	holds: (scope: Scope) => boolean,
 ) {
 	const noticed = await noticedAlert(library, id, holds);
-	const admitted = await library.admitAlertTestDelivery(now);
-	if ("retryAt" in admitted) {
-		const seconds = Math.max(1, Math.ceil((admitted.retryAt - now) / 1000));
-		throw new ApiError(
-			429,
-			{
-				type: "throttled_error",
-				code: "throttled",
-				detail: `Request was throttled. Expected available in ${seconds} seconds.`,
-			},
-			{ "retry-after": String(seconds) },
-		);
-	}
+	await admitTestDelivery(library, now);
 	const firing = noticed.notices[0]?.event_id as string;
 	const active = activeAlertDestinations(flags ? await flags.listHogFunctions() : [], id, [firing]);
 	if (active.length === 0) throw conflict("Add an active destination before sending a test.");

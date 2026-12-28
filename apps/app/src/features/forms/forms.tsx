@@ -25,7 +25,7 @@ import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { changeForm, type FormSummary, mayChange } from "../../lib/api.ts";
 import { formatAgo, formatCount, formatMoment, formatPlural } from "../../lib/format.ts";
-import { formSubmissions, forms } from "../../lib/queries.ts";
+import { formSubmissions, forms, pageSections } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { FormEditor, FormMarkup } from "./form-editor.tsx";
 
@@ -85,7 +85,10 @@ function FormsList({
 	const turn = useMutation({
 		mutationFn: (form: FormSummary) => changeForm(project.id, form.id, { enabled: !form.enabled }),
 		onSuccess: () =>
-			queryClient.invalidateQueries({ queryKey: forms(project.id).queryKey, exact: true }),
+			Promise.all([
+				queryClient.invalidateQueries({ queryKey: forms(project.id).queryKey, exact: true }),
+				queryClient.invalidateQueries({ queryKey: pageSections(project.id).queryKey, exact: true }),
+			]),
 	});
 	if (!data)
 		return (
@@ -99,7 +102,7 @@ function FormsList({
 	const panel = open && (
 		<>
 			{open.at === "markup" ? (
-				<FormMarkup form={open.form} onClose={() => setOpen(null)} />
+				<FormMarkup key={open.form.id} form={open.form} onClose={() => setOpen(null)} />
 			) : (
 				<FormEditor
 					// One of its own for each form, so one's draft is never another's.
