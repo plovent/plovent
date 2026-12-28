@@ -632,15 +632,17 @@ describe.skipIf(!hasDuckDb())("lifecycle, through DuckDB, against the definition
 				}
 			}
 		}
-		expect(
-			checkDialect(
-				actorsPlan(
-					lifecycleActorRows(lifecycle({}), { period: 1, status: "new" }, { project: "test" }),
-					{ limit: 10 },
-					{ project: "test" },
-				).sql,
-			),
-		).toEqual([]);
+		for (const matched of [false, true]) {
+			const given = { project: "test" };
+			const rows = lifecycleActorRows(lifecycle({}), { period: 1, status: "new", matched }, given);
+			const plan = actorsPlan(rows, { limit: 10 }, given);
+			expect(checkDialect(plan.sql)).toEqual([]);
+			expect(plan.sql.includes("AS matched_events")).toBe(matched);
+			for (const scan of rows.scans.filter((scan) => scan.table === "events")) {
+				for (const column of ["event_id", "session_id", "window_id"])
+					expect(scan.columns.includes(column)).toBe(matched);
+			}
+		}
 		expect(checked).toBeGreaterThan(50);
 	});
 

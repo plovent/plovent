@@ -60,7 +60,7 @@ import {
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow, WeekStart } from "./types.ts";
 import { Zone } from "./zone.ts";
-import type { ActorRows } from "./actors.ts";
+import { type ActorRows, matchedColumns } from "./actors.ts";
 
 export const LIFECYCLE_STATUSES = ["new", "returning", "resurrecting", "dormant"] as const;
 
@@ -112,7 +112,7 @@ export function lifecycleWindow(
 }
 
 export function lifecycleQuery(input: LifecycleQuery, given: BuildOptions): QueryPlan {
-	const { ctes, scans, last } = lifecycleParts(input, given, false);
+	const { ctes, scans, last } = lifecycleParts(input, given, "counts");
 	const sql = `WITH ${ctes.join(",\n")}
 SELECT idx, status, CAST(sum(w) AS BIGINT) AS people
 FROM statuses
@@ -129,6 +129,7 @@ GROUP BY idx, status`;
 
 /** Which of a lifecycle's numbers: a period's, and a status'. */
 export interface LifecycleCell {
+	matched?: boolean;
 	/** The period's index in `lifecyclePeriods`. */
 	period: number;
 	status: LifecycleStatus;
@@ -144,18 +145,23 @@ export function lifecycleActorRows(
 	cell: LifecycleCell,
 	given: BuildOptions,
 ): ActorRows {
-	const { ctes, scans } = lifecycleParts(input, given, true);
+	const { ctes, scans } = lifecycleParts(input, given, cell.matched ? "recordings" : "actors");
 	return {
+		...(cell.matched ? { matched: "events" as const } : {}),
 		ctes,
-		sql: `SELECT st.person AS actor, r.ts FROM statuses st LEFT JOIN activity_rows r ON r.person = st.person AND r.idx = st.idx WHERE st.idx = ${Math.trunc(cell.period)} AND st.status = ${literal(cell.status)}`,
+		sql: `SELECT st.person AS actor, r.ts${cell.matched ? ", r.msid, r.meid, r.mwid" : ""} FROM statuses st LEFT JOIN activity_rows r ON r.person = st.person AND r.idx = st.idx WHERE st.idx = ${Math.trunc(cell.period)} AND st.status = ${literal(cell.status)}`,
 		// The rows read twice: by the statuses, and for the events listed.
 		scans: [...scans, ...scans.filter((scan) => scan.table === "events")],
 		...(input.aggregation ? { group: input.aggregation } : {}),
 	};
 }
 
-/** A lifecycle's CTEs, to `statuses`; with `ts`, each event's row kept, as `activity_rows`. */
-function lifecycleParts(input: LifecycleQuery, given: BuildOptions, ts: boolean) {
+/** A lifecycle's CTEs, to `statuses`; for actor lists, each event's row kept, as `activity_rows`. */
+function lifecycleParts(
+	input: LifecycleQuery,
+	given: BuildOptions,
+	details: "counts" | "actors" | "recordings",
+) {
 	// Rounded down to the roll interval, so the same question is the same SQL.
 	const query: LifecycleQuery = { ...input, window: quantizeWindow(input.window, given) };
 	const b = built(given);
@@ -225,10 +231,10 @@ function lifecycleParts(input: LifecycleQuery, given: BuildOptions, ts: boolean)
     WHERE ${projectWhere(b.project)}
     GROUP BY key
 )`,
-		...(ts
+		...(details !== "counts"
 			? [
 					`activity_rows AS (
-    SELECT ${actor} AS person, ${index("e.timestamp")} AS idx, e.timestamp AS ts, ${weight("e")} AS w
+    SELECT ${actor} AS person, ${index("e.timestamp")} AS idx, e.timestamp AS ts, ${weight("e")} AS w${details === "recordings" ? matchedColumns(columns) : ""}
     FROM ${catalog.events} e${personJoins(catalog, now)}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     WHERE ${where.join("\n      AND ")}
 )`,

@@ -68,7 +68,7 @@ import { rolledRows } from "./rollup.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow, WeekStart } from "./types.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
 import { Zone } from "./zone.ts";
-import type { ActorRows } from "./actors.ts";
+import { type ActorRows, matchedColumns } from "./actors.ts";
 
 export interface StickinessSeries {
 	/** An event name, or null for every event. */
@@ -211,7 +211,7 @@ function eventRows(
 	b: Built,
 	row: RowContext,
 	period: string,
-	ts = false,
+	details: "counts" | "actors" | "recordings" = "counts",
 ): { cte: string; scans: Scan[]; now: boolean } {
 	const { catalog, dialect, lag } = b;
 	const window = stickinessWindow(query);
@@ -252,7 +252,7 @@ function eventRows(
 	const shared = Boolean(series.sql || series.group);
 	const counts = shared ? `${weight("e")} AS c, 1 AS w` : `1 AS c, ${weight("e")} AS w`;
 	const cte = `${name} AS (
-    SELECT ${actor} AS person, ${period} AS idx, ${counts}${ts ? ", e.timestamp AS ts" : ""}
+    SELECT ${actor} AS person, ${period} AS idx, ${counts}${details !== "counts" ? ", e.timestamp AS ts" : ""}${details === "recordings" ? matchedColumns(columns) : ""}
     FROM ${catalog.events} e${personJoins(catalog, now)}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
     WHERE ${where.join("\n      AND ")}
 )`;
@@ -274,6 +274,7 @@ function eventRows(
 
 /** Which of a stickiness' numbers: a series, and how many periods its people were active in. */
 export interface StickinessCell {
+	matched?: boolean;
 	series: number;
 	intervals: number;
 	/** `cumulative`: active in that many periods or more. */
@@ -300,10 +301,11 @@ export function stickinessActorRows(
 		plan.b,
 		plan.row,
 		plan.periodOf("e.timestamp"),
-		true,
+		cell.matched ? "recordings" : "actors",
 	);
 	const since = overridesSince(rows.scans);
 	return {
+		...(cell.matched ? { matched: "events" as const } : {}),
 		ctes: [
 			overridesCte(plan.b, since),
 			...(rows.now ? [personsNowCte(plan.b)] : []),
@@ -314,7 +316,7 @@ export function stickinessActorRows(
     GROUP BY person
 )`,
 		],
-		sql: `SELECT s.person AS actor, s.ts FROM s JOIN active a ON a.person = s.person WHERE a.n ${cell.cumulative ? ">=" : "="} ${Math.trunc(cell.intervals)}`,
+		sql: `SELECT s.person AS actor, s.ts${cell.matched ? ", s.msid, s.meid, s.mwid" : ""} FROM s JOIN active a ON a.person = s.person WHERE a.n ${cell.cumulative ? ">=" : "="} ${Math.trunc(cell.intervals)}`,
 		// Its rows read twice: for who was active how often, and for their events.
 		scans: [...rows.scans, ...rows.scans, ...sideScans(2, rows.now ? 2 : 0, since)],
 		...(series.group ? { group: series.group } : {}),

@@ -241,6 +241,52 @@ describe.skipIf(!hasDuckDb())("a trend's actors with their recordings", () => {
 		expect(only).not.toHaveProperty("matched_recordings");
 	});
 
+	it("opens stickiness and lifecycle with only the counted actor’s matching sessions", async () => {
+		const engine = engineOf(
+			[
+				seen("u1", "2021-01-20 10:00", "s1", FIRST),
+				seen("u1", "2021-01-21 10:00", "s2", SECOND),
+				seen("u2", "2021-01-20 10:00", "s3"),
+			],
+			[],
+			[
+				{ session: "s1", at: "2021-01-20 10:00" },
+				{ session: "s2", at: "2021-01-21 10:00" },
+				{ session: "s3", at: "2021-01-20 10:00" },
+			],
+		);
+		const { actors, issue, call } = await setup(engine, "2021-01-23T00:00:00Z");
+		const source = {
+			window: { from: "2021-01-20T00:00:00Z", to: "2021-01-22T00:00:00Z" },
+			interval: "day",
+			series: PAGEVIEW.series,
+		};
+		const stickiness = { question: { ...source, kind: "stickiness" }, intervals: 2 };
+		const lifecycle = {
+			question: { ...source, kind: "lifecycle" },
+			period: "2021-01-21T00:00:00Z",
+			status: "returning",
+		};
+		const first = { session_id: "s1", events: [event(FIRST, "2021-01-20 10:00", "w1")] };
+		const second = { session_id: "s2", events: [event(SECOND, "2021-01-21 10:00", "w2")] };
+		const people = await issue(["person:read"]);
+		for (const request of [stickiness, lifecycle]) {
+			expect(
+				(await call({ kind: "actors", ...request, include_recordings: true }, people)).status,
+			).toBe(403);
+			const plain = await actors({ ...request, include_recordings: false });
+			const list = await actors(request);
+			expect(list).toMatchObject(plain);
+			expect(list.map((actor) => actor.properties.name)).toEqual(["u1"]);
+			expect(list[0]?.matched_recordings).toEqual(
+				request === stickiness ? [second, first] : [second],
+			);
+		}
+		const dormant = await actors({ ...lifecycle, status: "dormant" });
+		expect(dormant.map((actor) => [actor.properties.name, actor.matched_recordings])).toEqual([
+			["u2", []],
+		]);
+	});
 	it("lists a group's: test_group_query_includes_recording_events", async () => {
 		const inOrg = (at: string, session: string | null, id?: string): Made => ({
 			...seen("u1", at, session, id),

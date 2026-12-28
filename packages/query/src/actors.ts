@@ -53,6 +53,12 @@ export const MATCHED_SELECT = [
 	{ column: "window_id", as: "mwid" },
 ] as const;
 
+/** Extra event columns for an actor list that asked for its recordings. */
+export function matchedColumns(columns: Set<string>): string {
+	for (const { column } of MATCHED_SELECT) columns.add(column);
+	return MATCHED_SELECT.map(({ column, as }) => `, e.${column} AS ${as}`).join("");
+}
+
 /**
  * The most of an actor's events listed with their recordings: PostHog's
  * `groupUniqArray(100)` of a trend's `matching_events`.

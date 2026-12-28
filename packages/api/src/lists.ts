@@ -1052,9 +1052,15 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		}
 	}
 	const recorded = question.include_recordings === true;
-	if (recorded && kind !== "trend" && kind !== "funnel") {
+	if (
+		recorded &&
+		kind !== "trend" &&
+		kind !== "funnel" &&
+		kind !== "stickiness" &&
+		kind !== "lifecycle"
+	) {
 		throw notImplemented(
-			"only a trend's numbers and a funnel's steps list their actors' recordings, for now",
+			"Recordings are available for trends, stickiness, lifecycle and funnel steps.",
 			"include_recordings",
 		);
 	}
@@ -1458,6 +1464,7 @@ async function stickinessNumber(
 	const cell = {
 		series,
 		intervals: question.intervals,
+		matched: question.include_recordings === true,
 		...(source.computed_as === "cumulative" ? { cumulative: true } : {}),
 	};
 	return {
@@ -1484,7 +1491,7 @@ async function lifecycleNumber(
 			"status",
 		);
 	}
-	const cell = { period, status: question.status };
+	const cell = { period, status: question.status, matched: question.include_recordings === true };
 	return {
 		setting,
 		window: query.window,
