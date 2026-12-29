@@ -14,6 +14,7 @@
  * then, that is the one unverified thing here.
  */
 
+import { stageInput, stageOutput } from "./basin-funnel.ts";
 import { type AnswerColumn, type AnswerTail, RowReader } from "./rows.ts";
 import type { QueryEngine, QueryPlan, QueryResult, StreamedAnswer, TextAnswer } from "./types.ts";
 
@@ -29,6 +30,17 @@ export interface R2SqlOptions {
 
 const ENDPOINT = "https://api.sql.cloudflarestorage.com";
 
+function totalMetrics(first: AnswerTail, last: AnswerTail): AnswerTail {
+	const sum = (a: number | undefined, b: number | undefined) =>
+		a === undefined ? b : b === undefined ? a : a + b;
+	const bytes = sum(first.scanned_bytes, last.scanned_bytes);
+	const files = sum(first.files_scanned, last.files_scanned);
+	return {
+		...(bytes !== undefined ? { scanned_bytes: bytes } : {}),
+		...(files !== undefined ? { files_scanned: files } : {}),
+	};
+}
+
 export class R2SqlEngine implements QueryEngine {
 	private readonly options: R2SqlOptions;
 
@@ -36,8 +48,38 @@ export class R2SqlEngine implements QueryEngine {
 		this.options = options;
 	}
 
+	private async execute(plan: QueryPlan) {
+		const stage = plan.funnelStage;
+		if (!stage) return { response: await this.ask(plan), metrics: {} };
+		const input = await this.stream({
+			...plan,
+			sql: stageInput(plan.sql, stage),
+			funnelStage: undefined,
+		});
+		let output: string;
+		try {
+			output = await stageOutput(stage, input.rows);
+		} catch (error) {
+			if (error instanceof RangeError) throw new QueryError(error.message, plan, 400);
+			throw error;
+		}
+		const metrics = input.tail();
+		// Intermediate literals can include actor ids. Never expose the expanded
+		// statement or a parser echo in an API error, cache key or query log.
+		const response = await this.ask({ ...plan, sql: plan.sql.replace(stage.cte, () => output) });
+		if (!response.ok) {
+			await response.body?.cancel();
+			throw new QueryError(
+				"Basin SQL could not aggregate the funnel. Try a shorter date range.",
+				plan,
+				response.status,
+			);
+		}
+		return { response, metrics };
+	}
+
 	async run(plan: QueryPlan): Promise<QueryResult> {
-		const response = await this.ask(plan);
+		const { response, metrics } = await this.execute(plan);
 		const text = await response.text();
 		if (!response.ok) {
 			throw new QueryError(
@@ -46,7 +88,8 @@ export class R2SqlEngine implements QueryEngine {
 				response.status,
 			);
 		}
-		return rowsOf(parse(text, plan), plan);
+		const result = rowsOf(parse(text, plan), plan);
+		return { ...result, ...totalMetrics(metrics, result) };
 	}
 
 	/**
@@ -71,7 +114,7 @@ export class R2SqlEngine implements QueryEngine {
 		columns: () => AnswerColumn[] | null;
 		tail: () => AnswerTail;
 	}> {
-		const response = await this.ask(plan);
+		const { response, metrics } = await this.execute(plan);
 		if (!response.ok || !response.body) {
 			const text = await response.text();
 			throw new QueryError(
@@ -105,10 +148,11 @@ export class R2SqlEngine implements QueryEngine {
 		return {
 			rows: rows(),
 			columns: () => reader.columns,
-			tail: () => ({
-				...(tail?.scanned_bytes === undefined ? {} : { scanned_bytes: tail.scanned_bytes }),
-				...(tail?.files_scanned === undefined ? {} : { files_scanned: tail.files_scanned }),
-			}),
+			tail: () =>
+				totalMetrics(metrics, {
+					...(tail?.scanned_bytes === undefined ? {} : { scanned_bytes: tail.scanned_bytes }),
+					...(tail?.files_scanned === undefined ? {} : { files_scanned: tail.files_scanned }),
+				}),
 		};
 	}
 

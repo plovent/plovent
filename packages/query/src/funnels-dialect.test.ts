@@ -6,6 +6,7 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { stageInput, stageOutput } from "./basin-funnel.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { checkDialect } from "./dialect.ts";
 import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
@@ -227,6 +228,17 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 	const fusionPlans = plans({ ...local, dialect: "r2sql" });
 	const tables = madeFusionTables(EVENTS);
 
+	// Run the actual two statements used by the Worker as well as the reference SQL.
+	const staged = async (plan: QueryPlan) => {
+		const stage = plan.funnelStage;
+		if (!stage) throw new Error("Missing funnel stage");
+		const inputs = datafusionWith(stageInput(plan.sql, stage), tables);
+		const output = await stageOutput(stage, inputs);
+		const sql = plan.sql.replace(stage.cte, () => output);
+		expect(sql).not.toContain("WITH RECURSIVE");
+		return comparable(datafusionWith(sql, tables));
+	};
+
 	// The medians, and a histogram's middle, are exact in both engines
 	// (`weightedQuantile`), where Basin SQL's own percentiles are approximate.
 	const exact = comparable;
@@ -236,6 +248,8 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 			const duck = exact((await engine.run(plan)).rows);
 			const fusion = exact(datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables));
 			expect(duck.length, "rows").toBeGreaterThan(0);
+			const remote = (fusionPlans[i] as [string, QueryPlan])[1];
+			if (remote.sql.includes("WITH RECURSIVE")) expect(await staged(remote)).toEqual(duck);
 			expect(fusion).toEqual(duck);
 		});
 	}
@@ -339,6 +353,8 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 			// Each with its event, carried as its key: the step's time and the event's id.
 			expect(duck.every((row) => typeof row.mk === "string")).toBe(true);
 			expect(new Set(duck.map((row) => row.mk)).size).toBe(duck.length);
+			if (listed.sql.includes("WITH RECURSIVE"))
+				expect(await staged({ ...listed, sql: sqlOf("r2sql") })).toEqual(duck);
 			expect(fusion).toEqual(duck);
 		});
 	}

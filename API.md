@@ -3207,11 +3207,13 @@ ours, so this is that function as window functions
 - When an event matches several steps, it fills just one. Empty steps
   take priority. Otherwise the step whose latest event is oldest wins.
   Ties go to the earlier step in the question.
-- Basin SQL supports repeated identical predicates interleaved with distinct
-  events and two overlapping steps in the steps and time-to-convert views.
-  Trends with partially overlapping predicates and larger funnels with
-  partially overlapping steps still need recursive SQL. Basin rejects those
-  plans. DuckDB and local DataFusion can run them.
+- Basin SQL handles repeated identical steps and two overlapping steps in
+  the steps and time-to-convert views directly. When assignments depend on
+  earlier choices, the Worker streams the ordered rows from Basin, assigns
+  events, then asks Basin to aggregate the result. This also applies to
+  optional steps with exclusions. If the intermediate result exceeds
+  50,000 rows or 4 million encoded characters, narrow the date range or
+  filter the events. The query fails instead of counting a partial result.
 
 **Exclusions**, as PostHog's:
 - An exclusion stops the attempt it falls in if it comes after the attempt
@@ -3331,9 +3333,7 @@ tests and to a port of `steps.rs` at `6e7cc9f` **[built]**:
   the same event with the same filters or fewer.
 - An exclusion follows the same path as the next step. If the preceding
   optional step was skipped, the exclusion applies to the earlier active
-  attempt. A later attempt can still convert. This combination uses a
-  recursive CTE that DuckDB and local DataFusion can run. Basin SQL rejects
-  recursive CTEs, so this combination is unavailable there.
+  attempt. A later attempt can still convert. On Basin the Worker tracks the active attempts as described above.
 - Without exclusions, the window functions read each step's attempt as the last written before
   a row, `last_value(…) IGNORE NULLS`: Basin SQL lists `last_value`, and
   the ordered query with an optional step ran on the Basin test deployment.

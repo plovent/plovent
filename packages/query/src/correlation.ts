@@ -434,6 +434,7 @@ WHERE (kept = 1 AND rank <= ${EACH_WAY}) OR carrier = 1`;
 		),
 		tables: unique(c.scans.filter((scan) => !scan.ingest).map((scan) => scan.table)),
 		source: people.derived ? "rollup" : "raw",
+		funnelStage: c.people.funnelStage,
 		scans: c.scans,
 		...(people.derived ? { derived: [people.derived] } : {}),
 	};
@@ -595,6 +596,7 @@ export function correlationActorRows(
 		sql: sessions
 			? `SELECT r.*, sp.ap AS person FROM (${sql}) r LEFT JOIN (SELECT person, min(ap) AS ap FROM ev GROUP BY person) sp ON sp.person = r.actor`
 			: sql,
+		funnelStage: c.people.funnelStage,
 		scans: [...c.scans, ...(sessions ? [people.events] : [])],
 		...(people.group === undefined ? {} : { group: people.group }),
 		...(people.by ? { by: people.by } : {}),

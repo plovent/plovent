@@ -179,3 +179,63 @@ describe("R2SqlEngine", () => {
 		expect(cancelled).toBe(true);
 	});
 });
+
+describe("stateful Basin funnels", () => {
+	const stage = {
+		cte: "assigned AS (WITH RECURSIVE walk AS (...))",
+		partition: "person",
+		seconds: 60,
+		n: 2,
+		extra: [],
+	};
+	const query = {
+		...plan,
+		sql: `WITH u3 AS (SELECT * FROM events),\n${stage.cte} SELECT * FROM assigned`,
+		funnelStage: stage,
+	};
+	const row = {
+		person: "private'|%7C",
+		rn: 1,
+		o: 1,
+		pushed: 1,
+		s1: 1,
+		s2: 1,
+		seg: 0,
+		ts: "2026-01-01T00:00:00.000001Z",
+	};
+	function setupStage(fail = false) {
+		const calls: string[] = [];
+		const r2 = new R2SqlEngine({
+			account_id: "acct",
+			bucket: "test",
+			token: "test",
+			fetch: (async (_url: unknown, init: RequestInit) => {
+				const sql = JSON.parse(String(init.body)).query;
+				calls.push(sql);
+				if (calls.length === 1)
+					return Response.json({
+						result: { rows: [row], metrics: { bytes_scanned: 10, files_scanned: 2 } },
+						success: true,
+					});
+				if (fail) return new Response(sql, { status: 400 });
+				return new Response(REAL_RESPONSE);
+			}) as typeof fetch,
+		});
+		return { calls, r2 };
+	}
+	it("charges both reads and leaves the reusable plan untouched", async () => {
+		const { calls, r2 } = setupStage();
+		expect(await r2.run(query)).toMatchObject({ scanned_bytes: 14071, files_scanned: 9 });
+		expect(calls).toHaveLength(2);
+		expect(calls.join(" ")).not.toContain("RECURSIVE");
+		expect(calls[1]).toContain("private''%7C%257C");
+		expect(query.sql).not.toContain("private");
+	});
+	it("never echoes materialized actor data on an engine refusal", async () => {
+		const { r2 } = setupStage(true);
+		const error = await r2.run(query).catch((e: unknown) => e);
+		if (!(error instanceof QueryError)) throw new Error("Expected a query refusal");
+		expect(error.sql).toBe(query.sql);
+		expect(error.message).not.toContain("private");
+	});
+});

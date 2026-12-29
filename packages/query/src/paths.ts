@@ -470,6 +470,7 @@ LIMIT ${Math.trunc(query.edge_limit)}`;
 			ctes,
 			...(cell.matched ? { matched: "events" as const } : {}),
 			sql: `SELECT person AS actor, ts${fields} FROM edges WHERE ${where.join(" AND ")}`,
+			funnelStage: funnelRows?.funnelStage,
 			scans,
 		};
 	}
@@ -478,6 +479,7 @@ LIMIT ${Math.trunc(query.edge_limit)}`;
 		reads: unique(scans.filter((scan) => scan.table === "events").flatMap((scan) => scan.columns)),
 		tables: unique(scans.filter((scan) => !scan.ingest).map((scan) => scan.table)),
 		source: "raw",
+		funnelStage: funnelRows?.funnelStage,
 		scans,
 	};
 }

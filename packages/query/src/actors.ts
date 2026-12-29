@@ -16,6 +16,7 @@ import type { BuildOptions, QueryPlan, Scan } from "./types.ts";
 
 /** The rows a cell counts, each with its actor and its time. */
 export interface ActorRows {
+	funnelStage?: import("./basin-funnel.ts").FunnelStage | undefined;
 	/** What `sql` reads. */
 	ctes: string[];
 	/**
@@ -217,6 +218,7 @@ ORDER BY c.events DESC, c.actor
 LIMIT ${Math.trunc(page.limit) + 1}`;
 	return {
 		sql,
+		funnelStage: rows.funnelStage,
 		reads: unique(scans.filter((scan) => scan.table === "events").flatMap((scan) => scan.columns)),
 		tables: unique(scans.filter((scan) => !scan.ingest).map((scan) => scan.table)),
 		source: "raw",

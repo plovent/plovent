@@ -21,7 +21,10 @@
  * (.github/workflows/basin-sql.yml), which opens an issue on a DRIFT.
  */
 
+import { readFileSync } from "node:fs";
 import {
+	R2SqlEngine,
+	readFunnel,
 	aggregateSlice,
 	DEFAULT_CATALOG,
 	DIALECTS,
@@ -39,7 +42,7 @@ import {
 	trendQuery,
 } from "../packages/query/src/index.ts";
 import { EVENTS_NAMESPACE } from "../packages/schema/src/index.ts";
-import { option, r2sql } from "./r2-sql-direct.ts";
+import { accountId, option, r2sql } from "./r2-sql-direct.ts";
 
 const USAGE =
 	"node --experimental-strip-types scripts/check-r2-sql.ts --bucket <bucket> --token-file <file>";
@@ -345,26 +348,46 @@ const CHECKS: Check[] = [
 		},
 	},
 	{
-		name: "a nested recursive CTE can walk an ordered array",
-		reliedOn:
-			"optional steps with exclusions and mixed overlapping funnel steps in packages/query/src/funnels.ts",
+		name: "stateful funnels count the right events across the two Basin requests",
+		reliedOn: "the Worker's ordered event stream and columnar continuation in basin-funnel.ts",
 		async run() {
-			const answer = await ask(
-				`WITH seed AS (SELECT id FROM ${NS}.persons LIMIT 1), events AS (SELECT 1 AS n FROM seed UNION ALL SELECT 2 AS n FROM seed),
-				 people AS (
-				   WITH RECURSIVE walk AS (
-				     SELECT array_agg(n ORDER BY n) AS path, CAST(1 AS BIGINT) AS pos, CAST(0 AS BIGINT) AS total FROM events
-				     UNION ALL
-				     SELECT path, pos + 1, total + path[pos] FROM walk WHERE pos <= 2
-				   )
-				   SELECT total FROM walk WHERE pos = 3
-				 )
-				 SELECT total FROM people`,
-			);
-			if (!answer.ok) return { ok: false, got: answer.error };
-			return Number(answer.rows[0]?.total) === 3
-				? { ok: true }
-				: { ok: false, got: JSON.stringify(answer.rows) };
+			const engine = new R2SqlEngine({
+				account_id: accountId(),
+				bucket: option("bucket", USAGE),
+				token: readFileSync(option("token-file", USAGE), "utf8").trim(),
+			});
+			// A fixed, nonempty stream even on a quiet deployment. The table
+			// provides one aggregate row, and no real person's events are returned.
+			const events = `(SELECT 'fixture' AS project_id, 'p|%7C''1' AS person_key,
+ TIMESTAMP '2026-01-01 00:01:00' AS __ingest_ts, 1 AS sample_interval,
+ unnest(['1','2','3']) AS event_id, unnest(['a','b','c']) AS event,
+ unnest([TIMESTAMP '2026-01-01 00:00:01',TIMESTAMP '2026-01-01 00:00:02',TIMESTAMP '2026-01-01 00:00:03']) AS timestamp
+ FROM (SELECT count(*) AS n FROM ${NS}.persons WHERE false) seed)`;
+			const shared = {
+				window: { from: new Date("2026-01-01T00:00:00Z"), to: new Date("2026-01-01T01:00:00Z") },
+				conversion_window_s: 60,
+			};
+			const cases: FunnelQuery[] = [
+				{ ...shared, order: "unordered", steps: [{ event: null }, { event: "b" }, { event: "c" }] },
+				{
+					...shared,
+					steps: [{ event: "a" }, { event: "b", optional: true }, { event: "c" }],
+					exclusions: [{ event: "stop", from: 1, to: 3 }],
+				},
+			];
+			for (const query of cases) {
+				const plan = funnelQuery(query, {
+					project: "fixture",
+					catalog: { ...DEFAULT_CATALOG, events },
+				});
+				const result = await engine.run(plan);
+				const line = readFunnel(query, result.rows)[0];
+				// Optional steps count but the timing spans the two required steps.
+				const times = query.order === "unordered" ? "1,1" : ",2";
+				if (line?.persons.join(",") !== "1,1,1" || line.average_seconds.join(",") !== times)
+					return { ok: false, got: JSON.stringify(line) ?? "no result" };
+			}
+			return { ok: true };
 		},
 	},
 	{

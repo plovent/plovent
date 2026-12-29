@@ -182,6 +182,7 @@ import {
 	partColumns,
 } from "./breakdowns.ts";
 import { membersSql } from "./cohorts.ts";
+import { funnelStage } from "./basin-funnel.ts";
 import { firstRows } from "./firsts.ts";
 import type { CohortLine } from "./trends.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
@@ -1329,6 +1330,7 @@ export function funnelActorRows(
  * aside: each actor once, at their furthest.
  */
 export interface FunnelPeople {
+	funnelStage?: import("./basin-funnel.ts").FunnelStage | undefined;
 	ctes: string[];
 	/** Whether a `people` row is at step j: on its path, with optional steps, or as far. */
 	reached(j: number): string;
@@ -2067,8 +2069,32 @@ function funnelBuilt(
 		]).flat(),
 		...sideScans(firstOverrides * reads, firstPersons * reads, since),
 	];
+	const stage = funnelStage(ctes, {
+		n,
+		seconds,
+		partition,
+		extra: [
+			"w",
+			...(value === "av" ? ["av"] : []),
+			...(matchedAt !== null ? ["mk"] : []),
+			...(trends ? ["pi"] : []),
+			...(cell?.matched && trends ? ["msid", "meid", "mwid"] : []),
+		],
+		...(pathed
+			? {
+					ordered: {
+						optional: [...optionalSteps],
+						strict,
+						can: tn.map((j) => (j === attributedStep ? `m${j}` : `s${j}`)),
+						at: matchedAt,
+						value,
+					},
+				}
+			: {}),
+	});
 	if (ownRows) {
 		const own: FunnelPeople = {
+			funnelStage: stage,
 			ctes,
 			reached: reach,
 			actor,
@@ -2263,6 +2289,7 @@ FROM timed_ranks${value ? "\nGROUP BY GROUPING SETS ((kind, bucket), ())" : ""}`
 		const sessions = byValue?.session === true;
 		return {
 			ctes,
+			funnelStage: stage,
 			sql: sessions
 				? `SELECT a.*, sp.ap AS person FROM (${actors}) a LEFT JOIN (SELECT person, min(ap) AS ap FROM ev GROUP BY person) sp ON sp.person = a.actor`
 				: actors,
@@ -2276,6 +2303,7 @@ FROM timed_ranks${value ? "\nGROUP BY GROUPING SETS ((kind, bucket), ())" : ""}`
 	}
 	return {
 		sql,
+		funnelStage: stage,
 		reads: unique(eventsScan.columns),
 		tables: unique(all.filter((scan) => !scan.ingest).map((scan) => scan.table)),
 		// The first-seen table, where it answers a first-time step.

@@ -156,6 +156,7 @@ import {
 	type RowContext,
 	type SqlExpression,
 } from "./filters.ts";
+import { funnelStage } from "./basin-funnel.ts";
 import { funnelReachCtes, repeatGroups, stepsShare } from "./funnels.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
 import { HOLDOUT_ARM, holdoutBucketSql, holdoutSizeBuckets, MEASUREMENT_ARM } from "./holdout.ts";
@@ -2101,7 +2102,7 @@ function funnelPlan(
 	const stepNames = namesOf(metric.steps);
 	const exposed = activation ? namesOf([scope.activation as EventSpec]) : exposureNames(scope);
 	const names = stepNames && exposed ? unique([...exposed, ...stepNames]) : null;
-	return planOf(
+	const plan = planOf(
 		ctes,
 		`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES},
     sum(CASE WHEN k = ${n} THEN weight ELSE 0 END) AS total_sum,
@@ -2117,6 +2118,13 @@ GROUP BY variant${carry(bk)}`,
 		],
 		b,
 	);
+	plan.funnelStage = funnelStage(ctes, {
+		n,
+		seconds: Math.round(window_s),
+		partition: "person",
+		extra: [...(touch?.columns ?? [])],
+	});
+	return plan;
 }
 
 /** A time at the start of its retention unit: the day's or hour's in the zone, else itself. */

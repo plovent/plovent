@@ -186,6 +186,7 @@ export interface Scan {
  * scan is billed on, and what `estimateScan` needs.
  */
 export interface QueryPlan {
+	funnelStage?: import("./basin-funnel.ts").FunnelStage | undefined;
 	sql: string;
 	/** Columns read from whichever table `source` names, partition key included. */
 	reads: string[];
