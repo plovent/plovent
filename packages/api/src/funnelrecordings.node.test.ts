@@ -225,6 +225,80 @@ describe.skipIf(!hasDuckDb())("a funnel's actors with their recordings", () => {
 		expect(actors(plain.body)[0]).not.toHaveProperty("matched_recordings");
 	});
 
+	it("matches correlation events inside the funnel and entries for profiles and totals", async () => {
+		const { call, issue } = await setup();
+		const funnel = { ...FUNNEL, steps: [{ event: "step two" }, { event: "finish" }] };
+		const read = async (options: Json, correlation?: Json, converted = true) => {
+			const asked = {
+				kind: "actors",
+				question: { kind: "funnel_correlation", funnel, ...options },
+				correlation,
+				converted,
+			};
+			const plain = await call("/v0/query", asked);
+			const result = await call("/v0/query", { ...asked, include_recordings: true });
+			expect(result.status, JSON.stringify(result.body)).toBe(200);
+			const [listed] = actors(result.body);
+			if (!listed) throw new Error("Missing correlation actor");
+			const { matched_recordings, ...actor } = listed;
+			expect(actor).toEqual(actors(plain.body)[0]);
+			return { actor, matched_recordings };
+		};
+		const event = { event: "begin" };
+		const properties = { correlate: "event_properties", events: ["begin"] };
+		const retry = [
+			{
+				session_id: "s2",
+				events: [{ uuid: RETRY, timestamp: "2021-01-03T00:00:03.000Z", window_id: "w2" }],
+			},
+		];
+		const all = await read({ correlate: "events" }, event);
+		expect(all.actor.events).toBe(2);
+		expect(all.matched_recordings).toEqual(retry);
+		expect(
+			(await read(properties, { ...event, property: "channel", value: "second" }))
+				.matched_recordings,
+		).toEqual(retry);
+		expect(
+			(await read(properties, { ...event, property: "channel", value: "first" }))
+				.matched_recordings,
+		).toEqual([]);
+		const entry = [
+			{
+				session_id: "s2",
+				events: [{ uuid: STEP_TWO, timestamp: "2021-01-03T00:00:00.000Z", window_id: "w2" }],
+			},
+		];
+		expect((await read({})).matched_recordings).toEqual(entry);
+		expect(
+			(
+				await read(
+					{ correlate: "properties", properties: ["name"] },
+					{ property: "name", value: "p1" },
+				)
+			).matched_recordings,
+		).toEqual(entry);
+		expect(
+			(
+				await read(
+					{ funnel: { ...funnel, steps: [{ event: "step two" }, { event: "missing" }] } },
+					event,
+					false,
+				)
+			).matched_recordings,
+		).toEqual(retry);
+		const denied = await call(
+			"/v0/query",
+			{
+				kind: "actors",
+				question: { kind: "funnel_correlation", funnel },
+				include_recordings: true,
+			},
+			await issue(["person:read"]),
+		);
+		expect(denied.status).toBe(403);
+	});
+
 	it.each(["ordered", "strict", "unordered"])(
 		"%s trends match the surviving entry in the selected period",
 		async (order) => {

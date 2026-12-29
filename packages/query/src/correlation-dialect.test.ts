@@ -7,7 +7,7 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
-import { actorsPlan } from "./actors.ts";
+import { actorsPlan, matchedEvents } from "./actors.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import {
 	type CorrelationCell,
@@ -166,6 +166,15 @@ function shapes(): Array<[string, CorrelationQuery]> {
 
 /** Who each kind lists: everyone, one side, and a row of each. */
 function cells(): Array<[string, CorrelationQuery, CorrelationCell]> {
+	return selectors().flatMap(
+		([name, query, cell]): Array<[string, CorrelationQuery, CorrelationCell]> => [
+			[name, query, cell],
+			[name + " with recordings", query, { ...cell, matched: true }],
+		],
+	);
+}
+
+function selectors(): Array<[string, CorrelationQuery, CorrelationCell]> {
 	const funnel = FUNNEL;
 	return [
 		["everyone who entered", { funnel, correlate: "events" }, {}],
@@ -291,6 +300,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnel correlation's SQL, in both eng
 				actorsPlan(correlationActorRows(query, cell, given), { limit: 100 }, given),
 			);
 			expect(ducked.length, "actors").toBeGreaterThan(0);
+			if (cell.matched) expect(ducked.every((row) => matchedEvents(row).length > 0)).toBe(true);
 			// The people's columns are DuckDB's own JSON text: their ids and counts compared.
 			const pick = (rows: Array<Record<string, unknown>>) =>
 				comparable(
@@ -298,6 +308,7 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnel correlation's SQL, in both eng
 						actor: row.actor,
 						events: row.events,
 						last_seen: String(row.last_seen),
+						matches: matchedEvents(row),
 					})),
 				);
 			expect(pick(fusioned)).toEqual(pick(ducked));

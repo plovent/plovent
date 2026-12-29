@@ -1056,11 +1056,12 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		recorded &&
 		kind !== "trend" &&
 		kind !== "funnel" &&
+		kind !== "funnel_correlation" &&
 		kind !== "stickiness" &&
 		kind !== "lifecycle"
 	) {
 		throw notImplemented(
-			"Recordings are available for trends, stickiness, lifecycle and funnels.",
+			"Recordings are available for trends, stickiness, lifecycle, funnels and funnel correlations.",
 			"include_recordings",
 		);
 	}
@@ -1656,7 +1657,7 @@ async function correlationNumber(
 	answering: Answering,
 ): Promise<Opened> {
 	const { setting, query } = await funnelCorrelationOf(source, answering);
-	const cell: CorrelationCell = {};
+	const cell: CorrelationCell = { matched: question.include_recordings === true };
 	if (question.converted !== undefined) cell.converted = question.converted;
 	const row = question.correlation;
 	if (row) {

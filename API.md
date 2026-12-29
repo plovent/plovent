@@ -4437,7 +4437,7 @@ Where this differs from PostHog's:
 **Their recordings** (`include_recordings: true`), PostHog's
 `includeRecordings` and its `matched_recordings` (`ActorsQueryRunner`,
 `RecordingsHelper`, and the `matching_events` of the funnel and of
-`TrendsActorsQueryBuilder` at `6e7cc9f`) **[built for trends, stickiness, lifecycle and funnels]**. Needs `session_recording:read` beside
+`TrendsActorsQueryBuilder` at `6e7cc9f`) **[built for trends, stickiness, lifecycle, funnels and funnel correlations]**. Needs `session_recording:read` beside
 `person:read`, and a deployment that records (`not_configured` otherwise):
 
 ```json
@@ -4517,7 +4517,11 @@ Where this differs from PostHog's:
   (§3.8). The question's `refresh: true` asks the engine again.
 - **`player_url`**, where the deployment has a player, as a recording's
   (§5.8): Plovent's, beside PostHog's fields.
-- Funnel correlation, retention and paths still return `not_implemented`
+- **Funnel correlations** match the events in the selected row between
+  entry and conversion or expiry. Event properties and autocapture chains
+  filter the matches too. The list keeps up to 100 events per actor.
+  Profile rows and totals use the counted funnel entry.
+- Retention and paths still return `not_implemented`
   for `include_recordings`.
 
 ### 5.16 The project's settings **[built]**
@@ -21933,7 +21937,7 @@ the full kinds. So the same mapping covers them.
 | `trendsFilter.formulaNodes` (`formula`, `custom_name`); `ActionsLineGraphCumulative` | `formulas` (`formula`, `label`); `cumulative: true` |
 | A series' or formula's `compare_label: "previous"` rows | `results.previous` |
 | `ActorsQuery` of an `InsightActorsQuery` (`day`, `series`, `breakdown`, `compare`, `status`, `interval`), a `FunnelsActorsQuery`, a `StickinessActorsQuery`; paths' `pathStartKey`, `pathEndKey` | `actors` (§5.15): `period`, `series`, `breakdown`, `previous`, `status`, `cohort` and `interval`, `step` and `dropped`, `intervals`, `source` and `target` |
-| `includeRecordings` and `matched_recordings` | `include_recordings` and `matched_recordings`, trends, stickiness, lifecycle and funnels (§5.15) |
+| `includeRecordings` and `matched_recordings` | `include_recordings` and `matched_recordings`, trends, stickiness, lifecycle, funnels and funnel correlations (§5.15) |
 | `breakdownBy` (`InitialUTMSource`, …, `FrustrationMetrics`); `includeBounceRate`, `includeAvgTimeOnPage`, `includeHost`, `includeTrafficMetrics`; `orderBy` (`RageClicks`, `DeadClicks`, `Errors` among them); `doPathCleaning` | `breakdown` (`initial_utm_source`, …, `frustration_metrics`); `include_bounce_rate`, …; `order_by` (`rage_clicks`, `dead_clicks`, `errors`); `do_path_cleaning` |
 | `filterTestAccounts`; `pathsFilter.pathReplacements`, `localPathCleaningFilters`; `breakdownFilter.breakdown_path_cleaning` | `filter_test_accounts`; `path_replacements`, `path_cleaning_filters`; `breakdown_path_cleaning` |
 | `PathsQuery` | `paths_v1`, asked by name: `paths` is Journeys |

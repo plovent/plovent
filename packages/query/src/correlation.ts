@@ -50,7 +50,7 @@
  */
 
 import { COLUMN_PROPERTIES, PROMOTED_PROPERTIES } from "@plovent/schema";
-import type { ActorRows } from "./actors.ts";
+import { type ActorRows, matchedColumns, MATCHED_SELECT } from "./actors.ts";
 import {
 	built,
 	personsNowCte,
@@ -194,15 +194,15 @@ interface Correlated {
  * `n` is `n` people with the same stretch and the same candidates; a group,
  * once.
  */
-function correlated(query: CorrelationQuery, given: BuildOptions): Correlated {
-	const people = funnelPeople(query.funnel, given);
+function correlated(query: CorrelationQuery, given: BuildOptions, matchEntry = false): Correlated {
+	const people = funnelPeople(query.funnel, given, matchEntry);
 	const { dialect } = built(given);
 	const n = query.funnel.steps.length;
 	const won = people.reached(n);
 	const ctes = [
 		...people.ctes,
 		`actors AS (
-    SELECT person AS actor, CASE WHEN ${won} THEN 1 ELSE 0 END AS won, w, t1 AS since,
+    SELECT person AS actor, CASE WHEN ${won} THEN 1 ELSE 0 END AS won, w, t1 AS since${matchEntry ? ", mk" : ""},
         CASE WHEN ${won} THEN t${n} ELSE t1 + INTERVAL '${people.seconds} seconds' END AS until,
         sum(CASE WHEN ${won} THEN w ELSE 0 END) OVER () AS won_all, sum(w) OVER () AS all_n
     FROM people
@@ -224,7 +224,7 @@ function seenCte(
 	query: CorrelationQuery,
 	c: Correlated,
 	given: BuildOptions,
-	only: { event?: string; exclude: boolean },
+	only: { event?: string; exclude: boolean; matched?: boolean },
 ): string {
 	const b = built(given);
 	const { catalog, dialect, lag, late } = b;
@@ -235,14 +235,16 @@ function seenCte(
 		: "";
 	const where = windowSql(people.window, b, "e.");
 	const excluded = only.exclude ? (query.exclude ?? []) : [];
-	const columns = [
+	const columns = new Set([
 		"project_id",
 		"person_key",
 		"timestamp",
 		"event",
 		"__ingest_ts",
 		...people.columns,
-	];
+	]);
+	const select = only.matched ? matchedColumns(columns) : "";
+	const matches = only.matched ? MATCHED_SELECT.map(({ as }) => `, ${as}`).join("") : "";
 	const scan = (more: readonly string[], names?: readonly string[]): Scan => ({
 		table: "events",
 		columns: unique([...columns, ...more]),
@@ -256,7 +258,7 @@ function seenCte(
 		);
 		const one = only.event === undefined ? "" : `\n      AND e.event = ${literal(only.event)}`;
 		return `seen AS (
-    SELECT ${people.actor} AS actor, e.timestamp AS ts, e.event AS name,
+    SELECT ${people.actor} AS actor, e.timestamp AS ts, e.event AS name${select},
         CAST(NULL AS VARCHAR) AS k, CAST(NULL AS VARCHAR) AS v
     FROM ${catalog.events} e${join}
     WHERE ${where}${notIn("e.event", steps)}${notIn("e.event", excluded)}${one}
@@ -290,15 +292,15 @@ function seenCte(
 	const named = listed.length ? `e.event IN (${listed.map(literal).join(", ")})` : "FALSE";
 	const carried = [...PROMOTED_COLUMNS, ...(chains ? ["elements_chain", "properties"] : [])];
 	return `seen AS (
-    SELECT actor, ts, name, k, v FROM (
-        SELECT actor, ts, name,
+    SELECT actor, ts, name${matches}, k, v FROM (
+        SELECT actor, ts, name${matches},
             ${chain(dialect.jsonText("properties", literal("$event_type")), "k")} AS k,
             ${chain("elements_chain", value)} AS v,
             ${chains ? `CASE WHEN name = ${literal(AUTOCAPTURE)} THEN 1 ELSE 0 END` : "0"} AS chain
         FROM (
-            SELECT actor, ts, name, part, ${carried.join(", ")}, unnest(${keys}) AS k
+            SELECT actor, ts, name${matches}, part, ${carried.join(", ")}, unnest(${keys}) AS k
             FROM (
-                SELECT ${people.actor} AS actor, e.timestamp AS ts, e.event AS name,
+                SELECT ${people.actor} AS actor, e.timestamp AS ts, e.event AS name${select},
                     ${carried.map((column) => `e.${column} AS ${column}`).join(", ")},
                     unnest(${parts}) AS part
                 FROM ${catalog.events} e${join}
@@ -521,6 +523,8 @@ export function readCorrelation(
  * reads it.
  */
 export interface CorrelationCell {
+	/** Match the events behind this row, or the counted entry for totals and profiles. */
+	matched?: boolean;
 	row?: {
 		event?: string;
 		property?: string;
@@ -543,14 +547,20 @@ export function correlationActorRows(
 	given: BuildOptions,
 ): ActorRows {
 	check(query);
-	const c = correlated(query, given);
+	const matched = !cell.matched
+		? undefined
+		: cell.row && query.correlate !== "properties"
+			? "events"
+			: "actor";
+	const c = correlated(query, given, matched === "actor");
 	const ctes = [...c.ctes];
 	const where: string[] = [];
 	if (cell.converted !== undefined) where.push(`a.won = ${cell.converted ? 1 : 0}`);
 	const row = cell.row;
 	let sql: string;
+	const entry = `SELECT a.actor, a.since AS ts${matched === "actor" ? ", a.mk" : ""} FROM actors a`;
 	if (!row) {
-		sql = `SELECT a.actor, a.since AS ts FROM actors a`;
+		sql = entry;
 	} else if (query.correlate === "properties") {
 		ctes.push(profilesCte(c, given));
 		const value = c.dialect.jsonText("pr.properties", literal(row.property ?? ""));
@@ -559,9 +569,11 @@ export function correlationActorRows(
 				? `${value} IS NULL`
 				: `${value} = ${literal(row.value)}`,
 		);
-		sql = `SELECT a.actor, a.since AS ts FROM actors a LEFT JOIN profiles pr ON pr.key = a.actor`;
+		sql = `${entry} LEFT JOIN profiles pr ON pr.key = a.actor`;
 	} else {
-		ctes.push(seenCte(query, c, given, { event: row.event ?? "", exclude: false }));
+		ctes.push(
+			seenCte(query, c, given, { event: row.event ?? "", exclude: false, matched: cell.matched }),
+		);
 		const same = (column: string, value: string | null | undefined) =>
 			value === null || value === undefined
 				? `s.${column} IS NULL`
@@ -571,7 +583,7 @@ export function correlationActorRows(
 				where.push(same("k", row.event_type), same("v", row.elements_chain));
 			else where.push(same("k", row.property), same("v", row.value));
 		}
-		sql = `SELECT a.actor, s.ts FROM actors a JOIN seen s ON s.actor = a.actor AND s.ts > a.since AND s.ts < a.until`;
+		sql = `SELECT a.actor, s.ts${matched ? ", s.msid, s.meid, s.mwid" : ""} FROM actors a JOIN seen s ON s.actor = a.actor AND s.ts > a.since AND s.ts < a.until`;
 	}
 	if (where.length) sql += `\nWHERE ${where.join(" AND ")}`;
 	const { people } = c;
@@ -579,6 +591,7 @@ export function correlationActorRows(
 	const sessions = people.by === "session";
 	return {
 		ctes,
+		...(matched ? { matched } : {}),
 		sql: sessions
 			? `SELECT r.*, sp.ap AS person FROM (${sql}) r LEFT JOIN (SELECT person, min(ap) AS ap FROM ev GROUP BY person) sp ON sp.person = r.actor`
 			: sql,

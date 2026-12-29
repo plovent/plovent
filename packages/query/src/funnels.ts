@@ -1178,9 +1178,18 @@ export interface FunnelPeople {
 	by?: "session" | "value";
 }
 
-export function funnelPeople(input: FunnelQuery, given: BuildOptions): FunnelPeople {
+export function funnelPeople(
+	input: FunnelQuery,
+	given: BuildOptions,
+	matchEntry = false,
+): FunnelPeople {
 	const { breakdown: _breakdown, view: _view, ...steps } = input;
-	return funnelBuilt(steps, given, undefined, true) as FunnelPeople;
+	return funnelBuilt(
+		steps,
+		given,
+		matchEntry ? { step: 1, matched: true } : undefined,
+		true,
+	) as FunnelPeople;
 }
 
 function funnelBuilt(
