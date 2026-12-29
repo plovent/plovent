@@ -544,6 +544,15 @@ async function appStandIn(request: Request, url: URL): Promise<Response> {
 		return Response.json({ detail: "not the app's token" }, { status: 401 });
 	}
 	const body = request.method === "GET" ? null : await request.text();
+	if (body?.includes('"slack_code"')) {
+		if (
+			url.pathname !== "/v0/alerts/0193a0a0-0000-7000-8000-000000000001/destinations" ||
+			request.headers.get("x-plovent-project") !== "shop" ||
+			JSON.parse(body).slack_code !== "approved"
+		)
+			return new Response(null, { status: 400 });
+		return Response.json({ hog_function_ids: ["slack"] }, { status: 201 });
+	}
 	if (body?.includes('"busy"')) {
 		return Response.json({ detail: "busy" }, { status: 503, headers: { "retry-after": "2" } });
 	}
@@ -780,6 +789,7 @@ export default defineConfig(async () => ({
 			miniflare: {
 				bindings: {
 					AUTH_URL: "https://auth.test",
+					SLACK_CLIENT_ID: "configured-client",
 					MCP_RESOURCE: "https://mcp.test/mcp",
 					BETTER_AUTH_SECRET: "test-secret-that-is-at-least-32-bytes-long",
 					ALLOW_DYNAMIC_REGISTRATION: "true",

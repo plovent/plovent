@@ -90,10 +90,10 @@ import {
 	groupJson,
 	keyOf,
 	requestConfig,
-	slackNotBuilt,
 	TEMPLATE_OF,
 	writeGroup,
 } from "./alertdestinations.ts";
+import { channelIndex, connectedSlack, installSlack } from "./slack.ts";
 import { alertCapRefusal } from "./agentpolicy.ts";
 import { PolicyRefusal } from "./agentwrites.ts";
 import { ApiError, conflict, invalid, notConfigured, notFound } from "./errors.ts";
@@ -1306,7 +1306,18 @@ export async function listAlertDestinations(c: AlertDestinationsContext, id: str
 	await noticedAlert(c.library, id, c.holds);
 	const { flags, deps } = destinationsOf(c);
 	const owned = ownedAlertDestinations(await flags.listHogFunctions(), id);
-	const groups = destinationGroups(owned, await openedConfigs(owned, deps.box));
+	const configs = await openedConfigs(owned, deps.box);
+	const channels = await channelIndex(deps, configs);
+	for (const [key, config] of configs) {
+		const url = config?.webhook_url;
+		const channel = typeof url === "string" ? channels.get(url) : undefined;
+		if (channel)
+			configs.set(key, {
+				slack_workspace_id: channel.workspace,
+				slack_channel_id: channel.channel,
+			});
+	}
+	const groups = destinationGroups(owned, configs);
 	const statuses = await statusesOf(owned, deps.object);
 	const byId = new Map(owned.map((fn) => [fn.id, fn]));
 	return {
@@ -1325,8 +1336,7 @@ export async function listAlertDestinations(c: AlertDestinationsContext, id: str
  * PostHog's sub-template's words; email the alert firing, failing and
  * turned off, which PostHog emails an alert's subscribed users. Five active
  * destinations at most, PostHog's limit; one already sending there refused.
- * Slack by workspace and channel, PostHog's, is 501, after PostHog's checks
- * of its fields. The ids made.
+ * Slack workspace and channel ids reuse an OAuth grant in this project.
  *
  * PostHog keeps this to Slack because `alert:write` may be granted to an
  * agent while a URL or an address is the caller's to choose; here making
@@ -1337,7 +1347,11 @@ export async function createAlertDestination(
 	id: string,
 	raw: unknown,
 ) {
-	const body = destinationBodyOf(raw, "a destination", DESTINATION_FIELDS);
+	const body = destinationBodyOf(
+		raw,
+		"a destination",
+		new Set([...DESTINATION_FIELDS, "slack_code"]),
+	);
 	// PostHog's serializer's default.
 	const kind = body.type === undefined ? "slack" : body.type;
 	if (kind === null) throw invalid("invalid_value", "This field may not be null.", "type");
@@ -1345,8 +1359,19 @@ export async function createAlertDestination(
 	if (!(ALERT_DESTINATION_KINDS as readonly string[]).includes(text)) {
 		throw invalid("invalid_choice", `"${text}" is not a valid choice.`, "type");
 	}
-	const request = destinationRequestOf(body, text);
-	if (request.type === "slack_app") throw slackNotBuilt("An alert");
+	const code = body.slack_code;
+	if (
+		code !== undefined &&
+		(text !== "slack" ||
+			typeof code !== "string" ||
+			Object.keys(body).some((k) => k !== "type" && k !== "slack_code"))
+	)
+		throw invalid(
+			"invalid_value",
+			"A Slack authorization code must be submitted on its own.",
+			"slack_code",
+		);
+	const requested = code === undefined ? destinationRequestOf(body, text) : undefined;
 	const view = await noticedAlert(c.library, id, c.holds);
 	const { flags, deps } = destinationsOf(c);
 	const functions = await flags.listHogFunctions();
@@ -1358,10 +1383,29 @@ export async function createAlertDestination(
 		);
 	}
 	const owned = ownedAlertDestinations(functions, id);
+	// Never redeem an expiring OAuth code on a limited credential's behalf.
+	const grant = typeof code === "string" ? await installSlack(deps, code) : undefined;
+	const target = grant ?? (requested?.type === "slack_app" ? requested : undefined);
+	const request = target
+		? {
+				type: "slack" as const,
+				webhook_url: grant?.url ?? (await connectedSlack(deps, functions, target)),
+			}
+		: requested;
+	if (!request || request.type === "slack_app")
+		throw invalid("invalid_value", "Missing Slack destination.");
 	const template = TEMPLATE_OF[request.type] as string;
 	const wanted = keyOf(template, requestConfig(request));
 	const configs = await openedConfigs(owned, deps.box);
-	if (owned.some((fn) => keyOf(fn.template_id as string, configs.get(fn.id) ?? null) === wanted)) {
+	const duplicateChannel =
+		target &&
+		[...(await channelIndex(deps, configs)).values()].some(
+			(at) => at.workspace === target.workspace && at.channel === target.channel,
+		);
+	if (
+		duplicateChannel ||
+		owned.some((fn) => keyOf(fn.template_id as string, configs.get(fn.id) ?? null) === wanted)
+	) {
 		throw invalid("invalid_value", "This destination is already configured for this alert.");
 	}
 	const alert = { id: view.id, name: view.name };

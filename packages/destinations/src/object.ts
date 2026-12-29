@@ -72,6 +72,12 @@ const PRUNE_EVERY_MS = 24 * HOUR_MS;
 const PRUNE_AGAIN_MS = 1_000;
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS slack_workspaces (
+ id INTEGER PRIMARY KEY, team TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS slack_channels (
+ fingerprint TEXT PRIMARY KEY, workspace INTEGER NOT NULL, channel TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS watcher (
 	id TEXT PRIMARY KEY,
 	pool REAL,
@@ -607,6 +613,31 @@ export class DestinationsState {
 		return report.results.length > 0 ? this.watcher.observeResults(report.results) : [];
 	}
 
+	// The only copy of the webhook credential is the function's sealed input.
+	// This project-local index lets another alert reuse a connected channel.
+	registerSlack(team: string, channel: string, fingerprint: string): number {
+		this.sql.exec("INSERT OR IGNORE INTO slack_workspaces(team) VALUES (?)", team);
+		const [row] = this.sql
+			.exec<{ id: number }>("SELECT id FROM slack_workspaces WHERE team=?", team)
+			.toArray();
+		if (!row) throw new Error("Could not register Slack workspace");
+		this.sql.exec(
+			"INSERT OR REPLACE INTO slack_channels(fingerprint,workspace,channel) VALUES (?,?,?)",
+			fingerprint,
+			row.id,
+			channel,
+		);
+		return row.id;
+	}
+	slackChannels(fingerprints: string[]) {
+		return this.sql
+			.exec<{ fingerprint: string; workspace: number; channel: string }>(
+				"SELECT fingerprint,workspace,channel FROM slack_channels WHERE fingerprint IN (SELECT value FROM json_each(?))",
+				JSON.stringify(fingerprints),
+			)
+			.toArray();
+	}
+
 	/** Functions' states as kept, forced ones as forced (`getPersistedStates`). */
 	statuses(ids: string[]): Record<string, WatcherFunctionState> {
 		return this.watcher.persistedStates(ids);
@@ -1129,6 +1160,12 @@ export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 		return changes;
 	}
 
+	async registerSlack(team: string, channel: string, fingerprint: string) {
+		return this.tables().registerSlack(team, channel, fingerprint);
+	}
+	async slackChannels(keys: string[]) {
+		return this.tables().slackChannels(keys);
+	}
 	async statuses(ids: string[]): Promise<Record<string, WatcherFunctionState>> {
 		return this.tables().statuses(ids);
 	}
@@ -1176,6 +1213,10 @@ export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 
 /** What the API and the consumer ask of a project's destinations' object. */
 export interface DestinationsObject {
+	registerSlack?(team: string, channel: string, fingerprint: string): Promise<number>;
+	slackChannels?(
+		keys: string[],
+	): Promise<{ fingerprint: string; workspace: number; channel: string }[]>;
 	admit(request: AdmitRequest): Promise<Admitted>;
 	/** Deliveries of functions with delivery limits, reserved or refused (`DestinationsState.reserve`). */
 	reserve(asks: DeliveryAsk[]): Promise<Reserved>;
@@ -1197,6 +1238,8 @@ export function objectDestinations(
 ): DestinationsObject {
 	const stub = () => namespace.getByName(`destinations:${project}`);
 	return {
+		registerSlack: async (team, channel, key) => stub().registerSlack(team, channel, key),
+		slackChannels: async (keys) => stub().slackChannels(keys),
 		admit: async (request) => (await stub().admit(request)) as Admitted,
 		reserve: async (asks) => (await stub().reserve(asks)) as Reserved,
 		sent: async (keys) => (await stub().sent(keys)) as boolean[],
@@ -1235,6 +1278,12 @@ export class SqlDestinations implements DestinationsObject {
 	}
 	async report(report: Report) {
 		return this.state.report(report);
+	}
+	async registerSlack(team: string, channel: string, fingerprint: string) {
+		return this.state.registerSlack(team, channel, fingerprint);
+	}
+	async slackChannels(keys: string[]) {
+		return this.state.slackChannels(keys);
 	}
 	async statuses(ids: string[]) {
 		return this.state.statuses(ids);

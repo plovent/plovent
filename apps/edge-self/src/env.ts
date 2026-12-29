@@ -369,6 +369,8 @@ export interface Env {
 	 */
 	AUTH?: Fetcher;
 	AUTH_ISSUER?: string;
+	SLACK_CLIENT_ID?: string;
+	SLACK_CLIENT_SECRET?: string;
 	MCP_RESOURCE?: string;
 	/** The tokens `ADMIN_TOKEN` issues, hashed. Without it, only `ADMIN_TOKEN` works. */
 	TOKENS?: DurableObjectNamespace<TokenDO>;

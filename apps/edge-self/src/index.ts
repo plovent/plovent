@@ -666,6 +666,8 @@ export const DestinationsDO = lazyObject(
 		"logs",
 		"markSent",
 		"metrics",
+		"registerSlack",
+		"slackChannels",
 		"report",
 		"reserve",
 		"sent",

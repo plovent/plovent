@@ -1462,6 +1462,14 @@ export const worker = {
 					? {
 							destinations: {
 								object: objectDestinations(env.DESTINATIONS, project.id),
+								slack:
+									env.SLACK_CLIENT_ID && env.SLACK_CLIENT_SECRET && env.AUTH_ISSUER
+										? {
+												clientId: env.SLACK_CLIENT_ID,
+												clientSecret: env.SLACK_CLIENT_SECRET,
+												redirect: new URL("/slack/callback", env.AUTH_ISSUER).href,
+											}
+										: undefined,
 								box: sealed,
 								fetch: (url, init) => fetch(url, init),
 								email: emailSenderOf(env),

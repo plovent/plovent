@@ -2941,10 +2941,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	},
 	createAlertDestination: {
 		holding: async (a, holds) => {
+			const body = await readBody(a.request);
+			if (isLimited(a.caller) && body && typeof body === "object" && "slack_code" in body)
+				throw new ApiError(403, {
+					type: "permission_denied",
+					code: "forbidden",
+					detail: "Connect Slack with an unrestricted alert writer.",
+				});
 			const made = await createAlertDestination(
 				{ ...alertDestinationsOf(a, holds), review: destinationReview(a) },
 				a.id,
-				await readBody(a.request),
+				body,
 			);
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
 			return json(made, 201);

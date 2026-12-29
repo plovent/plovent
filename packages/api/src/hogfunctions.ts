@@ -44,6 +44,7 @@ import { type Clock, instantOf } from "./time.ts";
 
 /** What hog functions need besides the flags object. */
 export interface DestinationsDeps {
+	slack?: { clientId: string; clientSecret: string; redirect: string } | undefined;
 	/** The project's destinations' object: health, logs, metrics. */
 	object: DestinationsObject;
 	/** What seals and opens secret inputs; null where `ENCRYPTION_KEY` is not set. */

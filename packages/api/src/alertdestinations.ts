@@ -11,8 +11,7 @@
  *
  * Kinds: a webhook, Slack's, Microsoft Teams' and Discord's incoming
  * webhooks, and email to addresses the request names, sent through
- * Cloudflare's Email Service. Slack's as PostHog makes it, a workspace and a
- * channel posted to through an OAuth app, Plovent does not have: 501. A
+ * Cloudflare's Email Service. Slack OAuth selects a workspace and channel. A
  * Slack webhook's URL is a secret input, so what it sends to is read back
  * from its function's sealed inputs (`openedConfigs`).
  */
@@ -29,7 +28,7 @@ import {
 } from "@plovent/destinations";
 import type { FlagStore } from "@plovent/flags";
 import { MAX_DESTINATION_IDS_PER_DELETE, redactWebhookUrl } from "@plovent/library";
-import { ApiError, invalid } from "./errors.ts";
+import { invalid } from "./errors.ts";
 import { type DestinationsDeps, writeHogFunction, type Writer } from "./hogfunctions.ts";
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -259,7 +258,7 @@ function emailAddressesOfBody(value: unknown): string[] {
 
 /** What a destination request asks for, read: its kind, and where it sends; `slack_app`, PostHog's Slack. */
 export type DestinationRequest =
-	| { type: "slack_app" }
+	| { type: "slack_app"; workspace: number; channel: string }
 	| { type: "webhook"; webhook_url: string }
 	| NoticeTarget;
 
@@ -342,7 +341,12 @@ export function destinationRequestOf(
 	if (missing.length > 1) {
 		throw invalid("invalid_value", `${label} destinations require ${missing.join(" and ")}.`);
 	}
-	if (slackApp) return { type: "slack_app" };
+	if (slackApp)
+		return {
+			type: "slack_app",
+			workspace: Number(body.slack_workspace_id),
+			channel: String(body.slack_channel_id).trim(),
+		};
 	if (type === "email") return { type: "email", email_addresses: addresses as string[] };
 	const url = webhookUrl as string;
 	const patterns = CHAT_URLS[type];
@@ -356,15 +360,6 @@ export function destinationRequestOf(
 	return type === "webhook"
 		? { type: "webhook", webhook_url: url }
 		: { type: type as "slack" | "discord" | "teams", webhook_url: url };
-}
-
-/** PostHog's Slack's refusal: a workspace and a channel post through an OAuth app Plovent does not have. */
-export function slackNotBuilt(what: string): ApiError {
-	return new ApiError(501, {
-		type: "invalid_request",
-		code: "not_implemented",
-		detail: `${what}'s Slack destinations by workspace and channel post through a Slack app with OAuth, which Plovent does not have. Send a Slack incoming webhook's URL instead: \`{"type": "slack", "webhook_url": "https://hooks.slack.com/services/…"}\`.`,
-	});
 }
 
 /** The config a group of this request would read back as, for its duplicate check. */

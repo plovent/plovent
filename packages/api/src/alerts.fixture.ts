@@ -78,6 +78,8 @@ export interface AlertsProjectOptions {
 		email?: EmailSender;
 		/** What seals secret inputs, a Slack webhook's URL among them; none unless given. */
 		box?: SecretBox;
+		slack?: NonNullable<ApiOptions["destinations"]>["slack"];
+		fetch?: NonNullable<ApiOptions["destinations"]>["fetch"];
 	};
 	/** Where a person approves a change request: the auth Worker's page (§5.45). */
 	approvalPage?: ApiOptions["approvalPage"];
@@ -160,7 +162,8 @@ export function alertsProject(sql: Sql, options: AlertsProjectOptions = {}) {
 					destinations: {
 						object: new SqlDestinations(options.destinations.sql, () => now),
 						box: options.destinations.box ?? null,
-						fetch: async () => new Response("{}", { status: 200 }),
+						slack: options.destinations.slack,
+						fetch: options.destinations.fetch ?? (async () => new Response("{}", { status: 200 })),
 						...(options.destinations.email ? { email: options.destinations.email } : {}),
 					},
 				}

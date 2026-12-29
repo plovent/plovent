@@ -396,6 +396,8 @@ export const CHANNELS: Readonly<Record<ChannelKind, string>> = {
 /** Where a destination sends, as far as can be said without its credential. */
 export function whereOf(destination: AlertDestination): string {
 	if (destination.email_addresses?.length) return destination.email_addresses.join(", ");
+	if (destination.slack_channel_id)
+		return `Workspace ${destination.slack_workspace_id} · ${destination.slack_channel_id}`;
 	if (destination.webhook_url) return destination.webhook_url.replace(/^https:\/\//u, "");
 	return "";
 }

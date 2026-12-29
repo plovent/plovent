@@ -9,6 +9,7 @@
 
 import { afterEach, expect, test, vi } from "vitest";
 
+import * as apiClient from "../../lib/api.ts";
 import { button, click, renderApp, type Sent, type } from "../../lib/stand-in.tsx";
 
 const HAS = {
@@ -258,6 +259,27 @@ test("takes a channel off and deletes the alert only once asked again, in the ap
 	expect(app.router.state.location.pathname).toBe("/alerts");
 	expect(confirm).not.toHaveBeenCalled();
 });
+
+test.each([true, false])(
+	"shows the Slack OAuth choice only with full access (%s)",
+	async (full) => {
+		const configured = vi
+			.spyOn(apiClient, "SLACK_INSTALL", "get")
+			.mockReturnValue("/slack/install");
+		const scopes = vi
+			.spyOn(apiClient, "mayChange")
+			.mockImplementation((scope) => scope !== "full_access" || full);
+		try {
+			const app = await renderApp(`/alerts/${SURGE.id}`, api(), HAS);
+			unmount = app.unmount;
+			expect(document.body.textContent?.includes("Choose a channel in Slack")).toBe(full);
+			expect(document.body.querySelector('input[type="url"]')).not.toBeNull();
+		} finally {
+			configured.mockRestore();
+			scopes.mockRestore();
+		}
+	},
+);
 
 test("adds a Slack channel by its incoming webhook, refusing another host before it's sent", async () => {
 	const app = await renderApp(`/alerts/${SURGE.id}`, api(), HAS);

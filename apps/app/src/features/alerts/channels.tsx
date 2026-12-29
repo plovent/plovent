@@ -22,6 +22,7 @@ import { useState } from "react";
 import { Breaks, OnPhoneAcross, Wider } from "../../components/bits.tsx";
 import { Confirm } from "../../components/confirm.tsx";
 import {
+	SLACK_INSTALL,
 	addAlertDestination,
 	type AlertDestination,
 	isApprovalAsked,
@@ -163,6 +164,22 @@ function AddChannel({ alertId }: { alertId: string }) {
 			await queryClient.invalidateQueries({ queryKey: ["alerts", project.id] });
 		},
 	});
+	const connect = useMutation({
+		mutationFn: async () => {
+			const params = new URLSearchParams({ project: project.id, alert: alertId });
+			const res = await fetch(`${SLACK_INSTALL}?${params}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: "{}",
+			});
+			if (!res.ok) throw new Error("Check your permissions and Slack configuration.");
+			const data = (await res.json()) as { url: string };
+			const to = new URL(data.url);
+			if (to.origin !== "https://slack.com" || to.pathname !== "/oauth/v2/authorize")
+				throw new Error("Invalid Slack authorization address.");
+			location.assign(to.href);
+		},
+	});
 	const problem = destinationProblem(kind, address);
 	const email = kind === "email";
 	return (
@@ -217,6 +234,25 @@ function AddChannel({ alertId }: { alertId: string }) {
 					/>
 				</Wider>
 			</Row>
+			{kind === "slack" && SLACK_INSTALL && mayChange("full_access") && (
+				<Stack gap="xs">
+					<Row>
+						<Button
+							variant="secondary"
+							size="sm"
+							disabled={connect.isPending}
+							onClick={() => connect.mutate()}
+						>
+							Choose a channel in Slack
+						</Button>
+					</Row>
+					{connect.isError && (
+						<Text tone="muted">
+							Could not connect. Check your Slack configuration and permissions.
+						</Text>
+					)}
+				</Stack>
+			)}
 			{kind === "slack" && (
 				<Text variant="small" tone="muted" wrap="pretty">
 					<Link href={SLACK_DOCS}>How to make a Slack incoming webhook</Link>

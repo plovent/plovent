@@ -192,6 +192,9 @@ describe("an alert in words", () => {
 			enabled: true,
 			status: "healthy" as const,
 		};
+		expect(whereOf({ ...group, slack_workspace_id: 42, slack_channel_id: "C01" })).toBe(
+			"Workspace 42 · C01",
+		);
 		expect(whereOf({ ...group, webhook_url: "https://hooks.slack.com" })).toBe("hooks.slack.com");
 		expect(
 			whereOf({ ...group, type: "email", email_addresses: ["a@example.com", "b@example.com"] }),

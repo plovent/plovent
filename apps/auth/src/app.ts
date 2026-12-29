@@ -161,6 +161,7 @@ export async function app(request: Request, env: Env, auth: Auth): Promise<Respo
 	const page = new HTMLRewriter()
 		.on("meta", meta("plovent-deployment", new URL(env.MCP_RESOURCE).origin))
 		.on("meta", meta("plovent-sign-in", "/sign-in"))
+		.on("meta", meta("plovent-slack", env.SLACK_CLIENT_ID ? "/slack/install" : ""))
 		.on("meta", meta("plovent-account", "/account"))
 		// What the person may change from the app, so it offers no change they can't make.
 		.on("meta", meta("plovent-changes", changesOf(session.user as User).join(" ") || "none"))

@@ -838,6 +838,36 @@ describe("the app's changes", () => {
 		expect((await go("/v0/dashboards/4/move_tile", post({}, same))).status).toBe(404);
 	});
 
+	it("binds Slack OAuth to the signed-in browser, project and alert", async () => {
+		const { go } = await signedIn(
+			["query:read", "alert:write", "hog_function:write", "full_access"],
+			["shop"],
+		);
+		const alert = "0193a0a0-0000-7000-8000-000000000001";
+		const path = "/slack/install?project=shop&alert=" + alert;
+		expect((await go(path, post({}, { origin: "https://other.test" }))).status).toBe(403);
+		const started = await go(path, post({}));
+		expect(started.status, await started.clone().text()).toBe(200);
+		const url = new URL(((await started.json()) as { url: string }).url);
+		expect(url.origin).toBe("https://slack.com");
+		expect(url.searchParams.get("scope")).toBe("incoming-webhook");
+		expect(url.searchParams.get("redirect_uri")).toBe(AUTH + "/slack/callback");
+		const finish = "/slack/callback?code=approved&state=";
+		expect((await go(finish + "other")).status).toBe(403);
+		const callback = finish + url.searchParams.get("state");
+		const other = await signedIn(["query:read", "alert:write", "hog_function:write"], ["shop"]);
+		expect((await other.go(path, post({}))).status).toBe(403);
+		expect((await other.go(callback)).status).toBe(403);
+		const result = await go(callback);
+		expect(result.status, await result.clone().text()).toBe(303);
+		expect(result.headers.get("location")).toBe(AUTH + "/alerts/" + alert + "?project=shop");
+		expect((await go(callback)).status).toBe(403);
+		expect(
+			(await go("/v0/alerts/" + alert + "/destinations", post({ slack_code: "approved" }, same)))
+				.status,
+		).toBe(400);
+	});
+
 	it("make, change and delete alerts and their destinations, with their question's reads where held", async () => {
 		const { go } = await signedIn(
 			["query:read", "alert:write", "hog_function:write", "insight:write"],

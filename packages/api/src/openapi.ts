@@ -1540,7 +1540,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	createAlertDestination: {
 		summary:
-			"Notify a webhook, a Slack, Teams or Discord channel (by its incoming webhook), or the project's own email addresses of an alert: internal destinations naming it, made together — the alert firing, and for email its failing and turning off too. Five active at most. Needs `hog_function:write` beside `alert:write`. Slack by workspace and channel, PostHog's, is 501",
+			"Notify a webhook, a Slack, Teams or Discord channel (by its incoming webhook), or the project's own email addresses of an alert: internal destinations naming it, made together — the alert firing, and for email its failing and turning off too. Five active at most. Needs `hog_function:write` beside `alert:write`. Slack workspace and channel ids reuse a project connection",
 		parameters: [ID],
 		requestBody: { required: true, ...body("AlertDestinationRequest") },
 		responses: {

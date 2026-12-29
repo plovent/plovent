@@ -454,6 +454,8 @@ export const AlertDestinationGroup = v.object({
 		),
 	),
 	email_addresses: v.optional(v.array(v.string())),
+	slack_workspace_id: v.optional(v.number()),
+	slack_channel_id: v.optional(v.string()),
 });
 
 export const AlertDestinationList = v.object({ destinations: v.array(AlertDestinationGroup) });
@@ -632,7 +634,7 @@ export const AlertTestDelivery = v.object({
 export const AlertDestinationRequest = v.strictObject({
 	type: describe(
 		v.picklist(["webhook", "teams", "discord", "email", "slack"]),
-		"`webhook`, `slack`, `teams` and `discord` (with `webhook_url`: Slack's an incoming webhook's, `https://hooks.slack.com/services/…`), `email` (with `email_addresses`, sent through the deployment's Email Service); `slack` with `slack_workspace_id` and `slack_channel_id`, PostHog's, is 501, needing a Slack app",
+		"`webhook`, `slack`, `teams` and `discord` (with `webhook_url`: Slack's an incoming webhook's, `https://hooks.slack.com/services/…`), `email` (with `email_addresses`, sent through the deployment's Email Service); `slack` with `slack_workspace_id` and `slack_channel_id`, reuses a channel connected via Slack OAuth in this project",
 	),
 	webhook_url: v.optional(
 		describe(

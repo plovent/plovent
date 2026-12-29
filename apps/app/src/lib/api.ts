@@ -160,6 +160,7 @@ export const DEPLOYMENT = meta("plovent-deployment") ?? location.origin;
 /** Where a person signs in again, where the host signs them in. */
 const SIGN_IN = meta("plovent-sign-in");
 /** The person's account page, where the host signs them in. */
+export const SLACK_INSTALL = meta("plovent-slack");
 export const ACCOUNT = meta("plovent-account");
 /**
  * What the person may change from the app, as the host says: `none`, or

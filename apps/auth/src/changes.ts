@@ -146,6 +146,7 @@ export async function change(
 	env: Env,
 	auth: Auth,
 	route: string,
+	slackCode?: string,
 ): Promise<Response> {
 	// By its method where a path has several (a cohort's PATCH and DELETE), else by its path alone.
 	const asked = callAt(APP_CHANGES, request.method, route) ?? changeAt(route);
@@ -232,7 +233,7 @@ export async function change(
 	const answer = await env.API.fetch(`https://api.internal/v0${route}`, {
 		method: asked.method,
 		headers,
-		body: JSON.stringify(parsed),
+		body: JSON.stringify(slackCode ? { ...parsed, slack_code: slackCode } : parsed),
 	});
 	// The API's answer, its body and type, and nothing it would set on another origin.
 	return new Response(answer.body, {

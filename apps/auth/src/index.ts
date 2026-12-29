@@ -13,6 +13,7 @@
  */
 
 import { app, isAppCall, isAppPath } from "./app.ts";
+import { slack } from "./slack.ts";
 import { authForRequest, BASE_PATH } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { approvalPage, decide } from "./approvals.ts";
@@ -101,6 +102,7 @@ async function route(
 	// A change request's decision, posted from its approval page (API.md §5.45).
 	if (path === "/approve" && request.method === "POST") return decide(request, env, auth);
 	// The app's calls to the API, as the person.
+	if (path === "/slack/install" || path === "/slack/callback") return slack(request, env, auth);
 	if (isAppCall(path)) return app(request, env, auth);
 	if (request.method !== "GET")
 		return new Response(null, { status: 405, headers: { allow: "GET" } });

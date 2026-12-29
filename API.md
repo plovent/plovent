@@ -191,7 +191,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/alerts/{id}/test-delivery` | `alert:write`, and what its question needs | The alert's firing event to its destinations, as a test **[built]** |
 | | `POST /v0/alerts/simulate` | `alert:read`, `insight:read`, and what the question needs | A detector over an insight's history, every point scored **[built]** |
 | | `GET /v0/alerts/{id}/destinations` | `alert:read` and `hog_function:read`, and what its question needs | The alert's own destinations, by group: each one's kind, where it sends cut to its host, whether it is on, its health (§5.29) **[built]** |
-| | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write`, and `hog_function:write` to make one | The alert's own destinations: a webhook, Slack, Microsoft Teams, Discord or email; Slack by workspace and channel 501 (§5.29) **[built]** |
+| | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write`, and `hog_function:write` to make one | The alert's own destinations: a webhook, Slack, Microsoft Teams, Discord or email, including Slack by workspace and channel (§5.29) **[built]** |
 | Subscriptions | `GET`, `POST /v0/subscriptions`; `GET`, `PATCH /v0/subscriptions/{id}` | `subscription:read`; `subscription:write` to change, and what each of its questions needs | PostHog's insight and dashboard subscriptions: a saved insight, or 1 to 10 of a dashboard's, asked on a schedule in the project's zone, its answers handed to the project's internal destinations as `$subscription_delivered` (§5.40) **[built]** |
 | | `POST /v0/subscriptions/{id}/test-delivery` | `subscription:write`, and what each of its questions needs | One delivery now, as a test, charged to the token's hour **[built]** |
 | | `GET /v0/subscriptions/{id}/deliveries`, `…/deliveries/{delivery}` | `subscription:read` | Its deliveries, kept 90 days, without their answers **[built]** |
@@ -6763,11 +6763,10 @@ reads one.
 - **Slack** (`template-slack-webhook`, Plovent's, since 2026-12-15): `blocks`
   (Block Kit) and `text` (what a notification shows, and the message where
   blocks are not), posted to a channel's incoming webhook, PostHog's Slack
-  template's message shape. PostHog's Slack template posts through its own
-  Slack app with OAuth, which Plovent does not have; an incoming webhook
-  needs only an app the person makes in their own workspace, and posts to
-  the one channel it was added to, so PostHog's workspace, channel, bot
-  name, emoji, threads and message updates are not here. The URL
+  template's message shape. A person can supply a webhook directly or
+  authorize a channel through the deployment's Slack app (§5.29). Both post
+  only to the selected channel. Bot name, emoji, threads and message updates
+  are unavailable. The URL
   (`https://hooks.slack.com/services/…`, any other refused when it runs) is
   a secret input, sealed with `ENCRYPTION_KEY` and never read back. A header
   block past Slack's 150 characters, or a section's text past its 3,000, is
@@ -7925,9 +7924,22 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   sending there refused ("This destination is already configured for this
   alert."); email only where it is set up (404 `not_configured`). 201
   `{"hog_function_ids"}`. `type` is `slack` unless sent, PostHog's default:
-  Slack without `webhook_url`, PostHog's `slack_workspace_id` and
-  `slack_channel_id`, is checked as PostHog checks them, then 501, as it
-  needs a Slack app; with both a webhook and a workspace or channel, 400. PostHog keeps the endpoint to Slack because
+  Slack accepts either a `webhook_url` or a connected channel's numeric
+  `slack_workspace_id` and string `slack_channel_id`. The alert's
+  destination list returns these ids for channels installed via OAuth.
+  Sending both forms together returns 400. The ids work within one project
+  while at least one destination retains the sealed webhook. Deleting the
+  last one removes that connection from Plovent.
+- **Connect Slack in the app.** Enable incoming webhooks on your Slack app,
+  add `https://<auth-host>/slack/callback` as a redirect URL, and set
+  `SLACK_CLIENT_ID` on both the auth and edge-self Workers. Store
+  `SLACK_CLIENT_SECRET` as a secret on edge-self only. The deployment also
+  needs its usual `AUTH_ISSUER`, `ENCRYPTION_KEY`, FLAGS and DESTINATIONS.
+  A full-access writer chooses **Choose a channel in Slack** on the alert.
+  The callback checks the browser session and the project and alert named
+  at launch. Only the `incoming-webhook` scope is requested. Plovent keeps
+  the channel URL encrypted and discards the OAuth access token.
+- PostHog keeps the endpoint to Slack because
   `alert:write` may be an agent's while a URL or an address is the caller's
   to choose: here it needs `hog_function:write` too, the scope that already
   sends anywhere, and a limited credential's is asked of a person as a

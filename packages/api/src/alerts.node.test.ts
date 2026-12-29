@@ -1855,7 +1855,7 @@ describe("alerts' requests (Plovent's own)", () => {
 		expect(response.body.attr).toBe("snoozed_until");
 	});
 
-	it("answers 501 for a Slack destination, after PostHog's checks of its fields", async () => {
+	it("validates a Slack destination before checking the deployment", async () => {
 		const { p } = setup();
 		const insight = await insightOf(p);
 		const alert = await alertOf(p, creation(insight.id));
@@ -1867,8 +1867,8 @@ describe("alerts' requests (Plovent's own)", () => {
 			"Slack destinations require slack_workspace_id and slack_channel_id.",
 		);
 		const slack = await p.call("POST", url, { slack_workspace_id: 1, slack_channel_id: "C1" });
-		expect(slack.status).toBe(501);
-		expect(slack.body.code).toBe("not_implemented");
+		expect(slack.status).toBe(404);
+		expect(slack.body.code).toBe("not_configured");
 	});
 });
 
@@ -1919,6 +1919,68 @@ describe("an alert's own destinations (Plovent's own)", () => {
 				"**Alert '{event.properties.alert_name}' firing** for insight '{event.properties.insight_name}'\n{event.properties.breaches}",
 			),
 		);
+	});
+
+	it("connects a Slack channel, seals its URL and reuses it only inside its project", async () => {
+		const box = await secretBox(randomBytes(32).toString("base64"));
+		const slack = {
+			clientId: "client",
+			clientSecret: "secret",
+			redirect: "https://auth.test/slack/callback",
+		};
+		const hook = "https://hooks.slack.com/services/T001/B001/secretXYZ";
+		let exchanges = 0;
+		const { p } = setup({
+			destinations: {
+				sql: nodeSql(),
+				box,
+				slack,
+				fetch: async (url, init) => {
+					exchanges++;
+					expect(url).toBe("https://slack.com/api/oauth.v2.access");
+					expect(init.redirect).toBe("error");
+					expect(new Headers(init.headers).get("authorization")).toBe(
+						"Basic " + btoa("client:secret"),
+					);
+					const params = new URLSearchParams(String(init.body));
+					expect(params.get("redirect_uri")).toBe(slack.redirect);
+					if (params.get("code") === "bad") return Response.json({ ok: false, error: "secretXYZ" });
+					return Response.json({
+						ok: true,
+						team: { id: "T001" },
+						incoming_webhook: { channel_id: "C001", url: hook },
+					});
+				},
+			},
+		});
+		const make = async (project: AlertsProject) => {
+			const insight = await insightOf(project);
+			const alert = await alertOf(project, creation(insight.id));
+			return `/v0/alerts/${alert.id as string}/destinations`;
+		};
+		const path = await make(p);
+		const bad = await p.call("POST", path, { type: "slack", slack_code: "bad" });
+		expect(bad.status).toBe(400);
+		expect(JSON.stringify(bad.body)).not.toContain("secretXYZ");
+		const made = await p.call("POST", path, { type: "slack", slack_code: "good" });
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const target = { slack_workspace_id: 1, slack_channel_id: "C001" };
+		const list = await p.call("GET", path);
+		expect(list.body).toMatchObject({ destinations: [target] });
+		expect(JSON.stringify([list.body, made.body, await fns(p)])).not.toContain("secretXYZ");
+		expect((await p.call("POST", path, target)).status).toBe(400);
+		const second = await make(p);
+		const reuse = await p.call("POST", second, target);
+		expect(reuse.status, JSON.stringify(reuse.body)).toBe(201);
+		expect(exchanges).toBe(2);
+		const { p: other } = setup({ destinations: { sql: nodeSql(), box } });
+		expect((await other.call("POST", await make(other), target)).status).toBe(400);
+		for (const [route, ids] of [
+			[path, made.body.hog_function_ids],
+			[second, reuse.body.hog_function_ids],
+		] as const)
+			expect((await p.call("POST", route + "/delete", { hog_function_ids: ids })).status).toBe(204);
+		expect((await p.call("POST", path, target)).status).toBe(400);
 	});
 
 	it("makes a Slack destination from an incoming webhook, its URL sealed, each webhook once", async () => {

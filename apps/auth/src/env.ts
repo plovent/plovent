@@ -6,6 +6,7 @@ export interface Env extends MailEnv {
 	AUTH_DB: D1Database;
 	/** This Worker's own origin, such as `https://auth.example.com`. */
 	AUTH_URL: string;
+	SLACK_CLIENT_ID?: string;
 	/** The MCP endpoint every token is for, such as `https://example.com/v0/mcp`. */
 	MCP_RESOURCE: string;
 	/** Signs sessions and the queries handed between pages. `wrangler secret put BETTER_AUTH_SECRET`. */
