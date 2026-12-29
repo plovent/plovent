@@ -202,6 +202,77 @@ describe.skipIf(!hasDuckDb())("a trend's actors with their recordings", () => {
 		...(id ? { id } : {}),
 	});
 
+	it("matches retention entries and the returns that qualified for each interval", async () => {
+		const later = "2021-01-23 20:02";
+		const middle = "2021-01-22 20:01";
+		const third = "306e5a5e-e001-4293-af81-ac73e194569d";
+		const engine = engineOf(
+			[
+				seen("u1", NOW, "s1", FIRST),
+				seen("u1", middle, "s2", SECOND),
+				seen("u1", later, "s3", third),
+				seen("u1", later, "s4", "406e5a5e-e001-4293-af81-ac73e194569d"),
+			],
+			[],
+			[
+				{ session: "s1", at: NOW },
+				{ session: "s2", at: middle },
+				{ session: "s3", at: later },
+				{ session: "s4", at: later },
+			],
+		);
+		const { actors, call } = await setup(engine, "2021-01-24T20:00:00Z");
+		const read = async (interval: number, options: Json) => {
+			const request = {
+				question: {
+					kind: "retention",
+					target: { event: "pageview" },
+					returning: { event: "pageview" },
+					window: { from: "2021-01-21", to: "2021-01-25" },
+					total_intervals: 4,
+					...options,
+				},
+				cohort: "2021-01-21",
+				interval,
+			};
+			const [listed] = await actors(request);
+			if (!listed) throw new Error("Missing retention actor");
+			const { matched_recordings, ...actor } = listed;
+			const plain = await call({ kind: "actors", ...request });
+			expect((plain.body.results as Json).actors).toEqual([actor]);
+			return { matched_recordings, events: actor.events };
+		};
+		for (const retention_type of [
+			"retention_recurring",
+			"retention_first_time",
+			"retention_first_ever_occurrence",
+		]) {
+			for (const extra of [
+				{},
+				{ time_window_mode: "24_hour_windows" },
+				{ aggregation_type: "sum", aggregation_property: "amount" },
+			]) {
+				const options = { retention_type, ...extra };
+				expect((await read(0, options)).matched_recordings).toEqual([
+					{ session_id: "s1", events: [event(FIRST, NOW, "w1")] },
+				]);
+				expect((await read(1, options)).matched_recordings).toEqual([
+					{ session_id: "s2", events: [event(SECOND, middle, "w2")] },
+				]);
+			}
+		}
+		for (const options of [{ custom_brackets: [2] }, { cumulative: true }]) {
+			const got = await read(1, { ...options, minimum_occurrences: 2 });
+			expect(got.events).toBe(1);
+			expect(got.matched_recordings).toHaveLength(2);
+			expect(got.matched_recordings).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ session_id: "s3" }),
+					expect.objectContaining({ session_id: "s4" }),
+				]),
+			);
+		}
+	});
 	it("matches path nodes, edge destinations and chain ends in journey order", async () => {
 		const later = "2021-01-21 20:01";
 		const source = { event: "start" };

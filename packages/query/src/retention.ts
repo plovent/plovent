@@ -96,7 +96,7 @@ import type { CohortLine } from "./trends.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow, WeekStart } from "./types.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
 import { Zone } from "./zone.ts";
-import type { ActorRows } from "./actors.ts";
+import { type ActorRows, MATCHED_SELECT } from "./actors.ts";
 
 export interface RetentionEntity {
 	/** An event name, or null for any event. */
@@ -279,6 +279,7 @@ GROUP BY 1, 2, 4, 5`,
  * `retentionPeriods`, an interval or bracket, and a breakdown's line.
  */
 export interface RetentionCell {
+	matched?: boolean;
 	cohort: number;
 	/** 0 the cohort itself; k, those of it who came back k periods later, or in bracket k. */
 	interval: number;
@@ -301,13 +302,15 @@ export function retentionActorRows(
 	cell: RetentionCell,
 	given: BuildOptions,
 ): ActorRows {
-	const parts = retentionParts(input, { ...given, source: "raw" }, true);
+	const parts = retentionParts(input, { ...given, source: "raw" }, true, cell.matched);
 	const { query, ctes, all, recurring, key } = parts;
 	const c = Math.trunc(cell.cohort);
 	const k = Math.trunc(cell.interval);
 	const extra: string[] = [];
 	const where = [`s = ${c}`, query.cumulative ? `k >= ${k}` : `k = ${k}`];
-	let source = parts.cells;
+	// Keep the actual qualifying periods, even when cumulative counts
+	// collapse them to kmax. A later return may be the only one that counts.
+	let source = "cells";
 	if (query.breakdown && cell.kind !== undefined) {
 		if (cell.kind === 2) {
 			// "Other": the values past the limit, ranked as the answer ranks them.
@@ -320,32 +323,35 @@ export function retentionActorRows(
 			source = "others";
 		} else where.push(cell.kind === 1 ? "v IS NULL" : `v = ${literal(cell.bucket ?? "")}`);
 	}
-	extra.push(`chosen AS (SELECT DISTINCT ${key} FROM ${source} WHERE ${where.join(" AND ")})`);
-	// The events that count there: the cells' own where they keep them; the
-	// returns in the interval's periods; the cohort's target events, or its first.
+	const fields = cell.matched ? ", msid, meid, mwid" : "";
+	const returns = !parts.timed && k > 0;
+	extra.push(
+		`chosen AS (SELECT DISTINCT ${key}${returns ? ", r AS idx" : ""} FROM ${source} WHERE ${where.join(" AND ")})`,
+	);
+	// Join calendar returns on the actual qualifying period. This excludes
+	// returns below the minimum in another period of the same bracket.
 	let events: string;
 	let on = key;
 	if (parts.timed) {
-		events = `SELECT ${key}, ts FROM ${parts.cells} WHERE s = ${c} AND k = ${k}`;
-	} else if (k > 0) {
-		const span = query.brackets?.length ? bracketSpans(query.brackets)[k - 1] : undefined;
-		const at = span ? `idx >= ${c + span[0]} AND idx <= ${c + span[1]}` : `idx = ${c + k}`;
-		events = `SELECT ${parts.rowKey}, ts FROM ${parts.rows} WHERE r = 1 AND ${at}`;
-		on = parts.rowKey;
+		events = `SELECT ${key}, ts${fields} FROM cells WHERE s = ${c} AND k ${query.cumulative && k > 0 ? ">=" : "="} ${k}`;
+	} else if (returns) {
+		on = `${parts.rowKey}, idx`;
+		events = `SELECT ${on}, ts${fields} FROM ${parts.rows} WHERE r = 1`;
 	} else if (recurring) {
-		events = `SELECT ${parts.rowKey}, ts FROM ${parts.rows} WHERE t = 1 AND idx = ${c}`;
 		on = parts.rowKey;
+		events = `SELECT ${on}, ts${fields} FROM ${parts.rows} WHERE t = 1 AND idx = ${c}`;
 	} else {
-		events = `SELECT ${key}, min(first_ts) AS ts FROM ${parts.anchors} GROUP BY ${key}`;
+		events = `SELECT ${key}, first_ts AS ts${fields} FROM ${parts.anchors}`;
 	}
 	extra.push(`counted_events AS (${events})`);
 	const joined = on
 		.split(", ")
-		.map((column) => `ev.${column} IS NOT DISTINCT FROM ch.${column}`)
+		.map((column) => `(ev.${column} IS NOT DISTINCT FROM ch.${column})`)
 		.join(" AND ");
 	return {
 		ctes: [...ctes, ...extra],
-		sql: `SELECT DISTINCT ch.person AS actor, ev.ts FROM chosen ch LEFT JOIN counted_events ev ON ${joined}`,
+		...(cell.matched ? { matched: "events" as const, distinctTimes: true } : {}),
+		sql: `SELECT DISTINCT ch.person AS actor, ev.ts${fields} FROM chosen ch LEFT JOIN counted_events ev ON ${joined}`,
 		// The rows read again, for the events listed.
 		scans: [...all, ...all.filter((scan) => scan.table === "events")],
 		...(query.aggregation ? { group: query.aggregation } : {}),
@@ -358,7 +364,7 @@ export function retentionActorRows(
  * at, with an aggregate each value `x`; and `kmax`, each one's furthest, for
  * `cumulative`. With `ts`, each row's time kept.
  */
-function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean) {
+function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean, matched = false) {
 	// Rounded down to the roll interval, so the same question is the same SQL.
 	const query: RetentionQuery = { ...input, window: quantizeWindow(input.window, given) };
 	const b = built(given);
@@ -375,6 +381,12 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		return `CAST(round((date_part('epoch', ${start}) - ${base / 1000}) / ${UNIT_SECONDS[query.interval]}) AS BIGINT)`;
 	};
 
+	const match = matched ? MATCHED_SELECT : [];
+	const fields = match.map(({ as }) => `, ${as}`).join("");
+	// Where the cell retains just the first instant, carry one event's
+	// fields together, breaking timestamp ties deterministically.
+	const firstMatch = (time: string) =>
+		match.map(({ as }) => `, ${dialect.first(as, `${time}, meid, msid, mwid`)} AS ${as}`).join("");
 	const type = query.type ?? "retention_recurring";
 	const recurring = type === "retention_recurring";
 	const firstEver = type === "retention_first_ever_occurrence";
@@ -530,6 +542,10 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		];
 		if (!query.aggregation) columns.add("sample_interval");
 		if (withTime) select.push("e.timestamp AS ts");
+		for (const { column, as } of match) {
+			select.push(`e.${column} AS ${as}`);
+			columns.add(column);
+		}
 		if (perEvent && part) {
 			select.push(`${partValueSql(part, inWhere)} AS v`);
 			for (const column of partColumns(part, inWhere)) columns.add(column);
@@ -633,9 +649,11 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 				select: [
 					...(value && !perEvent ? [{ sql: value, as: "v" }] : []),
 					{ sql: actorWeight, as: "w" },
+					...match.map(({ column, as }) => ({ sql: `e.${column}`, as })),
 				],
 				columns: [
 					...(value && !perEvent ? valueColumns : []),
+					...match.map(({ column }) => column),
 					...(query.aggregation ? [] : ["sample_interval"]),
 				],
 				...(value && !perEvent ? { properties: valueProperties } : {}),
@@ -671,7 +689,7 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			);
 		} else {
 			ctes.push(
-				`a0 AS (SELECT person, min(first_ts) AS t0, min(w) AS w${firstValue ? ", min(v) AS av" : ""} FROM t GROUP BY person)`,
+				`a0 AS (SELECT person, min(first_ts) AS t0, min(w) AS w${firstMatch("first_ts")}${firstValue ? ", min(v) AS av" : ""} FROM t GROUP BY person)`,
 			);
 			ctes.push(
 				`ra AS (SELECT x.*, a.t0${firstValue ? ", a.av" : ""} FROM ${rowsName} x JOIN a0 a ON a.person = x.person)`,
@@ -686,17 +704,17 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		// buckets have it. Otherwise from the first rows, and returns after.
 		const fromRows = recurring || perEvent;
 		const source = fromRows
-			? `SELECT person, ${v}${s0} AS s, unnest(CASE WHEN r = 1 THEN ${dialect.array("0", windowOf)} ELSE ${dialect.array("0")} END) AS k, r, ts, w FROM ra WHERE t0 IS NOT NULL AND ts >= t0`
+			? `SELECT person, ${v}${s0} AS s, unnest(CASE WHEN r = 1 THEN ${dialect.array("0", windowOf)} ELSE ${dialect.array("0")} END) AS k, r, ts, w${fields} FROM ra WHERE t0 IS NOT NULL AND ts >= t0`
 			: `${
 					lines
-						? `SELECT DISTINCT person, v, ${index("first_ts", query.zone)} AS s, 0 AS k, 0 AS r, first_ts AS ts, w FROM tv`
-						: `SELECT person, ${v}${s0} AS s, 0 AS k, 0 AS r, t0 AS ts, w FROM a0`
+						? `SELECT DISTINCT person, v, ${index("first_ts", query.zone)} AS s, 0 AS k, 0 AS r, first_ts AS ts, w${fields} FROM tv`
+						: `SELECT person, ${v}${s0} AS s, 0 AS k, 0 AS r, t0 AS ts, w${fields} FROM a0`
 				}
         UNION ALL
-        SELECT person, ${v}${s0} AS s, ${windowOf} AS k, r, ts, w FROM ra WHERE r = 1 AND ts >= t0`;
+        SELECT person, ${v}${s0} AS s, ${windowOf} AS k, r, ts, w${fields} FROM ra WHERE r = 1 AND ts >= t0`;
 		// A window is a return where the returning event happened often enough in it.
 		ctes.push(`cells AS (
-    SELECT ${key}, s, k, min(ts) AS ts, min(w) AS w
+    SELECT ${key}, s, k, min(ts) AS ts, min(w) AS w${firstMatch("ts")}
     FROM (
         ${source}
     ) x
@@ -713,12 +731,12 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		const same = JSON.stringify(query.target) === JSON.stringify(query.returning);
 		if (recurring) {
 			ctes.push(
-				`starts AS (SELECT ${rowKey}, idx AS s, min(ts) AS start_ts, min(w) AS w FROM ${rowsName} WHERE t = 1 GROUP BY ${rowKey}, idx)`,
+				`starts AS (SELECT ${rowKey}, idx AS s, min(ts) AS start_ts, min(w) AS w${firstMatch("ts")} FROM ${rowsName} WHERE t = 1 GROUP BY ${rowKey}, idx)`,
 			);
 		} else {
 			ctes.push(`starts AS (
-    SELECT ${key}, s, min(first_ts) AS start_ts, min(w) AS w
-    FROM (SELECT ${key}, first_ts, w, ${index("first_ts", query.zone)} AS s FROM ${anchors}) a
+    SELECT ${key}, s, min(first_ts) AS start_ts, min(w) AS w${firstMatch("first_ts")}
+    FROM (SELECT ${key}, first_ts, w${fields}, ${index("first_ts", query.zone)} AS s FROM ${anchors}) a
     GROUP BY ${key}, s
 )`);
 		}
@@ -728,13 +746,13 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			.map((column) => `c.${column}`)
 			.join(", ");
 		ctes.push(`cells AS (
-    SELECT ${cols}, c.s, ro.idx - c.s AS k, ro.x, ro.ts, c.w
+    SELECT ${cols}, c.s, ro.idx - c.s AS k, ro.x, ro.ts, c.w${match.map(({ as }) => `, ro.${as}`).join("")}
     FROM starts c
     JOIN ${rowsName} ro ON ro.person = c.person${on}
     WHERE ro.r = 1 AND ro.idx >= c.s AND ro.idx - c.s < ${n}
       AND (ro.idx > c.s OR ro.ts ${same ? ">=" : ">"} c.start_ts)
     UNION ALL
-    SELECT ${key}, s, 0 AS k, 0 AS x, start_ts AS ts, w FROM starts
+    SELECT ${key}, s, 0 AS k, 0 AS x, start_ts AS ts, w${fields} FROM starts
 )`);
 		timed = true;
 	} else {

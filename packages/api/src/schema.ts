@@ -2698,7 +2698,7 @@ export const Actors = v.strictObject({
 		v.pipe(
 			v.boolean(),
 			v.description(
-				"PostHog's `includeRecordings`: each actor with `matched_recordings`, the recorded sessions of the events the number counts them at. Available for trends, stickiness, lifecycle, funnels, funnel correlations and paths. Path edges match the destination event. Funnel trends match the counted entry. Correlations match the selected events or, for profiles and totals, the funnel entry. It requires `session_recording:read`.",
+				"PostHog's `includeRecordings`: each actor with `matched_recordings`, the recorded sessions of the events the number counts them at. Available for all actor lists. Retention matches cohort entries or qualifying returns. Path edges match the destination event. Funnel trends match the counted entry. Correlations match the selected events or, for profiles and totals, the funnel entry. It requires `session_recording:read`.",
 			),
 		),
 	),

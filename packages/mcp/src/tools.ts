@@ -3470,7 +3470,7 @@ const toolsAll = (): readonly Tool[] => [
 		name: "experiment",
 		title: "Experiment results and exposures",
 		description:
-			"An experiment's results for one metric, as PostHog's experiments compute them: who saw which variant of its flag from its start — `$feature_flag_called`, a custom exposure, or an activation after it — and each variant's mean, funnel, ratio or retention against the baseline, Bayesian (chance to win, credible interval) or frequentist (p-value, confidence interval, sequential if asked), with CUPED if asked, the lift as `delta`, broken down by up to three properties; bot-marked exposures and events left out. `view: \"exposures\"`: who saw which variant, day by day and cumulative, with the sample ratio mismatch check against the flag's split and the bias of those who saw more than one; the bots left out, by variant (`bots.excluded`), and the check with them in (a mismatch only once they are out says they were left out unevenly); and how cookieless visitors were counted. Name a saved one by `experiment_id` alone, or its flag by `flag`.",
+			'Compare variants against baseline on a mean, funnel, ratio or retention metric. Returns lift (`delta`) and Bayesian or frequentist statistics, optionally sequential or CUPED, with up to three breakdowns. Bot events are excluded. Use `view: "exposures"` for daily and cumulative counts, sample ratio mismatch, multi-variant bias, bots and cookieless visitors. Supply `experiment_id` alone for a saved experiment or `flag` for a custom query.',
 		scopes: ["query:read"],
 		feature: "query",
 		aliases: { id: "experiment_id", key: "flag", flag_key: "flag" },
@@ -3854,7 +3854,7 @@ const toolsAll = (): readonly Tool[] => [
 	{
 		name: "find_actors",
 		title: "Who is behind a number",
-		description: `The people, or groups, behind one number of a trend, funnel, funnel correlation, retention, stickiness, lifecycle or paths question: the question as asked, and which number — a trend's \`series\` and \`period\` and breakdown line, a funnel's \`step\` (or \`dropped\`), a funnel correlation's row (\`correlation\`) and \`converted\`, a retention \`cohort\` and \`interval\`, stickiness' \`intervals\`, lifecycle's \`period\` and \`status\`, a journey's \`element\`, a \`paths_v1\` path's \`source\` and \`target\`. Most events first; at most ${MAX_ROWS} a call. With \`include_recordings\`, which needs \`session_recording:read\`, a trend's or a funnel step's actors each list the recorded sessions of the events counted, with \`player_url\`.`,
+		description: `List people or groups behind a report number, most events first (up to ${MAX_ROWS}). Pass the original question and selectors. Trends use series, period and breakdown. Funnels use step or period and dropped. Correlations use correlation and converted. Retention uses cohort and interval, stickiness uses intervals, lifecycle uses period and status. Paths use element or, for paths_v1, source and target. Set include_recordings to list matched sessions and available player links (requires session_recording:read).`,
 		scopes: ["person:read", "group:read"],
 		feature: "query",
 		inputSchema: question("Actors", MAX_ROWS),

@@ -76,7 +76,7 @@ import {
 } from "@plovent/query";
 import { EVENTS_VIEW, personKeyFor } from "@plovent/schema";
 import { actionNamed, withAction } from "./actions.ts";
-import { invalid, notConfigured, notImplemented } from "./errors.ts";
+import { invalid, notConfigured } from "./errors.ts";
 import { nulIn } from "./nul.ts";
 import { uuidOf } from "./surveys.ts";
 import { readable, readFilters, readOwnFilters } from "./filters.ts";
@@ -1052,21 +1052,6 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		}
 	}
 	const recorded = question.include_recordings === true;
-	if (
-		recorded &&
-		kind !== "trend" &&
-		kind !== "funnel" &&
-		kind !== "funnel_correlation" &&
-		kind !== "paths" &&
-		kind !== "paths_v1" &&
-		kind !== "stickiness" &&
-		kind !== "lifecycle"
-	) {
-		throw notImplemented(
-			"Recordings are available for trends, stickiness, lifecycle, funnels, funnel correlations and paths.",
-			"include_recordings",
-		);
-	}
 	const source = question.question;
 	const opened =
 		source.kind === "trend"
@@ -1524,7 +1509,7 @@ async function retentionNumber(
 			"interval",
 		);
 	}
-	const cell: RetentionCell = { cohort, interval };
+	const cell: RetentionCell = { cohort, interval, matched: question.include_recordings };
 	if (question.breakdown !== undefined || question.other) {
 		if (!query.breakdown) {
 			throw invalid(

@@ -4,9 +4,18 @@
  * new to them run in DataFusion, Basin SQL's engine, and DuckDB alike.
  */
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { checkDialect, DIALECTS } from "./dialect.ts";
-import { datafusion, duckRows, hasDuckDb, hasUv } from "./engines.fixture.ts";
+import { LOCAL_CATALOG } from "./catalog.ts";
+import { madeEngine, madeFusionTables } from "./made.fixture.ts";
+import {
+	datafusionWith,
+	comparable,
+	datafusion,
+	duckRows,
+	hasDuckDb,
+	hasUv,
+} from "./engines.fixture.ts";
 import { retentionActorRows, type RetentionQuery, retentionQuery } from "./retention.ts";
 import { actorsPlan } from "./actors.ts";
 import { unkept } from "./project.fixture.ts";
@@ -66,16 +75,23 @@ describe("retention's filters, as Basin SQL takes them", () => {
 				expect(checkDialect(plan.sql)).toEqual([]);
 				// And keeps every read to its project, as the tables hold every project's.
 				expect(unkept(plan)).toEqual([]);
-				const cell = { cohort: 1, interval: 1, ...(query.breakdown ? { kind: 2 as const } : {}) };
-				const actors = actorsPlan(
-					retentionActorRows(query, cell, { project: "test" }),
-					{ limit: 10 },
-					{
-						project: "test",
-					},
-				);
-				expect(checkDialect(actors.sql)).toEqual([]);
-				expect(unkept(actors)).toEqual([]);
+				for (const matched of [false, true]) {
+					const cell = {
+						matched,
+						cohort: 1,
+						interval: 1,
+						...(query.breakdown ? { kind: 2 as const } : {}),
+					};
+					const actors = actorsPlan(
+						retentionActorRows(query, cell, { project: "test" }),
+						{ limit: 10 },
+						{
+							project: "test",
+						},
+					);
+					expect(checkDialect(actors.sql)).toEqual([]);
+					expect(unkept(actors)).toEqual([]);
+				}
 			});
 		}
 	}
@@ -127,4 +143,51 @@ SELECT DISTINCT v, rank FROM r ORDER BY rank`,
 			["b", 3],
 		]);
 	});
+});
+
+describe.skipIf(!hasDuckDb() || !hasUv())("retention recording matches in both engines", () => {
+	const events = [
+		{ person: "p", event: "signed_up", session: "s1", at: "2020-06-10T10:00:00Z" },
+		{ person: "p", event: "$pageview", session: "s2", at: "2020-06-11T10:01:00Z" },
+	];
+	const { engine, done } = madeEngine(events);
+	afterAll(done);
+	const tables = madeFusionTables(events);
+	for (const type of [
+		"retention_recurring",
+		"retention_first_time",
+		"retention_first_ever_occurrence",
+	] as const) {
+		for (const windows of ["rolling", "calendar", "aggregate"] as const) {
+			it(`${type} ${windows}`, async () => {
+				const plan = (dialect: "duckdb" | "r2sql") => {
+					const given = { dialect, project: "test", catalog: LOCAL_CATALOG };
+					const rows = retentionActorRows(
+						{
+							...BASE,
+							zone: "UTC",
+							type,
+							...(windows === "rolling"
+								? { windows }
+								: windows === "aggregate"
+									? {
+											aggregate: {
+												math: "sum" as const,
+												property: { type: "event" as const, key: "revenue" },
+											},
+										}
+									: {}),
+						},
+						{ cohort: 0, interval: 1, matched: true },
+						given,
+					);
+					// Read the aggregated matches without joining a profile table.
+					return actorsPlan({ ...rows, by: "value" }, { limit: 10 }, given);
+				};
+				const duck = (await engine.run(plan("duckdb"))).rows;
+				expect(duck[0]?.matched_events).toContain("s2");
+				expect(comparable(datafusionWith(plan("r2sql").sql, tables))).toEqual(comparable(duck));
+			});
+		}
+	}
 });

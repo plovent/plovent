@@ -43,6 +43,8 @@ export interface ActorRows {
 	 * `matched_events` (a trend's).
 	 */
 	matched?: "actor" | "events";
+	/** Retention counts distinct instants even when several recordings match at once. */
+	distinctTimes?: boolean;
 }
 
 /** An event's session, id and window, as rows that carry it name them. */
@@ -134,7 +136,7 @@ export function actorsPlan(rows: ActorRows, page: ActorsPage, given: BuildOption
 		// its rows'; and its events gathered in the same pass that counts them,
 		// as PostHog's `groupUniqArray(100)` is, not read again for the page.
 		counted = `counted AS (
-    SELECT actor, sum(CASE WHEN ts IS NOT NULL THEN n ELSE 0 END) AS events, max(ts) AS last_seen${person},
+    SELECT actor, ${rows.distinctTimes ? "count(DISTINCT ts)" : "sum(CASE WHEN ts IS NOT NULL THEN n ELSE 0 END)"} AS events, max(ts) AS last_seen${person},
         ${matchedEventsSql()} AS matched_events
     FROM (
         SELECT actor, ts, msid, meid, mwid${person}, count(*) AS n
