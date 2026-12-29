@@ -14,6 +14,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { stageOutput } from "./basin-funnel.ts";
 import { QueryError, R2SqlEngine } from "./r2-sql.ts";
 import type { QueryPlan } from "./types.ts";
 
@@ -203,7 +204,7 @@ describe("stateful Basin funnels", () => {
 		seg: 0,
 		ts: "2026-01-01T00:00:00.000001Z",
 	};
-	function setupStage(fail = false) {
+	function setupStage(refusal?: number) {
 		const calls: string[] = [];
 		const r2 = new R2SqlEngine({
 			account_id: "acct",
@@ -217,7 +218,7 @@ describe("stateful Basin funnels", () => {
 						result: { rows: [row], metrics: { bytes_scanned: 10, files_scanned: 2 } },
 						success: true,
 					});
-				if (fail) return new Response(sql, { status: 400 });
+				if (refusal) return new Response(sql, { status: refusal });
 				return new Response(REAL_RESPONSE);
 			}) as typeof fetch,
 		});
@@ -231,8 +232,22 @@ describe("stateful Basin funnels", () => {
 		expect(calls[1]).toContain("private''%7C%257C");
 		expect(query.sql).not.toContain("private");
 	});
-	it("never echoes materialized actor data on an engine refusal", async () => {
-		const { r2 } = setupStage(true);
+	it("includes both reads in a streamed export", async () => {
+		const { r2 } = setupStage();
+		const answer = await r2.streamText(query);
+		const rows = [];
+		for await (const text of answer.rows) rows.push(JSON.parse(text));
+		expect(rows).toEqual([{ n: 847 }]);
+		expect(answer.tail()).toEqual({ scanned_bytes: 14071, files_scanned: 9 });
+	});
+	it("rejects oversized results instead of returning partial funnels", async () => {
+		function* many() {
+			for (let i = 0; i < 50001; i++) yield row;
+		}
+		await expect(stageOutput(stage, many())).rejects.toThrow("Narrow the date range");
+	});
+	it.each([400, 200])("never echoes materialized actor data on a SQL echo (%i)", async (status) => {
+		const { r2 } = setupStage(status);
 		const error = await r2.run(query).catch((e: unknown) => e);
 		if (!(error instanceof QueryError)) throw new Error("Expected a query refusal");
 		expect(error.sql).toBe(query.sql);

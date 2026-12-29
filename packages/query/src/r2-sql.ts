@@ -208,6 +208,7 @@ function parse(text: string, plan: QueryPlan): unknown {
 	try {
 		return JSON.parse(text) as unknown;
 	} catch {
+		if (plan.funnelStage) throw new QueryError("Basin SQL returned invalid funnel JSON", plan);
 		throw new QueryError(
 			`R2 SQL answered with something that is not JSON: ${text.slice(0, 200)}`,
 			plan,

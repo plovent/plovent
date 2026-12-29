@@ -6,6 +6,7 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { stageInput, stageOutput } from "./basin-funnel.ts";
 import { inflated, inflatedGroups } from "./big.fixture.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
 import { checkDialect, DIALECTS } from "./dialect.ts";
@@ -1035,9 +1036,17 @@ describe.skipIf(!hasDuckDb() || !hasUv())("experiments' SQL, in both engines", (
 	for (const [i, [name, plan]] of duckPlans.entries()) {
 		it(name, async () => {
 			const duck = comparable((await engine.run(plan)).rows);
-			const fusion = comparable(
-				datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables),
-			);
+			const remote = (fusionPlans[i] as [string, QueryPlan])[1];
+			const fusion = comparable(datafusionWith(remote.sql, tables));
+			if (remote.sql.includes("WITH RECURSIVE")) {
+				const stage = remote.funnelStage;
+				if (!stage) throw new Error("Missing experiment funnel stage");
+				const inputs = datafusionWith(stageInput(remote.sql, stage), tables);
+				const output = await stageOutput(stage, inputs);
+				const sql = remote.sql.replace(stage.cte, () => output);
+				expect(sql).not.toContain("WITH RECURSIVE");
+				expect(comparable(datafusionWith(sql, tables))).toEqual(duck);
+			}
 			expect(duck.length, "rows").toBeGreaterThan(0);
 			expect(fusion).toEqual(duck);
 		});
