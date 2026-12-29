@@ -1060,7 +1060,7 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		kind !== "lifecycle"
 	) {
 		throw notImplemented(
-			"Recordings are available for trends, stickiness, lifecycle and funnel steps.",
+			"Recordings are available for trends, stickiness, lifecycle and funnels.",
 			"include_recordings",
 		);
 	}
@@ -1568,19 +1568,13 @@ async function funnelNumber(
 ): Promise<Opened> {
 	const { setting, query, previous } = await funnelOf(source, answering);
 	let asked = chosen(question, query, previous);
-	const cell: FunnelCell = {};
+	const cell: FunnelCell = question.include_recordings ? { matched: true } : {};
 	const n = asked.steps.length;
 	if (asked.view?.kind === "trends") {
 		if (question.step !== undefined) {
 			throw invalid("invalid_value", "a funnel's trends open a period: leave `step` out", "step");
 		}
 		cell.period = periodIn(question.period, funnelPeriods(asked), "period", "period");
-		if (question.include_recordings) {
-			throw notImplemented(
-				"a funnel's trends list no recordings, for now: its steps do",
-				"include_recordings",
-			);
-		}
 		if (question.other) {
 			throw invalid("invalid_value", 'a funnel\'s trends have no "other" line', "other");
 		}
@@ -1603,7 +1597,6 @@ async function funnelNumber(
 			throw invalid("invalid_value", "no one drops before the first step", "dropped");
 		}
 		cell.step = question.step;
-		if (question.include_recordings) cell.matched = true;
 		// A time to convert's people are its steps'.
 		if (asked.view?.kind === "time_to_convert") {
 			const { view: _, ...steps } = asked;

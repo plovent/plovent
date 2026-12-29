@@ -39,6 +39,7 @@ const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
 const DAY_ONE = Date.parse("2021-01-02T00:00:00Z");
 const DAY_TWO = DAY_ONE + 86_400_000;
 const NOW = Date.parse("2021-01-08T12:00:00Z");
+const RETRY = "31111111-1111-1111-1111-111111111111";
 const STEP_ONE = "11111111-1111-1111-1111-111111111111";
 const STEP_TWO = "21111111-1111-1111-1111-111111111111";
 
@@ -76,6 +77,29 @@ describe.skipIf(!hasDuckDb())("a funnel's actors with their recordings", () => {
 						session: "s2",
 						id: STEP_TWO,
 						properties: { $session_id: "s2", $window_id: "w2" },
+					},
+					{
+						person: "user_1",
+						event: "begin",
+						at: "2021-01-03 00:00:01",
+						session: "s1",
+						properties: { channel: "first" },
+					},
+					{ person: "user_1", event: "stop", at: "2021-01-03 00:00:02", session: "s1" },
+					{
+						person: "user_1",
+						event: "begin",
+						at: "2021-01-03 00:00:03",
+						session: "s2",
+						id: RETRY,
+						properties: { channel: "second", $session_id: "s2", $window_id: "w2" },
+					},
+					{
+						person: "user_1",
+						event: "finish",
+						at: "2021-01-03 00:00:04",
+						session: "s3",
+						properties: { channel: "second" },
 					},
 				],
 				[],
@@ -201,6 +225,77 @@ describe.skipIf(!hasDuckDb())("a funnel's actors with their recordings", () => {
 		expect(actors(plain.body)[0]).not.toHaveProperty("matched_recordings");
 	});
 
+	it.each(["ordered", "strict", "unordered"])(
+		"%s trends match the surviving entry in the selected period",
+		async (order) => {
+			const { call } = await setup();
+			for (const dropped of [false, true]) {
+				const steps = [
+					{ event: "begin" },
+					{ event: "finish" },
+					...(dropped ? [{ event: "missing" }] : []),
+				];
+				const question = {
+					...FUNNEL,
+					order,
+					view: "trends",
+					steps,
+					exclusions: [{ event: "stop" }],
+				};
+				const request = { kind: "actors", question, period: "2021-01-03T00:00:00Z", dropped };
+				const plain = await call("/v0/query", request);
+				const result = await call("/v0/query", { ...request, include_recordings: true });
+				expect(result.status, JSON.stringify(result.body)).toBe(200);
+				expect(actors(result.body)).toHaveLength(1);
+				const [listed] = actors(result.body);
+				if (!listed) throw new Error("Missing funnel trend actor");
+				const { matched_recordings, ...actor } = listed;
+				expect(actor).toEqual(actors(plain.body)[0]);
+				expect(matched_recordings).toEqual([
+					{
+						session_id: "s2",
+						events: [{ uuid: RETRY, timestamp: "2021-01-03T00:00:03.000Z", window_id: "w2" }],
+					},
+				]);
+			}
+		},
+	);
+	it("keeps the trend entry and recording in the selected breakdown", async () => {
+		const { call } = await setup();
+		const result = await call("/v0/query", {
+			kind: "actors",
+			period: "2021-01-03T00:00:00Z",
+			breakdown: ["second"],
+			include_recordings: true,
+			question: {
+				...FUNNEL,
+				view: "trends",
+				steps: [{ event: "begin" }, { event: "finish" }],
+				breakdowns: [{ type: "event", property: "channel" }],
+				breakdown_attribution: "all_events",
+			},
+		});
+		expect(result.status, JSON.stringify(result.body)).toBe(200);
+		expect(actors(result.body)).toMatchObject([
+			{
+				events: 1,
+				last_seen: "2021-01-03T00:00:03.000Z",
+				matched_recordings: [{ session_id: "s2", events: [{ uuid: RETRY }] }],
+			},
+		]);
+	});
+
+	it("does not substitute the next day's recorded conversion for an unrecorded entry", async () => {
+		const { call } = await setup();
+		const result = await call("/v0/query", {
+			kind: "actors",
+			question: { ...FUNNEL, view: "trends", to_step: 2 },
+			period: "2021-01-02T00:00:00Z",
+			include_recordings: true,
+		});
+		expect(result.status, JSON.stringify(result.body)).toBe(200);
+		expect(actors(result.body)[0]?.matched_recordings).toEqual([]);
+	});
 	it("names where each is watched, where the deployment has a player", async () => {
 		const { call } = await setup({
 			recordingPage: (session, project) =>
@@ -251,6 +346,6 @@ describe.skipIf(!hasDuckDb())("a funnel's actors with their recordings", () => {
 			question: { ...FUNNEL, view: "trends" },
 			period: "2021-01-02T00:00:00Z",
 		});
-		expect(trends.status, JSON.stringify(trends.body)).toBe(501);
+		expect(trends.status, JSON.stringify(trends.body)).toBe(200);
 	});
 });

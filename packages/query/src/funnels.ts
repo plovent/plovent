@@ -1120,7 +1120,7 @@ export interface FunnelCell {
 	 * event of the step, the one before for those who dropped — as `mk`, its
 	 * time and its id, session and window as one text (`keyedSql`), carried
 	 * with the attempt as its time is, so the funnel's events are read once:
-	 * PostHog's `includeRecordings`' matching events. Of the steps, not trends.
+	 * PostHog's `includeRecordings`' matching events. For trends, the entry event of the counted attempt.
 	 */
 	matched?: boolean;
 }
@@ -1535,24 +1535,6 @@ function funnelBuilt(
 	const within = `INTERVAL '${seconds} seconds'`;
 	const personValue = value ? `, ${partitioned ? "bv" : "min(av)"} AS v` : "";
 
-	// With `include_recordings`, the step whose event each actor is listed at:
-	// the cell's, or the one before for those who dropped. Its event comes
-	// along with its time, as a key (`keyedSql`), every row of the step
-	// keyed by the least id of the step's events at its instant (of an
-	// unordered funnel, any step's), so the funnel's events are read once.
-	let matchedAt: number | null = null;
-	if (cell?.matched && !trends) {
-		const step = Math.trunc(cell.step ?? 1);
-		matchedAt = cell.dropped ? (pathed ? requiredBefore(step) : step - 1) : step;
-		if (matchedAt < 1 || matchedAt > n)
-			throw new Error("A funnel's matched event is of one of its steps");
-		const is = unordered ? "o > 0" : `s${matchedAt} = 1`;
-		ctes.push(
-			`evk AS (SELECT *, CASE WHEN ${is} THEN min(CASE WHEN ${is} THEN ${keyedSql()} END) OVER (PARTITION BY ${partition}, ts) END AS mk FROM ${source})`,
-		);
-		source = "evk";
-	}
-
 	// Funnel trends: each period people entered in is a funnel of its own. An
 	// ordered or strict one's rows are read again for each period of the
 	// person's that began within a window before them; step 1 is step 1 only
@@ -1578,7 +1560,7 @@ function funnelBuilt(
 					: `r.${column}`;
 			const raw = carried.includes("m1") ? "" : ", r.s1 AS m1";
 			ctes.push(`evp AS (
-    SELECT ${carried.map(own).join(", ")}${raw}, e.pi
+    SELECT ${carried.map(own).join(", ")}${raw}, e.pi${cell ? ", e.first_ts AS entry_ts" : ""}
     FROM ${source} r JOIN entries e ON r.person = e.person${same}
     WHERE r.ts >= e.first_ts AND r.ts <= e.last_ts + ${within}
 )`);
@@ -1589,6 +1571,25 @@ function funnelBuilt(
 		}
 	}
 
+	// With `include_recordings`, the step whose event each actor is listed at:
+	// the cell's, the one before for those who dropped, or the entry in
+	// trends. Key entries after restricting step one to its period. Each comes
+	// along with its time, as a key (`keyedSql`), every row of the step
+	// keyed by the least id of the step's events at its instant (of an
+	// unordered funnel, any step's), so the funnel's events are read once.
+	let matchedAt: number | null = null;
+	if (cell?.matched && !(unordered && trends)) {
+		const step = Math.trunc(cell.step ?? 1);
+		matchedAt = trends ? 1 : cell.dropped ? (pathed ? requiredBefore(step) : step - 1) : step;
+		if (matchedAt < 1 || matchedAt > n)
+			throw new Error("A funnel's matched event is of one of its steps");
+		const is = unordered ? "o > 0" : `s${matchedAt} = 1`;
+		ctes.push(
+			`evk AS (SELECT *, CASE WHEN ${is} THEN min(CASE WHEN ${is} THEN ${keyedSql()} END) OVER (PARTITION BY ${partition}, ts) END AS mk FROM ${source})`,
+		);
+		source = "evk";
+	}
+
 	if (unordered && trends) {
 		// A step's value is checked row by row; a cohort's is the partition's alone.
 		const stepValued = attribution?.type === "step";
@@ -1596,7 +1597,7 @@ function funnelBuilt(
 		ctes.push(`tp AS (
     SELECT ${partition}, pi${value ? `, ${partitioned ? "bv" : "min(av)"} AS v` : ""}, min(w) AS w,
         CASE WHEN max(c) >= ${trends.from} THEN 1 ELSE 0 END AS ent,
-        CASE WHEN max(c) >= ${trends.to} THEN 1 ELSE 0 END AS conv
+        CASE WHEN max(c) >= ${trends.to} THEN 1 ELSE 0 END AS conv${cell?.matched ? `, min(CASE WHEN c >= ${cell.dropped ? trends.from : trends.to} THEN ${keyedSql()} END) AS mk` : ""}
     FROM utrend
     GROUP BY ${partition}, pi
 )`);
@@ -1696,6 +1697,7 @@ function funnelBuilt(
 				return `CASE ${cases.join(" ")} END`;
 			};
 			const times = tn.map((j) => `${timeAt(j)} AS rt${j}`);
+			let rowKey = "";
 			// And the matched step's key, as its time (`keyOf`).
 			if (matchedAt !== null) {
 				const keyed = matchedAt;
@@ -1703,19 +1705,33 @@ function funnelBuilt(
 				for (let k = Math.max(keyed, 2); k <= n; k++)
 					cases.push(`WHEN a${k} IS NOT NULL AND ${reachedCheck(n, k)} THEN ${keyOf(keyed, k)}`);
 				if (keyed === 1) cases.push("WHEN a1 IS NOT NULL THEN mk");
-				times.push(`CASE ${cases.join(" ")} END AS rk`);
+				rowKey = `CASE ${cases.join(" ")} END`;
+				times.push(`${rowKey} AS rk`);
 			}
 			const valued = value === "av" ? ", av" : "";
+			// A conversion counts even if an exclusion later stops the attempt.
+			// Keep its entry before the exclusion logic discards intermediate arrivals.
+			const conversionKey =
+				trends && cell?.matched && !cell.dropped
+					? `min(CASE WHEN a${trends.to} IS NOT NULL THEN kc${trends.to} END)`
+					: null;
+			const entry = trends && cell ? ", min(entry_ts) AS entry_ts" : "";
 			if (trends && !excluding) {
+				const selected = cell?.matched
+					? `, ${conversionKey ?? dialect.first(rowKey, `${reached} DESC, ${ORDER}`)} AS mk`
+					: "";
 				ctes.push(`tp AS (
 	    SELECT ${partition}${personValue}, min(w) AS w,
 	        CASE WHEN max(${reached}) >= ${trends.from} THEN 1 ELSE 0 END AS ent,
-	        CASE WHEN max(${reached}) >= ${trends.to} THEN 1 ELSE 0 END AS conv
+	        CASE WHEN max(${reached}) >= ${trends.to} THEN 1 ELSE 0 END AS conv${entry}${selected}
 	    FROM l${n}
 	    GROUP BY ${partition}
 	)`);
 			} else if (trends) {
-				ctes.push(`rows AS (SELECT *, ${reached} AS reached FROM l${n})`);
+				const match = conversionKey
+					? `, ${conversionKey} OVER (PARTITION BY ${partition}) AS converted_key`
+					: "";
+				ctes.push(`rows AS (SELECT *, ${reached} AS reached${match} FROM l${n})`);
 				ctes.push(
 					`best AS (SELECT *, max(reached) OVER (PARTITION BY ${partition}) AS furthest, max(CASE WHEN a${trends.to} IS NOT NULL THEN 1 ELSE 0 END) OVER (PARTITION BY ${partition}) AS conv FROM rows)`,
 				);
@@ -1725,9 +1741,13 @@ function funnelBuilt(
 				// none of theirs that did not convert.
 				const person = partition.replace(", pi", "");
 				// Its state: the first head not stopped by the exclusions after it.
+				const runOrder = "CASE WHEN state = 1 THEN 1 ELSE 0 END, rn";
+				const selected = cell?.matched
+					? `, ${conversionKey ? "min(converted_key)" : dialect.first(rowKey, runOrder)} AS mk`
+					: "";
 				ctes.push(`tstate AS (
 	    SELECT ${partition}${personValue}, max(furthest) AS k, max(conv) AS conv, min(w) AS w,
-	        ${dialect.first("state", "CASE WHEN state = 1 THEN 1 ELSE 0 END, rn")} AS state
+	        ${dialect.first("state", runOrder)} AS state${entry}${selected}
 	    FROM trun
 	    GROUP BY ${partition}
 	)`);
@@ -1736,7 +1756,7 @@ function funnelBuilt(
 	        CASE WHEN conv = 1 THEN 1
 	            WHEN k >= ${trends.from} AND state = 0 AND max(CASE WHEN conv = 0 AND state = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY ${person}) = 0 THEN 1
 	            ELSE 0 END AS ent,
-	        conv
+	        conv${cell ? ", entry_ts" : ""}${cell?.matched ? ", mk" : ""}
 	    FROM tstate
 	)`);
 			} else if (!excluding) {
@@ -1880,7 +1900,6 @@ SELECT ${head}, pi, sum(ent * w) AS entered, sum(conv * w) AS converted
 FROM ${counted}${value ? `\nWHERE v IS NULL OR rank <= ${limit}` : ""}
 GROUP BY ${value ? "CASE WHEN v IS NULL THEN 1 ELSE 0 END, v" : "1, 2"}, pi`;
 		if (cell) {
-			if (cell.matched) throw new Error("A funnel's trends keep no matched events: its steps do");
 			const where = [
 				`c.pi = ${Math.trunc(cell.period ?? 0)}`,
 				"c.ent = 1",
@@ -1893,11 +1912,10 @@ GROUP BY ${value ? "CASE WHEN v IS NULL THEN 1 ELSE 0 END, v" : "1, 2"}, pi`;
 						: `c.v = ${literal(cell.bucket ?? "")} AND c.rank <= ${limit}`,
 				);
 			}
-			// When they entered that period, where the funnel keeps it: an unordered funnel's trends do not.
-			const entered = ctes.some((cte) => cte.startsWith("entries AS"));
-			actors = entered
-				? `SELECT c.person AS actor, en.first_ts AS ts FROM ${counted} c LEFT JOIN entries en ON en.person = c.person AND en.pi = c.pi WHERE ${where.join(" AND ")}`
-				: `SELECT c.person AS actor, CAST(NULL AS TIMESTAMP) AS ts FROM ${counted} c WHERE ${where.join(" AND ")}`;
+			// Keep the entry time in its own breakdown partition. Joining entries
+			// by person and period alone would duplicate actors across values.
+			const ts = unordered ? "CAST(NULL AS TIMESTAMP)" : "c.entry_ts";
+			actors = `SELECT c.person AS actor, ${ts} AS ts${cell.matched ? ", c.mk" : ""} FROM ${counted} c WHERE ${where.join(" AND ")}`;
 		}
 	} else if (view.kind === "time_to_convert") {
 		const bins =

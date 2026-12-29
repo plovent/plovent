@@ -12,7 +12,6 @@
 
 import { type Built, built, projectWhere, unique } from "./common.ts";
 import { literal } from "./dialect.ts";
-import { readTime } from "./instant.ts";
 import type { BuildOptions, QueryPlan, Scan } from "./types.ts";
 
 /** The rows a cell counts, each with its actor and its time. */
@@ -37,7 +36,7 @@ export interface ActorRows {
 	/**
 	 * With the events each actor is counted at. `actor`: a row an actor, its
 	 * one event carried with it as `mk`, the key a funnel keeps it by
-	 * (`funnels.ts`'s `keyedSql`), listed as `matched_event` at `last_seen`
+	 * (`funnels.ts`'s `keyedSql`), listed as `matched_event` with its own time
 	 * (a funnel's `matched`). `events`: each row its own event, as `msid`,
 	 * `meid` and `mwid`, its session, id and window, and each actor's latest
 	 * `MATCHED_EVENTS` in a session gathered as its rows are counted, as
@@ -97,8 +96,8 @@ function matchedEventsSql(): string {
 
 /**
  * The events a page's row lists its actor at: a trend's `matched_events`,
- * or a funnel's one, `matched_event`, its key's id, session and window, at
- * `last_seen`.
+ * or a funnel's one, `matched_event`, including the time in its key. A
+ * funnel trend can count a later attempt than the period's first entry.
  */
 export function matchedEvents(row: Record<string, unknown>): MatchedEvent[] {
 	if (typeof row.matched_events === "string") {
@@ -109,10 +108,10 @@ export function matchedEvents(row: Record<string, unknown>): MatchedEvent[] {
 			return [{ session, uuid: uuid ?? "", at, window: window ? window : null }];
 		});
 	}
-	const at = readTime(row.last_seen);
-	if (typeof row.matched_event !== "string" || at === null) return [];
-	const [, uuid, session, window] = row.matched_event.split(String.fromCharCode(FIELD));
-	if (!session) return [];
+	if (typeof row.matched_event !== "string") return [];
+	const [us, uuid, session, window] = row.matched_event.split(String.fromCharCode(FIELD));
+	const at = Math.trunc(Number(us) / 1000);
+	if (!session || !us || !Number.isFinite(at)) return [];
 	return [{ session, uuid: uuid ?? "", at, window: window ? window : null }];
 }
 

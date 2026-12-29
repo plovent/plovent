@@ -207,6 +207,27 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 		const excluded: FunnelExclusion[] = [
 			{ event: "x", from: 1, to: order === "unordered" ? 3 : 2 },
 		];
+		for (const dropped of [false, true]) {
+			for (const exclusions of [undefined, excluded]) {
+				matchedCases.push([
+					`${order} trends ${dropped ? "drop-offs" : "conversions"}${exclusions ? ", x excluded" : ""}`,
+					{
+						...query,
+						exclusions,
+						conversion_window_s: 3600,
+						view: {
+							kind: "trends",
+							from: 1,
+							to: 3,
+							interval: "day",
+							zone: "UTC",
+							week_start: "sunday",
+						},
+					},
+					{ period: 0, dropped },
+				]);
+			}
+		}
 		matchedCases.push([
 			`${order}, x excluded: step 3's people`,
 			{ ...query, exclusions: excluded },
