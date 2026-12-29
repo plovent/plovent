@@ -3327,9 +3327,13 @@ tests and to a port of `steps.rs` at `6e7cc9f` **[built]**:
   skipped.
 - **Refused, in PostHog's words:** with `unordered`, or a view other than
   `steps`; as the first step; and an optional step whose next, required, is
-  the same event with the same filters or fewer. **Not yet:** with
-  exclusions.
-- The window functions read each step's attempt as the last written before
+  the same event with the same filters or fewer.
+- An exclusion follows the same path as the next step. If the preceding
+  optional step was skipped, the exclusion applies to the earlier active
+  attempt. A later attempt can still convert. This combination uses a
+  recursive CTE tested locally in DuckDB and DataFusion. Basin SQL has
+  yet to be verified.
+- Without exclusions, the window functions read each step's attempt as the last written before
   a row, `last_value(…) IGNORE NULLS`: Basin SQL lists `last_value`, and
   DataFusion, its engine, takes `IGNORE NULLS` **[M]** locally; it has not
   run on Basin yet.

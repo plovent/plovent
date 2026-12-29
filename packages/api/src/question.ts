@@ -2078,9 +2078,6 @@ export async function funnelOf(question: FunnelQuestion, answering: Answering) {
 				);
 			}
 		});
-		if (exclusions.length) {
-			throw notImplemented("Not yet: a funnel's exclusions with optional steps", "exclusions");
-		}
 	}
 	const breakdown = question.breakdowns?.[0];
 	// By cohort: a person's funnel in each, as PostHog's; one alone, in it and not.

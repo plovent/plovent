@@ -294,6 +294,28 @@ const CHECKS: Check[] = [
 		},
 	},
 	{
+		name: "a nested recursive CTE can walk an ordered array",
+		reliedOn: "exclusions across optional funnel steps in packages/query/src/funnels.ts",
+		async run() {
+			const answer = await ask(
+				`WITH events AS (SELECT 1 AS n UNION ALL SELECT 2 AS n),
+				 people AS (
+				   WITH RECURSIVE walk AS (
+				     SELECT array_agg(n ORDER BY n) AS path, CAST(1 AS BIGINT) AS pos, CAST(0 AS BIGINT) AS total FROM events
+				     UNION ALL
+				     SELECT path, pos + 1, total + path[pos] FROM walk WHERE pos <= 2
+				   )
+				   SELECT total FROM walk WHERE pos = 3
+				 )
+				 SELECT total FROM people`,
+			);
+			if (!answer.ok) return { ok: false, got: answer.error };
+			return Number(answer.rows[0]?.total) === 3
+				? { ok: true }
+				: { ok: false, got: JSON.stringify(answer.rows) };
+		},
+	},
+	{
 		name: "a CTE is evaluated once for each reference to it",
 		reliedOn:
 			"pricing counts each: packages/sql/src/compile.ts (evaluations), packages/query/src/common.ts (sideScans)",

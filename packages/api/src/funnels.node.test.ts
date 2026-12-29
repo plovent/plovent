@@ -993,6 +993,36 @@ describe.skipIf(!hasDuckDb())("optional steps, as PostHog's", () => {
 		],
 	};
 
+	it.each(["ordered", "strict"])(
+		"%s exclusions follow the active path across an optional step",
+		async (order) => {
+			const events = [
+				...did("skipped", 1, 3),
+				at("skipped", "stop", minute(1)),
+				...did("taken", 1, 2),
+				at("taken", "stop", minute(2)),
+				at("taken", "step three", minute(3)),
+				...did("clean", 1, 3),
+				...did("tied", 1, 2, 3),
+				at("tied", "stop", minute(2)),
+				...did("retry", 1, 3),
+				at("retry", "stop", minute(1)),
+				at("retry", "step one", minute(4)),
+				at("retry", "step three", minute(5)),
+				...did("partial", 1),
+			];
+			const question = {
+				...FIVE,
+				steps: FIVE.steps.slice(0, 3),
+				order,
+				exclusions: [{ event: "stop", from_step: 2, to_step: 3 }],
+			};
+			expect(counts(await funnel(events, question))).toEqual([4, 1, 3]);
+			expect(await actors(events, question, { step: 3 })).toEqual(["clean", "retry", "tied"]);
+			expect(await actors(events, question, { step: 2 })).toEqual(["tied"]);
+		},
+	);
+
 	it("counted at the steps their path took: test_funnel_with_optional_steps", async () => {
 		const got = await funnel(EVENTS, FIVE);
 		expect(counts(got)).toEqual([8, 3, 7, 3, 4]);

@@ -98,6 +98,28 @@ function shapes(): Array<[string, FunnelQuery]> {
 		],
 	];
 	for (const order of ["ordered", "strict", "unordered"] as FunnelOrder[]) {
+		if (order !== "unordered") {
+			out.push([
+				`${order}, adjacent optional steps with an exclusion and last-step attribution`,
+				{
+					...BASE,
+					order,
+					steps: [
+						{ event: "a" },
+						{ event: "b", optional: true },
+						{ event: "d", optional: true },
+						{ event: "c" },
+					],
+					conversion_window_s: 86400,
+					exclusions: [{ event: "x", from: 2, to: 4 }],
+					breakdown: {
+						property: { type: "event", key: "$browser" },
+						limit: 5,
+						attribution: { type: "step", step: 4 },
+					},
+				},
+			]);
+		}
 		const exclusions: Array<[string, FunnelExclusion[]]> =
 			order === "unordered"
 				? [
@@ -111,6 +133,17 @@ function shapes(): Array<[string, FunnelQuery]> {
 					];
 		for (const seconds of [3600, 86_400]) {
 			for (const [excluded, list] of exclusions) {
+				if (order !== "unordered" && list.length)
+					out.push([
+						`${order}, ${seconds}s, optional b${excluded}`,
+						{
+							...BASE,
+							steps: [{ event: "a" }, { event: "b", optional: true }, { event: "c" }],
+							order,
+							conversion_window_s: seconds,
+							exclusions: list,
+						},
+					]);
 				for (const [view, spec] of views) {
 					out.push([
 						`${order}, in ${seconds} s${excluded}: ${view}`,
@@ -191,12 +224,18 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 			},
 			{ step: 2, kind: 1 },
 		]);
-		if (order !== "unordered")
+		if (order !== "unordered") {
+			const optional = {
+				...query,
+				steps: [{ event: "a" }, { event: "b", optional: true }, { event: "c" }],
+			};
+			matchedCases.push([`${order}, b optional: step 3's people`, optional, { step: 3 }]);
 			matchedCases.push([
-				`${order}, b optional: step 3's people`,
-				{ ...query, steps: [{ event: "a" }, { event: "b", optional: true }, { event: "c" }] },
+				`${order}, b optional, x excluded: step 3's people`,
+				{ ...optional, exclusions: excluded },
 				{ step: 3 },
 			]);
+		}
 	}
 	for (const [name, query, asked] of matchedCases) {
 		it(`${name}, each with their matched event`, async () => {

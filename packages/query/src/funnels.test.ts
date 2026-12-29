@@ -933,6 +933,36 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 			}
 		});
 
+		it("excludes attempts across skipped steps", async () => {
+			for (const order of ["ordered", "strict"] as const) {
+				await same(
+					funnel({
+						steps: [PV, { ...CLICK, optional: true }, { ...SIGNUP, optional: true }, BUY],
+						order,
+						exclusions: [
+							{ event: "$pageleave", from: 2, to: 4 },
+							{ event: "purchase", from: 1, to: 2 },
+						],
+					}),
+				);
+				for (const [from, to] of [
+					[1, 2],
+					[2, 3],
+					[1, 3],
+				] as const) {
+					for (const conversion_window_s of [3600, 14 * 86400]) {
+						await same(
+							funnel({
+								steps: [PV, { ...CLICK, optional: true }, SIGNUP],
+								order,
+								conversion_window_s,
+								exclusions: [{ event: "purchase", from, to }],
+							}),
+						);
+					}
+				}
+			}
+		});
 		it("broken down, by every attribution", async () => {
 			const steps = [PV, { ...CLICK, optional: true }, SIGNUP];
 			const property = { type: "event" as const, key: "$browser" };
@@ -943,6 +973,14 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 				{ type: "all_events" as const },
 			]) {
 				for (const order of ["ordered", "strict"] as const) {
+					await same(
+						funnel({
+							steps,
+							order,
+							breakdown: { property, limit: 2, attribution },
+							exclusions: [{ event: "purchase", from: 2, to: 3 }],
+						}),
+					);
 					await same(funnel({ steps, order, breakdown: { property, limit: 2, attribution } }));
 				}
 			}

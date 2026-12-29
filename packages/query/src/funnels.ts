@@ -468,23 +468,7 @@ function keyOf(at: number, k: number): string {
 	return k === at ? "mk" : `kc${k}`;
 }
 
-/**
- * An ordered or strict funnel with optional steps, as PostHog's function has
- * them (`steps.rs`'s `optional_steps`), to `people`: each person's, or
- * partition's, furthest step `k`, the `path` its first attempt to get there
- * took, as a sum of each step's bit, and each step's time on it.
- *
- * The function keeps, for each step, the attempt that last reached it. An
- * event of step s takes the attempt at s−1 where it is still in its window;
- * where s−1 is optional and empty or out of it, the one at s−2, and so on,
- * never past a required step. So the attempt at a step is no longer the one
- * that started latest, and a row reads each step's as the last written
- * before it (`lastNonNull`). An attempt is written to s unless it is already
- * there; and since a step holds each candidate once it is past, that is
- * unless the candidate before was the same. A strict funnel's steps are
- * emptied by every event that is not theirs, so read within runs.
- */
-function optionalCtes(o: {
+interface OptionalOptions {
 	n: number;
 	partition: string;
 	seconds: number;
@@ -505,7 +489,157 @@ function optionalCtes(o: {
 	 * To `people` as `mk`.
 	 */
 	at?: number | null;
-}): string[] {
+}
+
+/**
+ * An exclusion can fall back through empty optional steps, just as an arrival
+ * can. A stopped path still occupies its step but cannot advance into another
+ * slot. The next exclusion therefore depends on which earlier writes survived.
+ * Walk the ordered events once per actor and breakdown, keeping the row
+ * numbers on each path so times and recording keys come from the same attempt.
+ */
+function optionalExclusionCtes(o: OptionalOptions): string[] {
+	const { n, partition, seconds, optional, strict, can, source, extra, dialect, at } = o;
+	const steps = Array.from({ length: n }, (_, i) => i + 1);
+	const later = steps.slice(1);
+	const descending = [...steps].reverse();
+	const within = `INTERVAL '${seconds} seconds'`;
+	const choices = (s: number) => {
+		let p = s - 1;
+		while (optional.has(p)) p--;
+		return descending.filter((j) => j >= p && j < s);
+	};
+	const pick = (key: string, indices: number[], expr: (j: number) => string, otherwise = "NULL") =>
+		`CASE ${key} ${indices.map((j) => `WHEN ${j} THEN ${expr(j)}`).join(" ")} ELSE ${otherwise} END`;
+	const events = [
+		"ts",
+		"uniform",
+		...steps.map((j) => `s${j}`),
+		...later.map((j) => `x${j}`),
+		...steps.map(can).filter((name) => name.startsWith("m")),
+		...(at ? ["mk"] : []),
+	];
+	const packed = events.map((name) => `array_agg(${name} ORDER BY rn) AS ev_${name}`);
+	const carried = [
+		partition,
+		"w",
+		...(o.personValue ? ["v"] : []),
+		"total",
+		...events.map((name) => `ev_${name}`),
+	];
+	const empty = dialect.array("CAST(NULL AS BIGINT)");
+	const initial = [
+		...steps.flatMap((j) => [`${empty} AS slot${j}`, `false AS blocked${j}`]),
+		"0 AS best",
+		`${empty} AS chosen`,
+		"false AS rejected",
+	];
+	// All reads on this row see the slots as they were before it. In particular,
+	// one event cannot fill two successive steps of its own attempt.
+	let rows =
+		"SELECT *, " +
+		events.map((name) => `ev_${name}[pos] AS ${name}`).join(", ") +
+		` FROM walk WHERE pos <= total AND (best < ${n} OR rejected)`;
+	const layer = (label: string, columns: string[]) => {
+		rows = `SELECT *, ${columns.join(",\n        ")} FROM (\n${rows}\n) ${label}`;
+	};
+	layer(
+		"current_row",
+		later.map(
+			(s) =>
+				`CASE ${choices(s)
+					.map((p) => `WHEN ts <= ev_ts[slot${p}[1]] + ${within} THEN ${p}`)
+					.join(" ")} ELSE 0 END AS src${s}`,
+		),
+	);
+	layer(
+		"sources",
+		later.map((s) => `${pick(`src${s}`, choices(s), (p) => `slot${p}`, empty)} AS prior${s}`),
+	);
+	layer(
+		"paths",
+		later.map(
+			(s) => `src${s} > 0 AND ev_ts[prior${s}[1]] IS DISTINCT FROM ev_ts[slot${s}[1]] AS fresh${s}`,
+		),
+	);
+	// At an instant with different event masks, the function ignores exclusions.
+	layer(
+		"eligible",
+		steps.map((p) => {
+			const stops = later
+				.filter((s) => choices(s).includes(p))
+				.map((s) => `(x${s} = 1 AND src${s} = ${p} AND fresh${s})`);
+			return `${stops.length ? `uniform = 1 AND NOT blocked${p} AND (${stops.join(" OR ")})` : "false"} AS stop${p}`;
+		}),
+	);
+	layer(
+		"stops",
+		steps.flatMap((s) => [
+			`s${s} = 1${s === 1 ? "" : ` AND fresh${s}`} AS hit${s}`,
+			`${s === 1 ? "false" : pick(`src${s}`, choices(s), (p) => `blocked${p} OR stop${p}`, "false")} AS lost${s}`,
+			`${dialect.array(...steps.slice(0, s - 1).map((j) => `prior${s}[${j}]`), "pos")} AS next${s}`,
+		]),
+	);
+	layer("arrivals", [
+		`CASE ${descending.map((s) => `WHEN hit${s} THEN ${s}`).join(" ")} ELSE 0 END AS reached`,
+		`rejected OR (ts <= ev_ts[chosen[1]] + ${within} AND ${pick("best", steps, (p) => `stop${p}`, "false")}) AS stopped`,
+	]);
+	// A later attempt at the same depth replaces the first only if it was stopped.
+	const replace = "reached > best OR (reached = best AND stopped)";
+	const advance = steps.flatMap((s) => {
+		const clear = strict ? `WHEN uniform = 1 AND ${can(s)} = 0 THEN` : "";
+		return [
+			`CASE ${clear ? `${clear} ${empty}` : ""} WHEN hit${s} AND NOT lost${s} THEN next${s} ELSE slot${s} END`,
+			`CASE ${clear ? `${clear} false` : ""} WHEN hit${s} AND NOT lost${s} THEN false ELSE blocked${s} OR stop${s} END`,
+		];
+	});
+	const output = [
+		"person",
+		...(o.personValue ? ["v"] : []),
+		"w",
+		"best AS k",
+		steps.map((j) => `CASE WHEN chosen[${j}] IS NULL THEN 0 ELSE ${2 ** (j - 1)} END`).join(" + ") +
+			" AS path",
+		...steps.map((j) => `ev_ts[chosen[${j}]] AS t${j}`),
+		...(at ? [`ev_mk[chosen[${at}]] AS mk`] : []),
+	];
+	return [
+		`ordered_events AS (SELECT *, ${extra.join(", ")} FROM ${source})`,
+		`people AS (
+ WITH RECURSIVE walk AS (
+    SELECT ${partition}, min(w) AS w${o.personValue}, count(*) AS total, ${packed.join(", ")},
+       CAST(1 AS BIGINT) AS pos, ${initial.join(", ")}
+    FROM ordered_events GROUP BY ${partition}
+    UNION ALL
+    SELECT ${carried.join(", ")}, pos + 1, ${advance.join(", ")},
+       CASE WHEN reached > best THEN reached ELSE best END,
+       CASE WHEN ${replace} THEN ${pick("reached", steps, (s) => `next${s}`, empty)} ELSE chosen END,
+       CASE WHEN ${replace} THEN ${pick("reached", steps, (s) => `lost${s}`, "false")} ELSE stopped END
+    FROM (${rows}) transitions
+ )
+ SELECT ${output.join(", ")} FROM walk
+ WHERE (pos > total OR best = ${n}) AND NOT rejected
+)`,
+	];
+}
+
+/**
+ * An ordered or strict funnel with optional steps, as PostHog's function has
+ * them (`steps.rs`'s `optional_steps`), to `people`: each person's, or
+ * partition's, furthest step `k`, the `path` its first attempt to get there
+ * took, as a sum of each step's bit, and each step's time on it.
+ *
+ * The function keeps, for each step, the attempt that last reached it. An
+ * event of step s takes the attempt at s−1 where it is still in its window;
+ * where s−1 is optional and empty or out of it, the one at s−2, and so on,
+ * never past a required step. So the attempt at a step is no longer the one
+ * that started latest, and a row reads each step's as the last written
+ * before it (`lastNonNull`). An attempt is written to s unless it is already
+ * there; and since a step holds each candidate once it is past, that is
+ * unless the candidate before was the same. A strict funnel's steps are
+ * emptied by every event that is not theirs, so read within runs.
+ */
+function optionalCtes(o: OptionalOptions): string[] {
 	const { n, partition, seconds, optional, strict, can, source, dialect } = o;
 	const at = o.at ?? null;
 	const steps = Array.from({ length: n }, (_, i) => i + 1);
@@ -1102,7 +1236,7 @@ function funnelBuilt(
 					: {},
 			)
 		: null;
-	const settled = strict || stepsShare(query.steps);
+	const settled = strict || (pathed && excluding) || stepsShare(query.steps);
 	const columns = new Set(["project_id", "person_key", "timestamp", "event", "__ingest_ts"]);
 	if (sessioned) columns.add("session_id");
 	if (settled) columns.add("event_id");
@@ -1473,10 +1607,9 @@ function funnelBuilt(
 			);
 		}
 		if (optionalSteps.size) {
-			if (trends || excluding)
-				throw new Error("A funnel's optional steps are counted in its steps, without exclusions");
+			if (trends) throw new Error("A funnel's optional steps are counted in its steps");
 			ctes.push(
-				...optionalCtes({
+				...(excluding ? optionalExclusionCtes : optionalCtes)({
 					n,
 					partition,
 					seconds,
@@ -1828,10 +1961,11 @@ GROUP BY people, lo, hi, width, bins, mean, middle, floor((s - lo) / width)`;
 			// before it, on the step it ends at; an optional step has none.
 			const j = i + 1;
 			const prev = pathed ? requiredBefore(j) : i;
-			const gap =
-				pathed && optionalSteps.has(j)
-					? "CAST(NULL AS DOUBLE)"
-					: `CASE WHEN ${reach(j)} AND t${j} > t${prev} THEN date_part('epoch', t${j}) - date_part('epoch', t${prev}) END`;
+			if (pathed && optionalSteps.has(j)) {
+				gaps.push(`CAST(NULL AS DOUBLE) AS avg_${i}`, `CAST(NULL AS DOUBLE) AS median_${i}`);
+				continue;
+			}
+			const gap = `CASE WHEN ${reach(j)} AND t${j} > t${prev} THEN date_part('epoch', t${j}) - date_part('epoch', t${prev}) END`;
 			timed.push(`${gap} AS g${i}`);
 			const median = weightedQuantile(`g${i}`, "w", line, `g${i}`);
 			ranks.push(...median.columns);
