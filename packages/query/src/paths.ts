@@ -64,7 +64,7 @@ import {
 } from "./filters.ts";
 import { type FunnelQuery, funnelActorRows } from "./funnels.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
-import type { ActorRows } from "./actors.ts";
+import { type ActorRows, matchedColumns } from "./actors.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
 
 /** PostHog's `PathType`s, less HogQL. */
@@ -181,6 +181,7 @@ export function pathsQuery(input: PathsQuery, given: BuildOptions): QueryPlan {
 
 /** Which of a path's numbers: an edge, by its source and its target, as its answer gives them; or either alone. */
 export interface PathsCell {
+	matched?: boolean;
 	source?: string;
 	target?: string;
 }
@@ -334,6 +335,9 @@ function pathsBuilt(
 		{ table: "events", columns: [], ...windowScanOf(query.window, lag, b.late) },
 		...(funnelRows?.scans ?? []),
 	]);
+	// Carry the destination event through repeat collapsing and path bounds.
+	const select = cell?.matched ? matchedColumns(columns) : "";
+	const fields = cell?.matched ? ", msid, meid, mwid" : "";
 	const shared = (cte: string) =>
 		cte.startsWith("overrides AS") || cte.startsWith("persons_now AS");
 	const funnelNow = funnelRows?.ctes.some((cte) => cte.startsWith("persons_now AS")) ?? false;
@@ -344,30 +348,30 @@ function pathsBuilt(
 			? [...funnelRows.ctes.filter((cte) => !shared(cte)), `funnel_actors AS (${funnelRows.sql})`]
 			: []),
 		`stepped AS (
-    SELECT ${PERSON} AS person, e.timestamp AS ts, e.event_id AS id, ${step} AS item, ${weight("e")} AS w
+    SELECT ${PERSON} AS person, e.timestamp AS ts, e.event_id AS id, ${step} AS item, ${weight("e")} AS w${select}
     FROM ${catalog.events} e${personJoins(catalog, now)}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}${funnelJoin}
     WHERE ${where.join("\n      AND ")}
 )`,
 		`gaps AS (
-    SELECT person, ts, id, item, w,
+    SELECT person, ts, id, item, w${fields},
         CASE WHEN lag(ts) OVER (PARTITION BY person ${order}) IS NULL
               OR date_part('epoch', ts) - date_part('epoch', lag(ts) OVER (PARTITION BY person ${order})) >= ${gap}
              THEN 1 ELSE 0 END AS starts
     FROM stepped${excluded.length ? `\n    WHERE item NOT IN (${excluded.map(literal).join(", ")})` : ""}
 )`,
 		`spans AS (
-    SELECT person, ts, id, item, w,
+    SELECT person, ts, id, item, w${fields},
         sum(starts) OVER (PARTITION BY person ${order} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS session
     FROM gaps
 )`,
 		// Of a run of one step, the last.
 		`compacted AS (
-    SELECT person, session, ts, id, item, w,
+    SELECT person, session, ts, id, item, w${fields},
         lead(item) OVER (PARTITION BY person, session ${order}) AS following
     FROM spans
 )`,
 		`kept AS (
-    SELECT person, session, ts, id, item, w,
+    SELECT person, session, ts, id, item, w${fields},
         row_number() OVER (PARTITION BY person, session ${order}) AS pos
     FROM compacted
     WHERE following IS NULL OR following <> item
@@ -390,14 +394,14 @@ function pathsBuilt(
     GROUP BY k.person, k.session, s.first
 )`,
 			`relative AS (
-    SELECT k.person, k.session, k.ts, k.id, k.item, k.w, k.pos - b.first + 1 AS rel, b.span
+    SELECT k.person, k.session, k.ts, k.id, k.item, k.w${fields}, k.pos - b.first + 1 AS rel, b.span
     FROM kept k JOIN bounds b ON k.person = b.person AND k.session = b.session
     WHERE b.span IS NOT NULL AND k.pos >= b.first AND k.pos - b.first + 1 <= b.span
 )`,
 		);
 		// Too long, the first and last halves either side of `...`, which stands
 		// where the step after the first half was.
-		placed = `SELECT person, session, ts, id, w,
+		placed = `SELECT person, session, ts, id, w${fields},
         CASE WHEN span > ${limit} AND rel = ${half + 1} THEN '...' ELSE item END AS item,
         CASE WHEN span <= ${limit} OR rel <= ${half + 1} THEN rel ELSE rel - span + ${2 * half + 1} END AS n
     FROM relative
@@ -411,19 +415,19 @@ function pathsBuilt(
 		const join = `FROM kept k JOIN targets t ON k.person = t.person AND k.session = t.session
     WHERE t.at IS NOT NULL`;
 		placed = start
-			? `SELECT k.person, k.session, k.ts, k.id, k.item, k.w, k.pos - t.at + 1 AS n
+			? `SELECT k.person, k.session, k.ts, k.id, k.item, k.w${fields}, k.pos - t.at + 1 AS n
     ${join} AND k.pos >= t.at AND k.pos - t.at < ${limit}`
-			: `SELECT k.person, k.session, k.ts, k.id, k.item, k.w, k.pos - greatest(t.at - ${limit}, 0) AS n
+			: `SELECT k.person, k.session, k.ts, k.id, k.item, k.w${fields}, k.pos - greatest(t.at - ${limit}, 0) AS n
     ${join} AND k.pos <= t.at AND k.pos > t.at - ${limit}`;
 	} else {
-		placed = `SELECT person, session, ts, id, item, w, pos AS n FROM kept WHERE pos <= ${limit}`;
+		placed = `SELECT person, session, ts, id, item, w${fields}, pos AS n FROM kept WHERE pos <= ${limit}`;
 	}
 	ctes.push(
 		`placed AS (
     ${placed}
 )`,
 		`edges AS (
-    SELECT${cell ? " person, ts," : ""}
+    SELECT${cell ? ` person, ts${fields},` : ""}
         CAST(n - 1 AS VARCHAR) || '_' || lag(item) OVER (PARTITION BY person, session ORDER BY n) AS source,
         CAST(n AS VARCHAR) || '_' || item AS target,
         date_part('epoch', ts) - date_part('epoch', lag(ts) OVER (PARTITION BY person, session ORDER BY n)) AS seconds,
@@ -464,7 +468,8 @@ LIMIT ${Math.trunc(query.edge_limit)}`;
 		if (cell.target !== undefined) where.push(`target = ${literal(cell.target)}`);
 		return {
 			ctes,
-			sql: `SELECT person AS actor, ts FROM edges WHERE ${where.join(" AND ")}`,
+			...(cell.matched ? { matched: "events" as const } : {}),
+			sql: `SELECT person AS actor, ts${fields} FROM edges WHERE ${where.join(" AND ")}`,
 			scans,
 		};
 	}

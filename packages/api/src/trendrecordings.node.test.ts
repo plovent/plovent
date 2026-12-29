@@ -202,6 +202,72 @@ describe.skipIf(!hasDuckDb())("a trend's actors with their recordings", () => {
 		...(id ? { id } : {}),
 	});
 
+	it("matches path nodes, edge destinations and chain ends in journey order", async () => {
+		const later = "2021-01-21 20:01";
+		const source = { event: "start" };
+		const target = { event: "finish" };
+		const engine = engineOf(
+			[
+				{ ...seen("u1", NOW, "s1", FIRST), ...source },
+				{ ...seen("u1", later, "s2", SECOND), ...target },
+			],
+			[],
+			[
+				{ session: "s1", at: NOW },
+				{ session: "s2", at: later },
+			],
+		);
+		const { actors } = await setup(engine, "2021-01-21T20:02:00Z");
+		const question = { kind: "paths", window: PAGEVIEW.window, step_sources: [source, target] };
+		const first = [{ session_id: "s1", events: [event(FIRST, NOW, "w1")] }];
+		const second = [{ session_id: "s2", events: [event(SECOND, later, "w2")] }];
+		for (const element of [
+			{ type: "node", step: 2, item: target },
+			{ type: "edge", step: 1, source, target },
+			{ type: "edge", any_step: true, source, target },
+			{ type: "drop_off", step: 2 },
+		]) {
+			expect((await actors({ question, element }))[0]?.matched_recordings).toEqual(second);
+		}
+		expect(
+			(
+				await actors({
+					question: { ...question, anchor: { type: "start", item: source } },
+					element: { type: "chain", chain: [source, target] },
+				})
+			)[0]?.matched_recordings,
+		).toEqual(second);
+		expect(
+			(
+				await actors({
+					question: { ...question, anchor: { type: "end", item: target } },
+					element: { type: "edge", step: 1, source: target, target: source },
+				})
+			)[0]?.matched_recordings,
+		).toEqual(first);
+		const legacy = {
+			kind: "paths_v1",
+			window: PAGEVIEW.window,
+			include_event_types: ["custom_event"],
+		};
+		for (const bounds of [
+			{},
+			{ start_point: "start" },
+			{ end_point: "finish" },
+			{ start_point: "start", end_point: "finish" },
+		]) {
+			expect(
+				(
+					await actors({
+						question: { ...legacy, ...bounds },
+						source: "1_start",
+						target: "2_finish",
+					})
+				)[0]?.matched_recordings,
+			).toEqual(second);
+		}
+	});
+
 	it("lists the recorded session's events, not those in no session or one unrecorded: test_person_query_includes_recording_events", async () => {
 		const engine = engineOf(
 			[

@@ -25,6 +25,7 @@ const at = (minutes: number) =>
 	new Date(Date.parse("2023-03-10T10:00:00Z") + minutes * 60_000).toISOString();
 const did = (person: string, event: string, minute: number, properties = {}): Made => ({
 	person,
+	session: `s-${person}`,
 	event,
 	at: at(minute),
 	properties,
@@ -122,14 +123,16 @@ function plans(given: BuildOptions): Array<[string, QueryPlan]> {
 				journeysDetailQuery(query, given),
 			],
 		]),
-		...ELEMENTS.map(([name, element, shape]): [string, QueryPlan] => [
-			`the people of ${name}`,
-			actorsPlan(
-				journeysActorRows((SHAPES[shape] as [string, JourneysQuery])[1], element, given),
-				{ limit: 100 },
-				given,
-			),
-		]),
+		...ELEMENTS.flatMap(([name, element, shape]) =>
+			[false, true].map((matched): [string, QueryPlan] => [
+				`the people of ${name}${matched ? " with recordings" : ""}`,
+				actorsPlan(
+					journeysActorRows((SHAPES[shape] as [string, JourneysQuery])[1], element, given, matched),
+					{ limit: 100 },
+					given,
+				),
+			]),
+		),
 	];
 }
 

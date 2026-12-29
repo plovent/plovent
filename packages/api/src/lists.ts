@@ -1057,11 +1057,13 @@ export async function askActors(question: ActorsQuestion, answering: Answering):
 		kind !== "trend" &&
 		kind !== "funnel" &&
 		kind !== "funnel_correlation" &&
+		kind !== "paths" &&
+		kind !== "paths_v1" &&
 		kind !== "stickiness" &&
 		kind !== "lifecycle"
 	) {
 		throw notImplemented(
-			"Recordings are available for trends, stickiness, lifecycle, funnels and funnel correlations.",
+			"Recordings are available for trends, stickiness, lifecycle, funnels, funnel correlations and paths.",
 			"include_recordings",
 		);
 	}
@@ -1716,7 +1718,7 @@ async function journeysNumber(
 	return {
 		setting,
 		window: query.window,
-		rows: (given) => journeysActorRows(query, element, given),
+		rows: (given) => journeysActorRows(query, element, given, question.include_recordings),
 	};
 }
 
@@ -1735,6 +1737,7 @@ async function pathsNumber(
 		);
 	}
 	const cell = {
+		matched: question.include_recordings,
 		...(question.source === undefined ? {} : { source: question.source }),
 		...(question.target === undefined ? {} : { target: question.target }),
 	};
