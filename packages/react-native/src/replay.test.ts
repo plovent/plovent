@@ -163,13 +163,17 @@ describe("session replay", () => {
 		native.emit(fakeFrame(3_000, { meta: true }));
 		await background(appState);
 		await vi.waitFor(() => expect(deployment.snapshots).toHaveLength(2));
-		const sessions = deployment.snapshots.map((event) => event.properties.$session_id);
-		expect(sessions[0]).toBe(first);
-		expect(sessions[1]).toBe(client.sessionId);
-		expect(sessions[1]).not.toBe(first);
-		expect(deployment.snapshots[1]?.properties.$snapshot_data).toEqual(
-			fakeFrame(3_000, { meta: true }),
+		// Independent uploads can finish in either order. Each session must
+		// contain only its own opening frame, never the frame between sessions.
+		expect(client.sessionId).not.toBe(first);
+		const frames = new Map(
+			deployment.snapshots.map(({ properties }) => [
+				properties.$session_id,
+				properties.$snapshot_data,
+			]),
 		);
+		expect(frames.get(first)).toEqual(fakeFrame(1_000, { meta: true }));
+		expect(frames.get(client.sessionId)).toEqual(fakeFrame(3_000, { meta: true }));
 	});
 
 	it("holds a recording until it passes the project's minimum duration", async () => {
