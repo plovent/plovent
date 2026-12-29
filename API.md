@@ -5021,6 +5021,9 @@ without them the sample-ratio check expects an even split.
 - **`baseline`**: `control` where there is one, else the first variant.
 - **`breakdowns`**: up to three event, person or group properties, as the
   first exposure had them.
+- **`breakdown_limit`** keeps 1 to 1,000 combinations by sample count across
+  variants, breaking ties by value. The remaining combinations contribute
+  to one `$$_posthog_breakdown_other_$$` row. Omit it to keep every combination.
 - **`only_matured`**: only those whose conversion window — retention's
   window — has passed by now (PostHog's `only_count_matured_users`); the
   rest are no samples of any sum or percentile, and are counted beside
@@ -10666,11 +10669,11 @@ or none: `{"metric", "fingerprint", "status", "days": [{"day", "answer",
   as of that instant. Its fingerprint, SHA-256 of that question less its end,
   the split's shares and the statistics' settings but CUPED, is the
   metric's: a change that changes it drops the metric's points. With
-  breakdowns it keeps the 25 combinations of their values with the most
+  breakdowns it keeps up to 25 combinations of their values with the most
   units, ties by their values, and sums the rest as one, each value
   `$$_posthog_breakdown_other_$$`: PostHog's top-N rule for an experiment's
   breakdowns, built there for funnels and not yet run, whose query keeps
-  every combination. A point that would still pass what its row holds is a
+  every combination. A smaller link limit applies first. A point that would still pass what its row holds is a
   failed point, `limit_exceeded`.
 - **When:** the flags object's alarm, for each experiment launched, not
   deleted, started within 60 days (PostHog's) and with a metric, takes each
@@ -10774,8 +10777,8 @@ Where this deliberately differs from PostHog's:
 - **An exposure cohort holds its exposure's event property filters**: its
   person and cohort filters are left out, as PostHog's are; an SQL or element
   filter, which PostHog keeps and a cohort here cannot hold, is refused.
-- **A link's breakdown limit and attribution** are 501: the question has
-  neither yet (§5.18).
+- **A link's `breakdown_limit`** applies when the link sets breakdowns (§5.18).
+  Attribution overrides still return 501.
 - **The significance event's `experiment_url`** is its path here.
 - **An experiment is at most 2,000,000 bytes** as kept, its fields merged
   from every change: a change that would pass it is refused,

@@ -2295,6 +2295,20 @@ describe.skipIf(!hasDuckDb())("experiments' breakdowns: test_breakdown.py", () =
 				[2, 44],
 			],
 		});
+		const limited = await combinations(events, {
+			metric: SUMS,
+			breakdowns: [BROWSER, OS],
+			breakdown_limit: 1,
+		});
+		const other = "$$_posthog_breakdown_other_$$";
+		expect(limited.cells).toEqual({
+			"Chrome / Mac": cells["Chrome / Mac"],
+			[`${other} / ${other}`]: [
+				[6, 110],
+				[6, 124],
+			],
+		});
+		expect(limited.got.baseline).toMatchObject({ number_of_samples: 8, sum: 140 });
 	});
 
 	it("test_funnel_metric_with_two_breakdowns", async () => {

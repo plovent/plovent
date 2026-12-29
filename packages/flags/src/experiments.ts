@@ -146,6 +146,7 @@ export interface MetricDoc {
 
 /** An experiment's link to a shared metric: PostHog's `ExperimentToSavedMetric`, its metadata flat. */
 export interface MetricLink {
+	breakdown_limit?: number;
 	id: number;
 	type: "primary" | "secondary";
 	breakdowns?: Json[];
@@ -1019,6 +1020,7 @@ function applySettings(experiment: StoredExperiment, fields: ExperimentFields): 
 		experiment.saved_metrics = (fields.saved_metrics ?? []).map((link) => ({
 			id: link.id,
 			type: link.type ?? "primary",
+			...(link.breakdown_limit != null ? { breakdown_limit: link.breakdown_limit } : {}),
 			...(link.breakdowns && link.breakdowns.length > 0 ? { breakdowns: link.breakdowns } : {}),
 		}));
 	}

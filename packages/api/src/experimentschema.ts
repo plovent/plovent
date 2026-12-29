@@ -152,7 +152,12 @@ export const SavedMetricLink = v.strictObject({
 	),
 	breakdowns: v.optional(v.nullable(Breakdowns)),
 	breakdown_limit: v.optional(
-		v.nullable(describe(v.unknown(), "PostHog's override of a breakdown's limit: not built (501)")),
+		v.nullable(
+			describe(
+				integer(1, 1000),
+				"How many breakdown combinations to keep before grouping the rest under Other",
+			),
+		),
 	),
 	breakdown_attribution: v.optional(
 		v.nullable(describe(v.unknown(), "PostHog's funnel breakdown attribution: not built (501)")),

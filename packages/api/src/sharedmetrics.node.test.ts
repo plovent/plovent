@@ -19,8 +19,7 @@
  * `test_collect_does_not_touch_the_db`, `test_batches_into_single_query`,
  * `test_empty_makes_no_query`); `test_unschedulable_metrics_are_excluded`,
  * as no metric is kept here without a uuid or a type; and `metric_utils`'
- * action name refresh and warehouse tables. A link's breakdown limit and
- * attribution are not built: the rows about them are the API's 501.
+ * action name refresh and warehouse tables. A link's attribution overrides are not built: the rows about them are the API's 501.
  */
 
 import {
@@ -522,14 +521,15 @@ describe("TestMetricResolution", () => {
 
 	it("test_saved_metric_breakdowns_merged_from_link_metadata: the link's breakdowns are asked", async () => {
 		const uuid = crypto.randomUUID();
-		// PostHog's saved `breakdown_limit` is left out: a breakdown limit is not built here.
+
 		const saved = storedShared(1, { uuid, type: "funnel", steps: [{ event: "$pageview" }] });
 		const [resolved] = resolvedMetrics(
-			keptExperiment([], [], [{ id: 1, type: "primary", breakdowns: BROWSER }]),
+			keptExperiment([], [], [{ id: 1, type: "primary", breakdowns: BROWSER, breakdown_limit: 3 }]),
 			[saved],
 		);
 		expect(resolved?.uuid).toBe(uuid);
 		expect(resolved?.breakdowns).toEqual(BROWSER);
+		expect(resolved?.breakdown_limit).toBe(3);
 
 		// What the experiment reads, through the API: the link's breakdowns.
 		const p = project();
@@ -540,9 +540,26 @@ describe("TestMetricResolution", () => {
 		const made = await p.create({
 			name: "exp",
 			feature_flag_key: "link-breakdowns",
-			saved_metrics: [{ id: shared.id, breakdowns: BROWSER }],
+			saved_metrics: [{ id: shared.id, breakdowns: BROWSER, breakdown_limit: 3 }],
 		});
-		expect((await p.get(made.id)).saved_metrics.map((link) => link.breakdowns)).toEqual([BROWSER]);
+		expect((await p.get(made.id)).saved_metrics[0]).toMatchObject({
+			breakdowns: BROWSER,
+			breakdown_limit: 3,
+		});
+		expect((await p.action(made.id, "launch")).status).toBe(200);
+		const before = (await p.get(made.id)).saved_metrics[0]?.fingerprint;
+		expect(before).toBeTruthy();
+		const change = (limit: number | null) =>
+			p.patch(made.id, {
+				saved_metrics: [{ id: shared.id, breakdowns: BROWSER, breakdown_limit: limit }],
+			});
+		expect((await change(0)).status).toBe(400);
+		expect((await change(1001)).status).toBe(400);
+		expect((await p.get(made.id)).saved_metrics[0]?.fingerprint).toBe(before);
+		expect((await change(2)).status).toBe(200);
+		expect((await p.get(made.id)).saved_metrics[0]?.fingerprint).not.toBe(before);
+		expect((await change(null)).status).toBe(200);
+		expect((await p.get(made.id)).saved_metrics[0]).not.toHaveProperty("breakdown_limit");
 	});
 
 	it("test_saved_metric_without_metadata_gets_empty_breakdowns: none", async () => {
@@ -636,7 +653,7 @@ const SAVED_FUNNEL: Json = { type: "funnel", steps: [{ event: "$pageview" }] };
 const SAVED_MEAN: Json = { type: "mean", source: { event: "$pageview" } };
 
 // Each row: its breakdowns, as `resolvedMetrics` reads a kept link and as the API keeps one;
-// and a link's breakdown limit or attribution, which are not built here, refused (501).
+// and a link's attribution overrides, which are not built here, refused (501).
 describe("test_saved_metric_override_precedence", () => {
 	it("omitted_overrides_keep_saved_values_but_not_saved_breakdowns: the shared metric's own breakdowns are not asked", async () => {
 		expect(resolvedThrough(FUNNEL_WITH_SAVED_BREAKDOWNS, { type: "primary" })).toEqual({
@@ -671,16 +688,16 @@ describe("test_saved_metric_override_precedence", () => {
 		).toEqual([[]]);
 	});
 
-	it("link_values_replace_saved_values: the link's breakdowns asked; its limit and attribution 501", async () => {
+	it("link_values_replace_saved_values: the link's breakdowns asked; its attribution 501", async () => {
 		expect(
 			resolvedThrough(FUNNEL_WITH_SAVED_BREAKDOWNS, { type: "primary", breakdowns: BROWSER }),
 		).toEqual({ uuid: "saved-funnel", breakdowns: BROWSER });
 		expect(await linkedBreakdowns(SAVED_FUNNEL, { breakdowns: BROWSER })).toEqual([BROWSER]);
-		// The link's limit and attribution are not built: refused, not dropped.
+		// The link's attribution overrides are not built: refused, not dropped.
 		await refusesOverride(
 			SAVED_FUNNEL,
 			{ breakdown_attribution: "last_touch", breakdown_limit: 20, breakdowns: BROWSER },
-			"breakdown_limit",
+			"breakdown_attribution",
 		);
 	});
 
@@ -721,7 +738,7 @@ describe("test_saved_metric_override_precedence", () => {
 		);
 	});
 
-	it("limit_and_attribution_without_link_breakdowns_are_ignored: no breakdowns; a limit refused (501), not ignored", async () => {
+	it("limit_and_attribution_without_link_breakdowns_are_ignored: no breakdowns; an attribution refused (501), not ignored", async () => {
 		expect(
 			resolvedThrough(FUNNEL_WITH_SAVED_BREAKDOWNS, { type: "primary", breakdowns: [] }),
 		).toEqual({ uuid: "saved-funnel", breakdowns: null });
@@ -731,7 +748,7 @@ describe("test_saved_metric_override_precedence", () => {
 		await refusesOverride(
 			SAVED_FUNNEL,
 			{ breakdown_attribution: "last_touch", breakdown_limit: 20, breakdowns: [] },
-			"breakdown_limit",
+			"breakdown_attribution",
 		);
 	});
 });

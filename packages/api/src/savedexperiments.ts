@@ -295,14 +295,10 @@ function dateOf(value: string | null | undefined, attr: string): number | null |
 /** A link's override this API does not build, refused rather than dropped. */
 function refuseUnbuiltOverrides(links: readonly Json[] | null | undefined): void {
 	for (const [i, link] of (links ?? []).entries()) {
-		for (const field of [
-			"breakdown_limit",
-			"breakdown_attribution",
-			"breakdown_attribution_step",
-		]) {
+		for (const field of ["breakdown_attribution", "breakdown_attribution_step"]) {
 			if (link[field] !== undefined && link[field] !== null) {
 				throw notImplemented(
-					`the \`experiment\` question has no breakdown limit or attribution yet (§5.18): \`${field}\` is not built`,
+					`the \`experiment\` question has no breakdown attribution yet (§5.18): \`${field}\` is not built`,
 					`saved_metrics[${i}].${field}`,
 				);
 			}
@@ -702,6 +698,7 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 							id: link.id,
 							type: link.type,
 							breakdowns: link.breakdowns ?? [],
+							...(link.breakdown_limit != null ? { breakdown_limit: link.breakdown_limit } : {}),
 							name: metric?.name ?? null,
 							metric: metric?.metric ?? null,
 							fingerprint: metric ? (fingerprints.get(metric.metric.uuid) ?? null) : null,
@@ -825,6 +822,9 @@ function fieldsOf(body: ExperimentRequestBody | ExperimentChangeBody): Experimen
 							: saved_metrics.map((link) => ({
 									id: link.id,
 									type: link.type ?? "primary",
+									...(link.breakdown_limit != null
+										? { breakdown_limit: link.breakdown_limit }
+										: {}),
 									...(link.breakdowns ? { breakdowns: link.breakdowns as Json[] } : {}),
 								})),
 				}),

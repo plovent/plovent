@@ -38,6 +38,7 @@ import {
 	StatisticError,
 } from "./experiment-stats.ts";
 import {
+	BREAKDOWN_OTHER_LABEL,
 	type BrokenDownSums,
 	type ExperimentMetric,
 	type ExperimentScope,
@@ -619,8 +620,18 @@ export function experimentAnswer(
 	cookieless?: CookielessReading,
 	matched: readonly string[] = [],
 	maturity?: MaturityReading,
+	breakdownLimit?: number,
 ): ExperimentAnswer {
-	const answer = segmentedAnswer(metric, rows, keys, baselineKey, settings, cookieless, matched);
+	const answer = segmentedAnswer(
+		metric,
+		rows,
+		keys,
+		baselineKey,
+		settings,
+		cookieless,
+		matched,
+		breakdownLimit,
+	);
 	return maturity ? { ...answer, maturity: maturitySummary(answer, maturity) } : answer;
 }
 
@@ -662,8 +673,11 @@ function segmentedAnswer(
 	settings: StatsSettings,
 	cookieless: CookielessReading | undefined,
 	matched: readonly string[],
+	breakdownLimit?: number,
 ): ExperimentAnswer {
-	if (!cookieless) return answerOf(metric, rows, keys, baselineKey, settings, matched);
+	const limited = (list: readonly BrokenDownSums[]) =>
+		breakdownLimit === undefined ? list : topExperimentBreakdowns(list, breakdownLimit);
+	if (!cookieless) return answerOf(metric, limited(rows), keys, baselineKey, settings, matched);
 	const stable = rows.filter((row) => row.segment !== "cookieless");
 	const visits = rows.filter((row) => row.segment === "cookieless");
 	const units = (list: readonly BrokenDownSums[]) =>
@@ -671,7 +685,7 @@ function segmentedAnswer(
 	const counted = cookieless.mode !== "control" && cookieless.counted;
 	const verdict = answerOf(
 		metric,
-		bySegmentsAdded(counted ? rows : stable),
+		limited(bySegmentsAdded(counted ? rows : stable)),
 		keys,
 		baselineKey,
 		settings,
@@ -704,6 +718,92 @@ function segmentedAnswer(
 			segments: { stable: segment(stable), cookieless: segment(visits) },
 		},
 	};
+}
+
+export const EXPERIMENT_SUM_FIELDS = [
+	"number_of_samples",
+	"sum",
+	"sum_squares",
+	"step_counts",
+	"denominator_sum",
+	"denominator_sum_squares",
+	"numerator_denominator_sum_product",
+	"covariate_sum",
+	"covariate_sum_squares",
+	"covariate_sum_product",
+	"weight_sum_squares",
+	"pending_samples",
+] as const;
+
+/**
+ * Two variants' sums added: every field a sum, a funnel's step counts step
+ * by step; a sampled one's weights squared, where either has them, each
+ * one's `number_of_samples` where it has none (`weightSquaresOf`).
+ */
+function addSums(a: VariantSums, b: VariantSums): VariantSums {
+	const added: Record<string, unknown> = { key: a.key };
+	for (const field of EXPERIMENT_SUM_FIELDS) {
+		const x = a[field];
+		const y = b[field];
+		if (x === undefined && y === undefined) continue;
+		if (field === "weight_sum_squares") {
+			added[field] = weightSquaresOf(a) + weightSquaresOf(b);
+		} else if (field === "step_counts") {
+			const left = (x as number[] | undefined) ?? [];
+			const right = (y as number[] | undefined) ?? [];
+			added[field] = Array.from(
+				{ length: Math.max(left.length, right.length) },
+				(_, i) => (left[i] ?? 0) + (right[i] ?? 0),
+			);
+		} else added[field] = ((x as number | undefined) ?? 0) + ((y as number | undefined) ?? 0);
+	}
+	return added as unknown as VariantSums;
+}
+
+/**
+ * The rows of at most `limit` combinations: those with the
+ * most units kept as they came, the rest's variants summed under one
+ * combination, each value `$$_posthog_breakdown_other_$$`, after them.
+ */
+export function topExperimentBreakdowns(
+	rows: readonly BrokenDownSums[],
+	limit: number,
+): BrokenDownSums[] {
+	const units = new Map<string, { breakdown: string[]; units: number }>();
+	for (const row of rows) {
+		const breakdown = row.breakdown ?? [];
+		// A historical point may already contain the live query's remainder.
+		if (breakdown.length && breakdown.every((value) => value === BREAKDOWN_OTHER_LABEL)) continue;
+		const id = JSON.stringify(breakdown);
+		const one = units.get(id) ?? { breakdown, units: 0 };
+		// A matched side's units are counted already, as its variant's or its baseline's.
+		if (!isMatchedKey(row.sums.key)) one.units += row.sums.number_of_samples ?? 0;
+		units.set(id, one);
+	}
+	if (units.size <= limit) return [...rows];
+	const ranked = [...units.entries()].sort(([, a], [, b]) => {
+		if (a.units !== b.units) return b.units - a.units;
+		for (let i = 0; i < Math.max(a.breakdown.length, b.breakdown.length); i++) {
+			const x = a.breakdown[i] ?? "";
+			const y = b.breakdown[i] ?? "";
+			if (x !== y) return x < y ? -1 : 1;
+		}
+		return 0;
+	});
+	const top = new Set(ranked.slice(0, limit).map(([id]) => id));
+	const kept: BrokenDownSums[] = [];
+	const other = new Map<string, VariantSums>();
+	const width = rows[0]?.breakdown?.length ?? 1;
+	for (const row of rows) {
+		if (top.has(JSON.stringify(row.breakdown ?? []))) kept.push(row);
+		else {
+			const held = other.get(row.sums.key);
+			other.set(row.sums.key, held ? addSums(held, row.sums) : row.sums);
+		}
+	}
+	const label = Array.from({ length: width }, () => BREAKDOWN_OTHER_LABEL);
+	for (const sums of other.values()) kept.push({ breakdown: label, sums });
+	return kept;
 }
 
 /** Each combination's variant once: its segments' sums added, the segment left behind. */

@@ -320,6 +320,8 @@ export {
 	type BreakdownResult,
 	type ExperimentAnswer,
 	experimentAnswer,
+	EXPERIMENT_SUM_FIELDS,
+	topExperimentBreakdowns,
 	type CookielessReading,
 	type CookielessSummary,
 	type ExperimentResults,

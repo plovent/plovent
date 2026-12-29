@@ -1005,6 +1005,7 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 		matched,
 		// How much of its sample has had its metric's window, where it has one (§5.18).
 		maturityReadingOf(metric, scope),
+		question.breakdown_limit,
 	);
 	return {
 		kind: "experiment",

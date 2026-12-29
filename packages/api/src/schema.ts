@@ -2457,6 +2457,14 @@ const ExperimentBreakdown = v.pipe(
 export const Experiment = v.strictObject({
 	kind: v.literal("experiment"),
 	...experimentScope,
+	breakdown_limit: v.optional(
+		v.pipe(
+			int(1, 1000),
+			v.description(
+				"Keep this many breakdown combinations by sample count and combine the rest under Other. Omit to keep all combinations.",
+			),
+		),
+	),
 	breakdowns: v.optional(
 		v.pipe(
 			list(ExperimentBreakdown, 1, 3),

@@ -21,7 +21,7 @@
  */
 
 import {
-	BREAKDOWN_OTHER_LABEL,
+	EXPERIMENT_SUM_FIELDS,
 	type BrokenDownSums,
 	type CookielessSummary,
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
@@ -30,13 +30,12 @@ import {
 	experimentAnswer,
 	type MaturityReading,
 	experimentResults,
-	isMatchedKey,
+	topExperimentBreakdowns,
 	matchedKey,
 	type MetricKind,
 	pythonRound,
 	type StatsSettings,
 	type VariantSums,
-	weightSquaresOf,
 } from "@plovent/query";
 import {
 	baselineKeyOf,
@@ -64,6 +63,7 @@ export interface ResolvedMetric {
 	/** The question's `metric`. */
 	metric: Json;
 	breakdowns: Json[] | null;
+	breakdown_limit?: number;
 }
 
 const isObject = (value: unknown): value is Json =>
@@ -112,6 +112,9 @@ export function resolvedMetrics(
 				name: one.name ?? metric.name,
 				// The link's breakdowns, whatever the shared metric holds: none where it has none.
 				breakdowns: link.breakdowns && link.breakdowns.length > 0 ? link.breakdowns : null,
+				...(link.breakdowns?.length && link.breakdown_limit != null
+					? { breakdown_limit: link.breakdown_limit }
+					: {}),
 			},
 			link.type === "secondary" ? "secondary" : "primary",
 			metric.id,
@@ -246,6 +249,7 @@ export function experimentQuestion(
 		...(arms.group === null ? { cookieless: experiment.cookieless ?? "control" } : {}),
 		filter_test_accounts: experiment.filter_test_accounts,
 		...(metric.breakdowns ? { breakdowns: metric.breakdowns } : {}),
+		...(metric.breakdown_limit != null ? { breakdown_limit: metric.breakdown_limit } : {}),
 		...(experiment.baseline ? { baseline: experiment.baseline } : {}),
 		metric: metric.metric,
 		...(Object.keys(stats).length > 0 ? { stats } : {}),
@@ -361,25 +365,11 @@ export interface CookielessPoint extends Omit<CookielessSummary, "segments"> {
 	segments?: { stable: VariantSums[]; cookieless: VariantSums[] };
 }
 
-const SUM_FIELDS = [
-	"number_of_samples",
-	"sum",
-	"sum_squares",
-	"step_counts",
-	"denominator_sum",
-	"denominator_sum_squares",
-	"numerator_denominator_sum_product",
-	"covariate_sum",
-	"covariate_sum_squares",
-	"covariate_sum_product",
-	"weight_sum_squares",
-	"pending_samples",
-] as const;
-
 /** A variant's sums from its result, its statistics left behind. */
 function sumsOf(result: Json): VariantSums {
 	const sums: Record<string, unknown> = { key: String(result.key) };
-	for (const field of SUM_FIELDS) if (result[field] !== undefined) sums[field] = result[field];
+	for (const field of EXPERIMENT_SUM_FIELDS)
+		if (result[field] !== undefined) sums[field] = result[field];
 	return sums as unknown as VariantSums;
 }
 
@@ -424,77 +414,11 @@ export function metricKindOf(metric: Json, rows: readonly BrokenDownSums[]): Met
  * `019dfc5109`), built there for funnels and not yet wired in: the query
  * PostHog runs (`BreakdownInjector`) keeps every combination. Here every
  * kind's point keeps 25, since every combination could pass its row; a
- * link's own `breakdown_limit` is not built (§5.39). A mean clamped to
+ * smaller link limit applies first (§5.39). A mean clamped to
  * percentiles is clamped per combination, so the rest's sums are their
  * clamped sums added, not the rest clamped as one.
  */
 export const POINT_BREAKDOWN_LIMIT = 25;
-
-/**
- * Two variants' sums added: every field a sum, a funnel's step counts step
- * by step; a sampled one's weights squared, where either has them, each
- * one's `number_of_samples` where it has none (`weightSquaresOf`).
- */
-function addSums(a: VariantSums, b: VariantSums): VariantSums {
-	const added: Record<string, unknown> = { key: a.key };
-	for (const field of SUM_FIELDS) {
-		const x = a[field];
-		const y = b[field];
-		if (x === undefined && y === undefined) continue;
-		if (field === "weight_sum_squares") {
-			added[field] = weightSquaresOf(a) + weightSquaresOf(b);
-		} else if (field === "step_counts") {
-			const left = (x as number[] | undefined) ?? [];
-			const right = (y as number[] | undefined) ?? [];
-			added[field] = Array.from(
-				{ length: Math.max(left.length, right.length) },
-				(_, i) => (left[i] ?? 0) + (right[i] ?? 0),
-			);
-		} else added[field] = ((x as number | undefined) ?? 0) + ((y as number | undefined) ?? 0);
-	}
-	return added as unknown as VariantSums;
-}
-
-/**
- * The rows of at most `POINT_BREAKDOWN_LIMIT` combinations: those with the
- * most units kept as they came, the rest's variants summed under one
- * combination, each value `$$_posthog_breakdown_other_$$`, after them.
- */
-function topBreakdowns(rows: readonly BrokenDownSums[]): BrokenDownSums[] {
-	const units = new Map<string, { breakdown: string[]; units: number }>();
-	for (const row of rows) {
-		const breakdown = row.breakdown ?? [];
-		const id = JSON.stringify(breakdown);
-		const one = units.get(id) ?? { breakdown, units: 0 };
-		// A matched side's units are counted already, as its variant's or its baseline's.
-		if (!isMatchedKey(row.sums.key)) one.units += row.sums.number_of_samples ?? 0;
-		units.set(id, one);
-	}
-	if (units.size <= POINT_BREAKDOWN_LIMIT) return [...rows];
-	const ranked = [...units.entries()].sort(([, a], [, b]) => {
-		if (a.units !== b.units) return b.units - a.units;
-		for (let i = 0; i < Math.max(a.breakdown.length, b.breakdown.length); i++) {
-			const x = a.breakdown[i] ?? "";
-			const y = b.breakdown[i] ?? "";
-			if (x !== y) return x < y ? -1 : 1;
-		}
-		return 0;
-	});
-	const top = new Set(ranked.slice(0, POINT_BREAKDOWN_LIMIT).map(([id]) => id));
-	const kept: BrokenDownSums[] = [];
-	const other = new Map<string, VariantSums>();
-	const width = rows[0]?.breakdown?.length ?? 1;
-	for (const row of rows) {
-		if (top.has(JSON.stringify(row.breakdown ?? []))) kept.push(row);
-		else {
-			const held = other.get(row.sums.key);
-			other.set(row.sums.key, held ? addSums(held, row.sums) : row.sums);
-		}
-	}
-	const label = Array.from({ length: width }, () => BREAKDOWN_OTHER_LABEL);
-	for (const sums of other.values()) kept.push({ breakdown: label, sums });
-	return kept;
-}
 
 /**
  * A point's sums from an `experiment` answer: each combination of breakdown
@@ -516,7 +440,7 @@ export function pointSumsOf(
 				for (const sums of sidesOf(variant)) rows.push({ breakdown, sums });
 			}
 		}
-		rows = topBreakdowns(rows);
+		rows = topExperimentBreakdowns(rows, POINT_BREAKDOWN_LIMIT);
 	} else {
 		for (const variant of [
 			results.baseline,
