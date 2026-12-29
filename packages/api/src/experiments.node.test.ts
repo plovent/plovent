@@ -2311,6 +2311,58 @@ describe.skipIf(!hasDuckDb())("experiments' breakdowns: test_breakdown.py", () =
 		expect(limited.got.baseline).toMatchObject({ number_of_samples: 8, sum: 140 });
 	});
 
+	it.each(["ordered", "unordered"])(
+		"%s attributes breakdowns to the counted funnel path",
+		async (order) => {
+			const events = [
+				...exposedWith("buyer", "control", { $browser: "exposure" }, [
+					["signup", AT, { $browser: "signup" }],
+					["signup", "2020-01-02T12:02:00Z", { $browser: "repeat" }],
+					["purchase", "2020-01-02T12:03:00Z", { $browser: "purchase" }],
+					["purchase", "2020-01-02T12:04:00Z", { $browser: "later" }],
+				]),
+				...exposedWith("partial", "test", { $browser: "exposure" }, [
+					["signup", AT, { $browser: "signup" }],
+				]),
+			];
+			const read = async (mode: string, step?: number) =>
+				(
+					await combinations(events, {
+						metric: funnel([{ event: "signup" }, { event: "purchase" }], { order }),
+						breakdowns: [BROWSER],
+						breakdown_attribution: mode,
+						breakdown_attribution_step: step,
+					})
+				).cells;
+			const all = [
+				[1, 1],
+				[1, 0],
+			];
+			expect(await read("step", 0)).toEqual({ exposure: all });
+			expect(await read("first_touch")).toEqual({ exposure: all });
+			expect(await read("step", 1)).toEqual({ signup: all });
+			expect(await read("step", 2)).toEqual({
+				purchase: [
+					[1, 1],
+					[0, 0],
+				],
+				[NULL_LABEL]: [
+					[0, 0],
+					[1, 0],
+				],
+			});
+			expect(await read("last_touch")).toEqual({
+				purchase: [
+					[1, 1],
+					[0, 0],
+				],
+				signup: [
+					[0, 0],
+					[1, 0],
+				],
+			});
+		},
+	);
 	it("test_funnel_metric_with_two_breakdowns", async () => {
 		const completes = (variant: string, browser: string, os: string, i: number) =>
 			variant === "control"

@@ -830,6 +830,7 @@ function unorderedCtes(
 	weighted = true,
 	/** Whether the rows carry their matched event's key, `mk`, on to `u12`. */
 	keyed = false,
+	touchColumns: readonly string[] = [],
 ): string[] {
 	const ctes: string[] = [];
 	const width = `INTERVAL '${seconds} seconds'`;
@@ -841,7 +842,7 @@ function unorderedCtes(
 	ctes.push(`u0 AS (SELECT *, row_number() OVER (${by}) AS rn, ${seg} AS seg FROM ${source})`);
 	ctes.push(...pushedCtes(partition, width, attributed));
 	// Each counted event again, where it leaves the window: after this instant.
-	const columns = `${partition}, seg, rn, ts, o${weighted ? ", w" : ""}, pushed${touched ? ", av" : ""}`;
+	const columns = `${partition}, seg, rn, ts, o${weighted ? ", w" : ""}, pushed${touched ? ", av" : ""}${touchColumns.map((name) => ", " + name).join("")}`;
 	// A copy is no event of its own: only the event itself keys its matched event,
 	// so the copies' read of the events leaves the event's columns out.
 	ctes.push(`u4 AS (
@@ -1022,8 +1023,8 @@ function pushedCtes(partition: string, width: string, attributed: boolean): stri
  * Each person's furthest step, as PostHog's funnel function finds it, from
  * rows a caller made: `source`'s columns `person`, `ts`, `id`, `o` and `s1`
  * to `sn`, as `funnelBuilt` makes `ev`'s. Ordered or unordered, with no
- * exclusions, breakdowns or optional steps: an experiment's funnel, whose
- * first step is the exposure (`experiments.ts`). Ends in `reach (person, k)`,
+ * exclusions or optional steps. With `touch`, reach also carries the chosen
+ * event's breakdown columns. An experiment starts with the exposure (`experiments.ts`). Ends in `reach (person, k)`,
  * `k` the furthest step, from 1; `weighted`, where the rows carry their
  * person's weight as `w`, `reach (person, k, w)`, `w` their least, which a
  * count of people sums (`common.ts`'s `weight`).
@@ -1034,22 +1035,60 @@ export function funnelReachCtes(
 	seconds: number,
 	source: string,
 	weighted = false,
+	touch?: { columns: readonly string[]; at: "last_touch" | number },
 ): string[] {
 	if (n < 2) throw new Error("A funnel needs at least two steps");
 	const whole = Math.round(seconds);
 	const w = weighted ? ", min(w) AS w" : "";
+	const attributed = (test: string) =>
+		(touch?.columns ?? [])
+			.map((name) => `, max(CASE WHEN ${test} THEN ${name} END) AS ${name}`)
+			.join("");
 	if (order === "unordered") {
+		const hit = touch?.at === "last_touch" ? "rn = jrn" : `o = ${touch?.at}`;
 		return [
-			...unorderedCtes(n, "person", whole, source, false, false, false, weighted),
-			`reach AS (SELECT person, max(m) AS k${w} FROM u12 GROUP BY person)`,
+			...unorderedCtes(
+				n,
+				"person",
+				whole,
+				source,
+				false,
+				false,
+				false,
+				weighted,
+				false,
+				touch?.columns,
+			),
+			`reach AS (SELECT person, max(m) AS k${w}${attributed("front = 1 AND " + hit)} FROM u12 GROUP BY person)`,
 		];
 	}
 	const levels = Array.from({ length: n }, (_, i) => n - i);
 	const reached = `CASE ${levels.map((k) => `WHEN a${k} IS NOT NULL THEN ${k}`).join(" ")} ELSE 0 END`;
+	// Carry the chosen step's row number along the same path as its times.
+	// The first event at maximum depth wins, including when an attempt restarts.
+	const at = typeof touch?.at === "number" ? touch.at : null;
+	const key = touch ? `, row_number() OVER (PARTITION BY person ORDER BY ${ORDER}) AS mk` : "";
+	const ctes = [
+		`l1 AS (SELECT *, CASE WHEN s1 = 1 THEN ts END AS a1, CASE WHEN s1 = 1 THEN ts END AS f1${key} FROM ${source})`,
+		...orderedLevels(n, "person", whole, false, at),
+	];
+	if (!touch)
+		return [
+			...ctes,
+			`reach AS (SELECT person, max(${reached}) AS k${w} FROM l${n} GROUP BY person)`,
+		];
+	const selected =
+		at === null
+			? "mk"
+			: `CASE depth ${levels
+					.filter((k) => k >= at)
+					.map((k) => `WHEN ${k} THEN ${keyOf(at, k)}`)
+					.join(" ")} END`;
 	return [
-		`l1 AS (SELECT *, CASE WHEN s1 = 1 THEN ts END AS a1, CASE WHEN s1 = 1 THEN ts END AS f1 FROM ${source})`,
-		...orderedLevels(n, "person", whole, false),
-		`reach AS (SELECT person, max(${reached}) AS k${w} FROM l${n} GROUP BY person)`,
+		...ctes,
+		`depths AS (SELECT *, ${reached} AS depth FROM l${n})`,
+		`touches AS (SELECT *, first_value(${selected}) OVER (PARTITION BY person ORDER BY depth DESC, mk) AS chosen FROM depths)`,
+		`reach AS (SELECT person, max(depth) AS k${w}${attributed("mk = chosen")} FROM touches GROUP BY person)`,
 	];
 }
 

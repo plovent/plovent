@@ -232,12 +232,22 @@ export function editOf(experiment: Experiment): ExperimentEditDraft {
 function linksIn(experiment: Experiment): SharedLink[] {
 	return (experiment.saved_metrics ?? []).flatMap((link) => {
 		if (typeof link.id !== "number") return [];
+		const mode = link.breakdown_attribution;
 		const breakdowns = Array.isArray(link.breakdowns) ? link.breakdowns : [];
 		return [
 			{
 				id: link.id,
 				type: link.type === "secondary" ? "secondary" : "primary",
 				...(breakdowns.length ? { breakdowns } : {}),
+				...(typeof link.breakdown_limit === "number"
+					? { breakdown_limit: link.breakdown_limit }
+					: {}),
+				...(mode === "first_touch" || mode === "last_touch" || mode === "step"
+					? { breakdown_attribution: mode }
+					: {}),
+				...(typeof link.breakdown_attribution_step === "number"
+					? { breakdown_attribution_step: link.breakdown_attribution_step }
+					: {}),
 			},
 		];
 	});

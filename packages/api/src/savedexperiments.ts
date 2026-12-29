@@ -78,7 +78,7 @@ import * as v from "valibot";
 import { actionIdsIn, loadActions } from "./actions.ts";
 import { noteBody } from "./apicalls.ts";
 import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
-import { ApiError, conflict, invalid, json, notFound, notImplemented } from "./errors.ts";
+import { ApiError, conflict, invalid, json, notFound } from "./errors.ts";
 import { effectOf, estimateOfSaved, runningTimeOf } from "./experimentestimate.ts";
 import { checkExperiment, type EligibleAnswer } from "./experiments.ts";
 import {
@@ -290,20 +290,6 @@ function dateOf(value: string | null | undefined, attr: string): number | null |
 		throw invalid("invalid_value", `\`${attr}\` must be ISO 8601: \`2026-10-01T09:00:00Z\``, attr);
 	}
 	return at;
-}
-
-/** A link's override this API does not build, refused rather than dropped. */
-function refuseUnbuiltOverrides(links: readonly Json[] | null | undefined): void {
-	for (const [i, link] of (links ?? []).entries()) {
-		for (const field of ["breakdown_attribution", "breakdown_attribution_step"]) {
-			if (link[field] !== undefined && link[field] !== null) {
-				throw notImplemented(
-					`the \`experiment\` question has no breakdown attribution yet (§5.18): \`${field}\` is not built`,
-					`saved_metrics[${i}].${field}`,
-				);
-			}
-		}
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -695,10 +681,8 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 					saved_metrics: e.saved_metrics.map((link) => {
 						const metric = byId.get(link.id);
 						return {
-							id: link.id,
-							type: link.type,
+							...link,
 							breakdowns: link.breakdowns ?? [],
-							...(link.breakdown_limit != null ? { breakdown_limit: link.breakdown_limit } : {}),
 							name: metric?.name ?? null,
 							metric: metric?.metric ?? null,
 							fingerprint: metric ? (fingerprints.get(metric.metric.uuid) ?? null) : null,
@@ -803,7 +787,6 @@ type ExperimentChangeBody = v.InferOutput<typeof ExperimentChange>;
 
 /** The fields a store write takes, from a body: dates as instants, links checked. */
 function fieldsOf(body: ExperimentRequestBody | ExperimentChangeBody): ExperimentFields {
-	refuseUnbuiltOverrides(body.saved_metrics as Json[] | null | undefined);
 	const { start_date, end_date, saved_metrics, metrics, metrics_secondary, ...rest } = body;
 	return {
 		...rest,
@@ -822,6 +805,12 @@ function fieldsOf(body: ExperimentRequestBody | ExperimentChangeBody): Experimen
 							: saved_metrics.map((link) => ({
 									id: link.id,
 									type: link.type ?? "primary",
+									...(link.breakdown_attribution != null
+										? { breakdown_attribution: link.breakdown_attribution }
+										: {}),
+									...(link.breakdown_attribution_step != null
+										? { breakdown_attribution_step: link.breakdown_attribution_step }
+										: {}),
 									...(link.breakdown_limit != null
 										? { breakdown_limit: link.breakdown_limit }
 										: {}),

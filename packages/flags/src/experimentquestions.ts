@@ -64,6 +64,8 @@ export interface ResolvedMetric {
 	metric: Json;
 	breakdowns: Json[] | null;
 	breakdown_limit?: number;
+	breakdown_attribution?: "first_touch" | "last_touch" | "step";
+	breakdown_attribution_step?: number;
 }
 
 const isObject = (value: unknown): value is Json =>
@@ -110,6 +112,14 @@ export function resolvedMetrics(
 			{
 				...one,
 				name: one.name ?? metric.name,
+				...(link.breakdowns?.length && metric.metric.type === "funnel" && link.breakdown_attribution
+					? {
+							breakdown_attribution: link.breakdown_attribution,
+							...(link.breakdown_attribution === "step"
+								? { breakdown_attribution_step: link.breakdown_attribution_step }
+								: {}),
+						}
+					: {}),
 				// The link's breakdowns, whatever the shared metric holds: none where it has none.
 				breakdowns: link.breakdowns && link.breakdowns.length > 0 ? link.breakdowns : null,
 				...(link.breakdowns?.length && link.breakdown_limit != null
@@ -249,6 +259,12 @@ export function experimentQuestion(
 		...(arms.group === null ? { cookieless: experiment.cookieless ?? "control" } : {}),
 		filter_test_accounts: experiment.filter_test_accounts,
 		...(metric.breakdowns ? { breakdowns: metric.breakdowns } : {}),
+		...(metric.breakdown_attribution != null
+			? { breakdown_attribution: metric.breakdown_attribution }
+			: {}),
+		...(metric.breakdown_attribution_step != null
+			? { breakdown_attribution_step: metric.breakdown_attribution_step }
+			: {}),
 		...(metric.breakdown_limit != null ? { breakdown_limit: metric.breakdown_limit } : {}),
 		...(experiment.baseline ? { baseline: experiment.baseline } : {}),
 		metric: metric.metric,

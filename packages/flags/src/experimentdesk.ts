@@ -48,6 +48,7 @@ import {
 	planLifecycle,
 	planSavedMetric,
 	planSavedMetricChange,
+	linksProblem,
 	planUpdate,
 	refusal,
 	ruleOf,
@@ -1637,8 +1638,18 @@ export class ExperimentDesk {
 			saved: this.state.savedMetrics(),
 		});
 		if ("refused" in planned) return planned;
+		const linking = this.linking(id);
+		if (fields.metric) {
+			for (const experiment of linking) {
+				const problem = linksProblem(
+					experiment.saved_metrics.filter((link) => link.id === id),
+					[planned.metric],
+				);
+				if (problem) return refusal("metric.steps", `Experiment ${experiment.id}: ${problem}`);
+			}
+		}
 		this.state.putSavedMetric(planned.metric);
-		for (const experiment of this.linking(id)) this.settlePoints(experiment);
+		for (const experiment of linking) this.settlePoints(experiment);
 		return planned;
 	}
 

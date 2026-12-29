@@ -47,6 +47,9 @@ export interface SharedLink {
 	id: number;
 	type: "primary" | "secondary";
 	breakdowns?: unknown[];
+	breakdown_limit?: number;
+	breakdown_attribution?: "first_touch" | "last_touch" | "step";
+	breakdown_attribution_step?: number;
 }
 
 export interface ExperimentDraft {
@@ -279,10 +282,9 @@ export function estimateOf(draft: ExperimentDraft): { asked: EstimateInput; prob
 
 /** The links as an experiment writes them: each one's breakdowns only where it has any. */
 export const linksOf = (links: readonly SharedLink[]) =>
-	links.map((link) => ({
-		id: link.id,
-		type: link.type,
-		...(link.breakdowns?.length ? { breakdowns: link.breakdowns as never } : {}),
+	links.map(({ breakdowns, ...link }) => ({
+		...link,
+		...(breakdowns?.length ? { breakdowns: breakdowns as never } : {}),
 	}));
 
 /** The experiment as the API makes it, a draft. */

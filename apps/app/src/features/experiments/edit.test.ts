@@ -186,21 +186,20 @@ describe("an experiment's change", () => {
 
 describe("its shared metrics, holdout and statistics", () => {
 	it("links a shared metric, its other links' breakdowns kept", () => {
-		const experiment = experimentOf({
-			saved_metrics: [
-				{ id: 3, type: "secondary", breakdowns: [{ property: "$browser" }], name: "Purchases" },
-			],
-		});
+		const existing = {
+			id: 3,
+			type: "secondary",
+			breakdowns: [{ property: "$browser" }],
+			breakdown_limit: 4,
+			breakdown_attribution: "step",
+			breakdown_attribution_step: 0,
+		};
+		const experiment = experimentOf({ saved_metrics: [{ ...existing, name: "Purchases" }] });
 		const edit = editOf(experiment);
-		expect(edit.links).toEqual([
-			{ id: 3, type: "secondary", breakdowns: [{ property: "$browser" }] },
-		]);
-		edit.links = [...edit.links, { id: 5, type: "primary" }];
+		expect(edit.links).toEqual([existing]);
+		edit.links.push({ id: 5, type: "primary" });
 		expect(changeOf(edit, experiment).change).toEqual({
-			saved_metrics: [
-				{ id: 3, type: "secondary", breakdowns: [{ property: "$browser" }] },
-				{ id: 5, type: "primary" },
-			],
+			saved_metrics: [existing, { id: 5, type: "primary" }],
 			version: 3,
 		});
 	});

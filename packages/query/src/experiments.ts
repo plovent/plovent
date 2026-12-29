@@ -698,6 +698,8 @@ export type ExperimentMetric =
 	  }
 	| {
 			kind: "funnel";
+			/** Zero is the exposure or activation. Subsequent steps are one-based. */
+			attribution?: "last_touch" | number;
 			steps: readonly EventSpec[];
 			order: "ordered" | "unordered";
 			window_s: number;
@@ -1959,8 +1961,14 @@ function funnelPlan(
 		scope.tests,
 		...metric.steps.map((step) => step.filters),
 	];
-	// With activation, the breakdowns are `exposures`'.
-	const reading = new Reading(b, filterNodes, activation ? [] : (scope.breakdowns ?? []));
+	const touch =
+		metric.attribution && scope.breakdowns?.length
+			? ({
+					at: metric.attribution === "last_touch" ? metric.attribution : metric.attribution + 1,
+					columns: breakdownColumns({ breakdowns: scope.breakdowns }),
+				} as const)
+			: undefined;
+	const reading = new Reading(b, filterNodes, activation && !touch ? [] : (scope.breakdowns ?? []));
 	const entity = entityOf(scope, b, reading);
 	// The first step: the exposure; with activation, an activation, whose exposure is `exposures`.
 	const exposure = activation ? activationSql(scope, b, reading) : exposureSql(scope, b, reading);
@@ -1970,15 +1978,18 @@ function funnelPlan(
 	const rowWeighs = rowWeight(reading);
 	const bk = breakdownColumns(scope);
 	// Each row's breakdowns: the first exposure's are its exposure's, PostHog's `argMinIf(…, step_0 = 1)`.
-	const rowBreakdowns = activation
-		? ""
-		: (scope.breakdowns ?? [])
-				.map((property, i) => `, ${reading.breakdown(property)} AS breakdown_value_${i + 1}`)
-				.join("") +
-			(scope.cookieless ? `, ${segmentSql(b, reading)} AS ${COOKIELESS_SEGMENT}` : "") +
-			(scope.bandit_epochs
-				? `, ${epochOf(scope.bandit_epochs, b, reading)} AS ${BANDIT_EPOCH}`
-				: "");
+	const rowBreakdowns =
+		activation && !touch
+			? ""
+			: (scope.breakdowns ?? [])
+					.map((property, i) => `, ${reading.breakdown(property)} AS breakdown_value_${i + 1}`)
+					.join("") +
+				(!activation && scope.cookieless
+					? `, ${segmentSql(b, reading)} AS ${COOKIELESS_SEGMENT}`
+					: "") +
+				(!activation && scope.bandit_epochs
+					? `, ${epochOf(scope.bandit_epochs, b, reading)} AS ${BANDIT_EPOCH}`
+					: "");
 	const n = steps.length + 1;
 	const conditions = [exposure, ...steps];
 	// Steps from the start — CUPED's lookback before it — to the end plus the window, both included.
@@ -2054,7 +2065,15 @@ function funnelPlan(
 		);
 		source = "fcut";
 	}
-	ctes.push(...funnelReachCtes(n, metric.order, window_s, source));
+	ctes.push(...funnelReachCtes(n, metric.order, window_s, source, false, touch));
+	// Only the requested properties move. Assignment, segment and epoch stay at exposure.
+	const attributed = bk
+		.map((name) =>
+			touch?.columns.includes(name)
+				? `, coalesce(reach.${name}, ${literal(BREAKDOWN_NULL_LABEL)}) AS ${name}`
+				: `, a.${name}`,
+		)
+		.join("");
 	if (cuped) {
 		// CUPED's covariate: whether they did the last step in the lookback before their first exposure.
 		ctes.push(`fcov AS (
@@ -2065,7 +2084,7 @@ function funnelPlan(
 )`);
 	}
 	ctes.push(`entity_metrics AS (
-    SELECT a.person AS entity_id, a.variant${carry(bk, "a.")}, a.weight${aging ? ", a.pending" : ""}, coalesce(reach.k, 1) AS k${cuped ? ", coalesce(c.covariate, 0) AS covariate_value" : ""}
+    SELECT a.person AS entity_id, a.variant${attributed}, a.weight${aging ? ", a.pending" : ""}, coalesce(reach.k, 1) AS k${cuped ? ", coalesce(c.covariate, 0) AS covariate_value" : ""}
     FROM farm a
     LEFT JOIN reach ON reach.person = a.person${cuped ? "\n    LEFT JOIN fcov c ON c.person = a.person" : ""}
 )`);

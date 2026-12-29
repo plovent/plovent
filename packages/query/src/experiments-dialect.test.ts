@@ -192,6 +192,18 @@ const SHAPES: Array<[string, ExperimentMetric, Partial<ExperimentScope>?]> = [
 		{ kind: "mean", source: { event: "purchase", math: "total" }, window_s: 0 },
 		{ breakdowns: [{ type: "group", key: "name", group_type: "organization" }] },
 	],
+	...(["ordered", "unordered"] as const).flatMap((order) =>
+		([1, "last_touch"] as const).map(
+			(attribution): [string, ExperimentMetric, Partial<ExperimentScope>] => [
+				`attributed ${order} funnel, ${attribution}`,
+				{ kind: "funnel", steps: STEPS, order, window_s: 0, attribution },
+				{
+					breakdowns: [{ type: "event", key: "$browser" }],
+					...(order === "unordered" ? { activation: { event: "activated" } } : {}),
+				},
+			],
+		),
+	),
 	[
 		"by browser, a funnel",
 		{ kind: "funnel", steps: STEPS, order: "ordered", window_s: 0 },

@@ -800,16 +800,31 @@ function metricOf(
 				kind: { kind: "mean", threshold: given.threshold !== undefined },
 			};
 		}
-		case "funnel":
+		case "funnel": {
+			const mode = question.breakdowns?.length ? question.breakdown_attribution : undefined;
+			const step = question.breakdown_attribution_step;
+			if (mode === "step" && (step === undefined || step > given.steps.length)) {
+				throw invalid(
+					"invalid_value",
+					"Choose step zero for exposure or a step in the funnel",
+					"breakdown_attribution_step",
+				);
+			}
 			return {
 				metric: {
 					kind: "funnel",
 					steps: given.steps.map((step, i) => specOf(step, `metric.steps[${i}]`, setting)),
 					order: given.order ?? "ordered",
+					...(mode === "step"
+						? { attribution: step }
+						: mode === "last_touch"
+							? { attribution: mode }
+							: {}),
 					window_s,
 				},
 				kind: { kind: "funnel" },
 			};
+		}
 		case "ratio": {
 			const numerator_outliers = given.numerator_outlier_handling
 				? outliersOf(given.numerator_outlier_handling)

@@ -160,10 +160,10 @@ export const SavedMetricLink = v.strictObject({
 		),
 	),
 	breakdown_attribution: v.optional(
-		v.nullable(describe(v.unknown(), "PostHog's funnel breakdown attribution: not built (501)")),
+		v.nullable(ExperimentQuestion.entries.breakdown_attribution.wrapped),
 	),
 	breakdown_attribution_step: v.optional(
-		v.nullable(describe(v.unknown(), "PostHog's attribution step: not built (501)")),
+		v.nullable(ExperimentQuestion.entries.breakdown_attribution_step.wrapped),
 	),
 });
 

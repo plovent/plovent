@@ -2457,6 +2457,20 @@ const ExperimentBreakdown = v.pipe(
 export const Experiment = v.strictObject({
 	kind: v.literal("experiment"),
 	...experimentScope,
+	breakdown_attribution: v.optional(
+		v.pipe(
+			v.picklist(["first_touch", "last_touch", "step"]),
+			v.description(
+				"For funnel breakdowns, use the exposure or activation, the last event on the counted path, or a specific step.",
+			),
+		),
+	),
+	breakdown_attribution_step: v.optional(
+		v.pipe(
+			int(0, 20),
+			v.description("Step zero is exposure or activation. Metric steps start at one."),
+		),
+	),
 	breakdown_limit: v.optional(
 		v.pipe(
 			int(1, 1000),

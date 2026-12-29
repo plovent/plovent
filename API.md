@@ -5020,7 +5020,14 @@ without them the sample-ratio check expects an even split.
   funnel without activation.
 - **`baseline`**: `control` where there is one, else the first variant.
 - **`breakdowns`**: up to three event, person or group properties, as the
-  first exposure had them.
+  first exposure or activation had them.
+- **`breakdown_attribution`** for funnel metrics defaults to `first_touch`
+  (the exposure or activation). `last_touch` uses the last event on the
+  counted path, including partial conversions. With `step`, set
+  `breakdown_attribution_step` to zero for exposure or activation, or
+  1 through the number of metric steps. A person who never reached that
+  step contributes to `$$_posthog_breakdown_null_$$`. Assignment stays
+  with the original exposure.
 - **`breakdown_limit`** keeps 1 to 1,000 combinations by sample count across
   variants, breaking ties by value. The remaining combinations contribute
   to one `$$_posthog_breakdown_other_$$` row. Omit it to keep every combination.
@@ -10778,7 +10785,8 @@ Where this deliberately differs from PostHog's:
   person and cohort filters are left out, as PostHog's are; an SQL or element
   filter, which PostHog keeps and a cohort here cannot hold, is refused.
 - **A link's `breakdown_limit`** applies when the link sets breakdowns (§5.18).
-  Attribution overrides still return 501.
+  The link can also set `breakdown_attribution` and `breakdown_attribution_step`
+  for funnel metrics. Other metric types ignore attribution.
 - **The significance event's `experiment_url`** is its path here.
 - **An experiment is at most 2,000,000 bytes** as kept, its fields merged
   from every change: a change that would pass it is refused,

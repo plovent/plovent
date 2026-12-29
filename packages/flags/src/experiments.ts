@@ -147,6 +147,8 @@ export interface MetricDoc {
 /** An experiment's link to a shared metric: PostHog's `ExperimentToSavedMetric`, its metadata flat. */
 export interface MetricLink {
 	breakdown_limit?: number;
+	breakdown_attribution?: "first_touch" | "last_touch" | "step";
+	breakdown_attribution_step?: number;
 	id: number;
 	type: "primary" | "secondary";
 	breakdowns?: Json[];
@@ -772,15 +774,27 @@ function linkedUuids(
 }
 
 /** Links checked: each names a shared metric of the project's, once. */
-function linksProblem(
+export function linksProblem(
 	links: readonly MetricLink[] | null | undefined,
 	saved: readonly StoredSavedMetric[],
 ): string | null {
 	if (!links) return null;
-	const ids = new Set(saved.map((metric) => metric.id));
+	const byId = new Map(saved.map((metric) => [metric.id, metric.metric]));
 	const named = links.map((link) => link.id);
-	if (new Set(named).size !== named.length || named.some((id) => !ids.has(id))) {
+	if (new Set(named).size !== named.length || named.some((id) => !byId.has(id))) {
 		return SAID.savedMetricMissing;
+	}
+	for (const link of links) {
+		const metric = byId.get(link.id);
+		if (
+			!link.breakdowns?.length ||
+			metric?.type !== "funnel" ||
+			link.breakdown_attribution !== "step"
+		)
+			continue;
+		const step = link.breakdown_attribution_step;
+		if (step === undefined || !Array.isArray(metric.steps) || step > metric.steps.length)
+			return "Choose step zero for exposure or a step in the linked funnel";
 	}
 	return null;
 }
@@ -1020,6 +1034,12 @@ function applySettings(experiment: StoredExperiment, fields: ExperimentFields): 
 		experiment.saved_metrics = (fields.saved_metrics ?? []).map((link) => ({
 			id: link.id,
 			type: link.type ?? "primary",
+			...(link.breakdown_attribution != null
+				? { breakdown_attribution: link.breakdown_attribution }
+				: {}),
+			...(link.breakdown_attribution_step != null
+				? { breakdown_attribution_step: link.breakdown_attribution_step }
+				: {}),
 			...(link.breakdown_limit != null ? { breakdown_limit: link.breakdown_limit } : {}),
 			...(link.breakdowns && link.breakdowns.length > 0 ? { breakdowns: link.breakdowns } : {}),
 		}));
