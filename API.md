@@ -3207,6 +3207,11 @@ ours, so this is that function as window functions
 - When an event matches several steps, it fills just one. Empty steps
   take priority. Otherwise the step whose latest event is oldest wins.
   Ties go to the earlier step in the question.
+- Basin SQL supports repeated identical predicates interleaved with distinct
+  events and two overlapping steps in the steps and time-to-convert views.
+  Trends with partially overlapping predicates and larger funnels with
+  partially overlapping steps still need recursive SQL. Basin rejects those
+  plans. DuckDB and local DataFusion can run them.
 
 **Exclusions**, as PostHog's:
 - An exclusion stops the attempt it falls in if it comes after the attempt
@@ -3327,12 +3332,11 @@ tests and to a port of `steps.rs` at `6e7cc9f` **[built]**:
 - An exclusion follows the same path as the next step. If the preceding
   optional step was skipped, the exclusion applies to the earlier active
   attempt. A later attempt can still convert. This combination uses a
-  recursive CTE tested locally in DuckDB and DataFusion. Basin SQL has
-  yet to be verified.
+  recursive CTE that DuckDB and local DataFusion can run. Basin SQL rejects
+  recursive CTEs, so this combination is unavailable there.
 - Without exclusions, the window functions read each step's attempt as the last written before
   a row, `last_value(…) IGNORE NULLS`: Basin SQL lists `last_value`, and
-  DataFusion, its engine, takes `IGNORE NULLS` **[M]** locally; it has not
-  run on Basin yet.
+  the ordered query with an optional step ran on the Basin test deployment.
 
 `total_median_seconds`, beside the steps, is PostHog's
 `total_median_conversion_time`: the median of each completer's time from the

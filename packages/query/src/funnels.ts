@@ -348,6 +348,53 @@ export function stepsShare(steps: readonly FunnelStepSpec[]): boolean {
 	return false;
 }
 
+/** Exact text matches on the same event property can rule out overlap. */
+function apart(a: FilterNode | undefined, b: FilterNode | undefined): boolean {
+	if (!a || !b) return false;
+	if ("all" in a) return a.all.some((child) => apart(child, b));
+	if ("all" in b) return b.all.some((child) => apart(a, child));
+	return (
+		"type" in a &&
+		"type" in b &&
+		a.type === "event" &&
+		b.type === "event" &&
+		a.key === b.key &&
+		a.operator === "exact" &&
+		b.operator === "exact" &&
+		!a.numeric &&
+		!b.numeric &&
+		a.value.every((value) => !b.value.includes(value))
+	);
+}
+
+/** Group identical predicates only when no row can belong to two groups.
+ * Undefined means the eligible step depends on the earlier assignments. */
+export function repeatGroups(
+	steps: readonly FunnelStepSpec[],
+	conditions: readonly string[],
+): number[][] | undefined {
+	const groups = new Map<string, number[]>();
+	const distinct: FunnelStepSpec[] = [];
+	for (const [i, condition] of conditions.entries()) {
+		const group = groups.get(condition);
+		if (group) {
+			group.push(i + 1);
+			continue;
+		}
+		const step = steps[i];
+		if (!step) return undefined;
+		const names = stepNames(step);
+		for (const other of distinct) {
+			const earlier = stepNames(other);
+			if (names && earlier && !names.some((name) => earlier.includes(name))) continue;
+			if (!apart(step.filters, other.filters)) return undefined;
+		}
+		distinct.push(step);
+		groups.set(condition, [i + 1]);
+	}
+	return [...groups.values()].filter((group) => group.length > 1);
+}
+
 /**
  * The rows' order within a person: time, then step, as the function takes
  * ties; then the event's id, so that every window function sees one order.
@@ -815,7 +862,45 @@ function strictLevels(
  * Pack one ordered stream per segment so recursion never rereads events.
  * Only funnels whose steps can share an event need this walk.
  */
-function assignUnordered(n: number, partition: string, width: string, extra: string[]): string {
+function assignUnordered(
+	n: number,
+	partition: string,
+	width: string,
+	extra: string[],
+	repeated: number[][] | undefined,
+	firstCompletion: boolean,
+): string {
+	// For identical steps every contiguous run of k accepted events fills min(k,n)
+	// steps. Cycling gives those same counts and first qualifying events in
+	// every window, without a recursive CTE (unavailable on Basin SQL).
+	if (repeated) {
+		if (!repeated.length) return "assigned AS (SELECT * FROM u3)";
+		// o identifies the first step in the matching group. Only accepted rows
+		// advance its counter, independently of the other groups and exclusions.
+		const rank = `sum(pushed) OVER (PARTITION BY ${partition}, seg, o ORDER BY rn ROWS UNBOUNDED PRECEDING) - 1`;
+		const choices = repeated.map(
+			(group) =>
+				`WHEN o = ${group[0]} THEN CASE ((${rank}) % ${group.length}) ${group.map((step, i) => `WHEN ${i} THEN ${step}`).join(" ")} END`,
+		);
+		const fields = [partition, "seg", "rn", "ts", "pushed", ...extra];
+		return `assigned AS (
+    SELECT ${fields.join(", ")},
+        CASE WHEN pushed = 0 THEN o ${choices.join(" ")} ELSE o END AS o
+    FROM u3
+)`;
+	}
+	// Before the first completion of two steps, all live events have the
+	// same step, and it is their first eligible one. A shared event takes
+	// step two exactly when a live first step precedes it. Later choices
+	// cannot change the first maximum. Trends still need subsequent matches.
+	if (n === 2 && firstCompletion) {
+		const prior = `max(CASE WHEN pushed = 1 AND o = 1 THEN ts END) OVER (PARTITION BY ${partition}, seg ORDER BY rn ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)`;
+		return `assigned AS (
+    SELECT ${[partition, "seg", "rn", "ts", "pushed", ...extra].join(", ")},
+        CASE WHEN pushed = 1 AND s1 = 1 AND s2 = 1 AND ${prior} >= ts - ${width} THEN 2 ELSE o END AS o
+    FROM u3
+)`;
+	}
 	const steps = Array.from({ length: n }, (_, i) => i + 1);
 	const fields = ["rn", "ts", "o", "pushed", ...extra];
 	const packed = [...fields, ...steps.map((j) => `s${j}`)];
@@ -896,6 +981,7 @@ function unorderedCtes(
 	keyed = false,
 	touchColumns: readonly string[] = [],
 	overlap = false,
+	repeated?: number[][],
 ): string[] {
 	const ctes: string[] = [];
 	const width = `INTERVAL '${seconds} seconds'`;
@@ -910,12 +996,19 @@ function unorderedCtes(
 	const assigned = overlap ? "assigned" : "u3";
 	if (overlap)
 		ctes.push(
-			assignUnordered(n, partition, width, [
-				...(weighted ? ["w"] : []),
-				...(keyed ? ["mk"] : []),
-				...(touched ? ["av"] : []),
-				...touchColumns,
-			]),
+			assignUnordered(
+				n,
+				partition,
+				width,
+				[
+					...(weighted ? ["w"] : []),
+					...(keyed ? ["mk"] : []),
+					...(touched ? ["av"] : []),
+					...touchColumns,
+				],
+				repeated,
+				true,
+			),
 		);
 	// Each counted event again, where it leaves the window: after this instant.
 	const columns = `${partition}, seg, rn, ts, o${weighted ? ", w" : ""}, pushed${touched ? ", av" : ""}${touchColumns.map((name) => ", " + name).join("")}`;
@@ -1046,6 +1139,7 @@ function unorderedTrendCtes(
 	attributed: boolean,
 	index: string,
 	overlapFields?: string[],
+	repeated?: number[][],
 ): string[] {
 	const ctes: string[] = [];
 	const width = `INTERVAL '${seconds} seconds'`;
@@ -1058,7 +1152,8 @@ function unorderedTrendCtes(
 		`u0 AS (SELECT *, row_number() OVER (${by}) AS rn, ${seg} AS seg, ${index} AS pi FROM ${source})`,
 	);
 	ctes.push(...pushedCtes(partition, width, attributed));
-	if (overlapFields) ctes.push(assignUnordered(n, partition, width, ["pi", "w", ...overlapFields]));
+	if (overlapFields)
+		ctes.push(assignUnordered(n, partition, width, ["pi", "w", ...overlapFields], repeated, false));
 	const ahead = `OVER (PARTITION BY ${partition}, seg ORDER BY rn ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)`;
 	const next = Array.from(
 		{ length: n },
@@ -1116,6 +1211,7 @@ export function funnelReachCtes(
 	weighted = false,
 	touch?: { columns: readonly string[]; at: "last_touch" | number },
 	overlap = false,
+	repeated?: number[][],
 ): string[] {
 	if (n < 2) throw new Error("A funnel needs at least two steps");
 	const whole = Math.round(seconds);
@@ -1139,6 +1235,7 @@ export function funnelReachCtes(
 				false,
 				touch?.columns,
 				overlap,
+				repeated,
 			),
 			`reach AS (SELECT person, max(m) AS k${w}${attributed("front = 1 AND " + hit)} FROM u12 GROUP BY person)`,
 		];
@@ -1439,6 +1536,7 @@ function funnelBuilt(
 		const condition = conditionOf(step);
 		return step.math ? `(${condition} AND e.event_id = fp${i + 1}.id)` : condition;
 	});
+	const repeated = unordered && sharedSteps ? repeatGroups(query.steps, conditions) : undefined;
 	const excluded = exclusions.map(conditionOf);
 	// Who goes through it: the person, or the event's group of the type asked.
 	const byValue = query.aggregation ? undefined : query.aggregation_sql;
@@ -1699,6 +1797,7 @@ function funnelBuilt(
 				sharedSteps
 					? [...(value === "av" ? ["av"] : []), ...(cell?.matched ? ["msid", "meid", "mwid"] : [])]
 					: undefined,
+				repeated,
 			),
 		);
 		ctes.push(`tp AS (
@@ -1723,6 +1822,7 @@ function funnelBuilt(
 				matchedAt !== null,
 				[],
 				sharedSteps,
+				repeated,
 			),
 		);
 		const times = tn.map((j) => `max(CASE WHEN front = 1 AND r = ${j} THEN ts END) AS t${j}`);

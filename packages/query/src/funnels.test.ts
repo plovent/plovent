@@ -1343,7 +1343,11 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 	});
 
 	describe("unordered", () => {
+		const PV = { event: "$pageview" };
+		const CLICK = { event: "click" };
 		it.each([
+			["three identical steps", [PV, PV, PV]],
+			["interleaved repetitions", [PV, CLICK, PV, CLICK, PV]],
 			["repeated steps", [{ event: "click" }, { event: "click" }, { event: "signup" }]],
 			["overlapping steps", [{ event: null }, { event: "click" }, { event: "signup" }]],
 			["three steps", [{ event: "$pageview" }, { event: "click" }, { event: "signup" }]],
@@ -1361,6 +1365,49 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 		])("counts %s in any order, as PostHog's function does", async (_, steps) => {
 			for (const seconds of [60, 3600, 86_400, 14 * 86_400]) {
 				await same(funnel({ order: "unordered", steps, conversion_window_s: seconds }));
+			}
+		});
+
+		it("uses non-recursive Basin SQL for independent groups of identical or disjoint predicates", () => {
+			const browser = (name: string) => ({
+				event: "$pageview",
+				filters: {
+					type: "event",
+					key: "$browser",
+					operator: "exact",
+					value: [name] as string[],
+				} as const,
+			});
+			const steps = [PV, CLICK, PV, CLICK];
+			for (const specs of [steps, [browser("Chrome"), browser("Firefox")], [PV, PV]]) {
+				const plan = funnelQuery(funnel({ order: "unordered", steps: specs }), { project: "test" });
+				expect(plan.sql).not.toContain("WITH RECURSIVE");
+			}
+		});
+
+		it("takes the first completion of two overlapping steps without recursion", async () => {
+			const chrome: FunnelQuery["steps"][number] = {
+				event: "$pageview",
+				filters: { type: "event", key: "$browser", operator: "exact", value: ["Chrome"] },
+			};
+			for (const steps of [
+				[PV, chrome],
+				[chrome, PV],
+				[{ event: null }, CLICK],
+				[CLICK, { event: null }],
+			]) {
+				for (const seconds of [3600, 86400]) {
+					const query = funnel({
+						order: "unordered",
+						steps,
+						conversion_window_s: seconds,
+						...(steps.includes(chrome)
+							? { exclusions: [{ event: "purchase", from: 1, to: 2 }] }
+							: {}),
+					});
+					expect(funnelQuery(query, { project: "test" }).sql).not.toContain("WITH RECURSIVE");
+					await same(query);
+				}
 			}
 		});
 

@@ -26,6 +26,8 @@ import {
 	DEFAULT_CATALOG,
 	DIALECTS,
 	eventCells,
+	type FunnelQuery,
+	funnelQuery,
 	JSON_CAP,
 	lateCells,
 	lateSql,
@@ -78,6 +80,55 @@ function built(head: string, bytes: number, tail: string): string {
 }
 
 const CHECKS: Check[] = [
+	{
+		name: "repeated and overlapping unordered funnel queries run without recursion",
+		reliedOn: "event assignment and first-step breakdowns in packages/query/src/funnels.ts",
+		async run() {
+			const end = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+			const page = { event: "$pageview" };
+			const repeated: FunnelQuery = {
+				window: { from: new Date(end - 3_600_000), to: new Date(end) },
+				order: "unordered",
+				steps: [page, { event: "$pageleave" }, page],
+				conversion_window_s: 600,
+				breakdown: {
+					property: { type: "event", key: "$browser" },
+					limit: 3,
+					attribution: { type: "step", step: 1 },
+				},
+			};
+			const cases: Record<string, FunnelQuery> = {
+				steps: repeated,
+				trends: {
+					...repeated,
+					view: {
+						kind: "trends",
+						from: 1,
+						to: 2,
+						interval: "hour",
+						zone: "UTC",
+						week_start: "sunday",
+					},
+				},
+				overlap: {
+					...repeated,
+					steps: [
+						page,
+						{
+							...page,
+							filters: { type: "event", key: "$browser", operator: "exact", value: ["Chrome"] },
+						},
+					],
+				},
+			};
+			for (const [name, query] of Object.entries(cases)) {
+				const plan = funnelQuery(query, { project: PROJECT });
+				const answer = await ask(plan.sql);
+				if (!answer.ok) return { ok: false, got: `${name}: ${answer.error}` };
+			}
+			return { ok: true };
+		},
+	},
 	{
 		name: "OFFSET is refused, or runs: lists page by a cursor either way",
 		reliedOn:
@@ -295,10 +346,11 @@ const CHECKS: Check[] = [
 	},
 	{
 		name: "a nested recursive CTE can walk an ordered array",
-		reliedOn: "exclusions across optional funnel steps in packages/query/src/funnels.ts",
+		reliedOn:
+			"optional steps with exclusions and mixed overlapping funnel steps in packages/query/src/funnels.ts",
 		async run() {
 			const answer = await ask(
-				`WITH events AS (SELECT 1 AS n UNION ALL SELECT 2 AS n),
+				`WITH seed AS (SELECT id FROM ${NS}.persons LIMIT 1), events AS (SELECT 1 AS n FROM seed UNION ALL SELECT 2 AS n FROM seed),
 				 people AS (
 				   WITH RECURSIVE walk AS (
 				     SELECT array_agg(n ORDER BY n) AS path, CAST(1 AS BIGINT) AS pos, CAST(0 AS BIGINT) AS total FROM events

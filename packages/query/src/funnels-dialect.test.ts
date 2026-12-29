@@ -98,6 +98,22 @@ function shapes(): Array<[string, FunnelQuery]> {
 		],
 	];
 	out.push([
+		"two overlapping unordered steps with a filtered subset",
+		{
+			...BASE,
+			steps: [
+				{ event: "a" },
+				{
+					event: "a",
+					filters: { type: "event", key: "$browser", operator: "exact", value: ["Chrome"] },
+				},
+			],
+			order: "unordered",
+			conversion_window_s: 86400,
+			exclusions: [{ event: "x", from: 1, to: 2 }],
+		},
+	]);
+	out.push([
 		"overlapping unordered with first step attribution",
 		{
 			...BASE,
