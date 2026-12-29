@@ -101,6 +101,22 @@ describe.skipIf(!hasDuckDb())("a funnel's actors with their recordings", () => {
 						session: "s3",
 						properties: { channel: "second" },
 					},
+					{
+						person: "user_1",
+						event: "repeat",
+						at: "2021-01-03 00:00:06",
+						session: "s1",
+						id: "41111111-1111-1111-1111-111111111111",
+						properties: { $session_id: "s1" },
+					},
+					{
+						person: "user_1",
+						event: "repeat",
+						at: "2021-01-03 00:00:06",
+						session: "s2",
+						id: "51111111-1111-1111-1111-111111111111",
+						properties: { $session_id: "s2", $window_id: "w2" },
+					},
 				],
 				[],
 				[{ key: "user_1", properties: { name: "p1" } }],
@@ -223,6 +239,37 @@ describe.skipIf(!hasDuckDb())("a funnel's actors with their recordings", () => {
 		// None asked for, none listed.
 		const plain = await call("/v0/query", { kind: "actors", question: FUNNEL, step: 2 });
 		expect(actors(plain.body)[0]).not.toHaveProperty("matched_recordings");
+	});
+
+	it("keeps distinct recordings for simultaneous repeated unordered steps", async () => {
+		const { call } = await setup();
+		const ask = async (step: number) => {
+			const result = await call("/v0/query", {
+				kind: "actors",
+				question: {
+					...FUNNEL,
+					order: "unordered",
+					steps: [{ event: "repeat" }, { event: "repeat" }],
+				},
+				step,
+				include_recordings: true,
+			});
+			expect(result.status, JSON.stringify(result.body)).toBe(200);
+			return actors(result.body)[0]?.matched_recordings;
+		};
+		expect(await ask(1)).toEqual([]);
+		expect(await ask(2)).toEqual([
+			{
+				session_id: "s2",
+				events: [
+					{
+						uuid: "51111111-1111-1111-1111-111111111111",
+						timestamp: "2021-01-03T00:00:06.000Z",
+						window_id: "w2",
+					},
+				],
+			},
+		]);
 	});
 
 	it("matches correlation events inside the funnel and entries for profiles and totals", async () => {

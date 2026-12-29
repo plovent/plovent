@@ -571,6 +571,43 @@ describe.skipIf(!hasDuckDb())("a step of any of several events, as PostHog's Gro
 		expect(counts(got)).toEqual([2, 2]);
 	});
 
+	it("assigns a shared event only once and resets after a gap or exclusion", async () => {
+		const hit = (person: string, time: string, filtered = true) =>
+			at(person, "hit", `2024-01-01T${time}:00Z`, filtered ? { kind: "yes" } : {});
+		const events = [
+			hit("single", "09:00"),
+			hit("both", "09:00", false),
+			hit("both", "10:00"),
+			hit("expired", "09:00", false),
+			hit("expired", "10:01"),
+			hit("cleared", "09:00"),
+			at("cleared", "stop", "2024-01-01T09:10:00Z"),
+			hit("cleared", "09:20"),
+			hit("tied", "09:00"),
+			hit("tied", "09:00"),
+		];
+		const question = {
+			...DAYS,
+			order: "unordered",
+			steps: [
+				{ event: "hit" },
+				{
+					event: "hit",
+					filters: [{ type: "event", key: "kind", operator: "exact", value: "yes" }],
+				},
+			],
+			conversion_window: { value: 1, unit: "hour" },
+			exclusions: [{ event: "stop" }],
+		};
+		expect(counts(await funnel(events, question))).toEqual([5, 2]);
+		expect(await actors(events, question, { step: 2 })).toEqual(["both", "tied"]);
+		expect(await actors(events, question, { step: 2, dropped: true })).toEqual([
+			"cleared",
+			"expired",
+			"single",
+		]);
+	});
+
 	it("in any order, and strict: test_group_node_any_order, test_group_node_strict_order", async () => {
 		const unordered = await funnel(
 			[

@@ -3204,13 +3204,9 @@ ours, so this is that function as window functions
 - Checked against a port of `unordered_steps.rs` over the made-up events,
   with and without exclusions and breakdowns. Counts and times came out
   exactly. PostHog's `test_funnel_unordered.py` cases pass.
-- **Refused:** a funnel in which one step's every event is also another's:
-  the same event, with one step's filters among the other's (`not_implemented`
-  on `steps`). The function gives such an event to whichever step has gone
-  longer without one, which turns on every event before it, so no query can
-  follow it. Use `ordered`.
-- **One difference:** an event that steps with different filters both
-  count is, here, the first of those steps.
+- When an event matches several steps, it fills just one. Empty steps
+  take priority. Otherwise the step whose latest event is oldest wins.
+  Ties go to the earlier step in the question.
 
 **Exclusions**, as PostHog's:
 - An exclusion stops the attempt it falls in if it comes after the attempt
@@ -4339,7 +4335,7 @@ cannot be read now: a cohort they name that is gone, say.
   an action is never an event, and an exclusion cannot be the action a step
   it spans is. Two different actions can still be one event. In an ordered
   or strict funnel the steps are then taken as PostHog's function takes
-  them; in an unordered one, the event is the first step it can be (§5.4).
+  them; in an unordered one, the event fills one eligible step (§5.4).
 - **Pruned by its events:** where every step names an event, only those are
   read.
 

@@ -3838,16 +3838,7 @@ describe("a trend", () => {
 		expect(await cached()).toBe(false);
 	});
 
-	it("says what is not built yet, and where, rather than answering a different question", async () => {
-		const cases: Array<[Record<string, unknown>, string]> = [
-			[{ kind: "funnel", steps: [{ event: "a" }, { event: "a" }], order: "unordered" }, "steps"],
-		];
-		for (const [body, attr] of cases) {
-			const { status, body: error } = await ask(body);
-			expect(status, JSON.stringify(body)).toBe(501);
-			expect(error).toMatchObject({ code: "not_implemented", attr });
-		}
-		// An expression in SQL needs SQL's parser, which this deployment has not been given.
+	it("reports when the deployment lacks a parser for SQL filters", async () => {
 		const sql = await ask({
 			kind: "trend",
 			series: [{ event: "a" }],
@@ -4244,17 +4235,6 @@ describe("a funnel and retention", () => {
 			expect(status, JSON.stringify(more)).toBe(400);
 			expect(body, JSON.stringify(more)).toMatchObject({ attr });
 		}
-		// One filtered step within another of the same event is refused unordered.
-		const { status, body } = await call("POST", "/v0/query", {
-			token: ADMIN,
-			body: {
-				kind: "funnel",
-				order: "unordered",
-				steps: [{ event: "a" }, { event: "a", filters: [{ type: "event", key: "k", value: "v" }] }],
-			},
-		});
-		expect(status).toBe(501);
-		expect(body).toMatchObject({ code: "not_implemented", attr: "steps" });
 	});
 
 	it("answers the web overview's figures, and the stats table's rows", async () => {

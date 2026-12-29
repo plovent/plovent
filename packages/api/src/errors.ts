@@ -108,13 +108,6 @@ export const tooLarge = (limit: number): ApiError =>
 		detail: `the body is over ${limit} bytes`,
 	});
 
-/**
- * Part of the contract, not built yet. Says so rather than answering a
- * different question: a filter quietly ignored counts everything.
- */
-export const notImplemented = (detail: string, attr?: string): ApiError =>
-	new ApiError(501, withAttr({ type: "invalid_request", code: "not_implemented", detail }, attr));
-
 /** Seconds `catalogBusy` says to wait: the catalog's own backoff has been waited already. */
 export const CATALOG_BUSY_RETRY_S = 10;
 

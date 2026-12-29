@@ -1344,6 +1344,8 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 
 	describe("unordered", () => {
 		it.each([
+			["repeated steps", [{ event: "click" }, { event: "click" }, { event: "signup" }]],
+			["overlapping steps", [{ event: null }, { event: "click" }, { event: "signup" }]],
 			["three steps", [{ event: "$pageview" }, { event: "click" }, { event: "signup" }]],
 			["two", [{ event: "signup" }, { event: "purchase" }]],
 			[
@@ -1400,6 +1402,31 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 			}
 		});
 
+		it("assigns overlapping steps independently per breakdown and exclusion segment", async () => {
+			for (const attribution of [
+				{ type: "first_touch" },
+				{ type: "last_touch" },
+				{ type: "step", step: 1 },
+				{ type: "all_events" },
+			] as const) {
+				await same(
+					funnel({
+						order: "unordered",
+						steps: [
+							{ event: "$pageview" },
+							{
+								event: "$pageview",
+								filters: { type: "event", key: "$browser", operator: "exact", value: ["Chrome"] },
+							},
+							{ event: "signup" },
+						],
+						conversion_window_s: 3600,
+						exclusions: [{ event: "purchase", from: 1, to: 3 }],
+						breakdown: { property: { type: "event", key: "$browser" }, limit: 3, attribution },
+					}),
+				);
+			}
+		});
 		it("with filtered steps of one event, which no event can both be", async () => {
 			await same(
 				funnel({
@@ -1537,6 +1564,32 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 				...more,
 			}) as const;
 
+		it("assigns overlapping unordered steps in trends", async () => {
+			for (const seconds of [3600, 86400]) {
+				await trends(
+					funnel({
+						order: "unordered",
+						steps: [{ event: null }, { event: "click" }, { event: "signup" }],
+						view: day(),
+						conversion_window_s: seconds,
+					}),
+				);
+				await trends(
+					funnel({
+						order: "unordered",
+						steps: [{ event: "click" }, { event: "click" }, { event: "signup" }],
+						view: day({ from: 1, to: 2 }),
+						conversion_window_s: seconds,
+						exclusions: [{ event: "purchase", from: 1, to: 3 }],
+						breakdown: {
+							property: { type: "event", key: "$browser" },
+							limit: 3,
+							attribution: { type: "step", step: 1 },
+						},
+					}),
+				);
+			}
+		});
 		it.each([
 			["ordered", undefined],
 			["strict", "strict"],

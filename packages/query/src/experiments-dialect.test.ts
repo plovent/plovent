@@ -241,6 +241,17 @@ const SHAPES: Array<[string, ExperimentMetric, Partial<ExperimentScope>?]> = [
 	],
 	["a funnel", { kind: "funnel", steps: STEPS, order: "ordered", window_s: 0 }],
 	["a funnel in a day", { kind: "funnel", steps: STEPS, order: "ordered", window_s: 86_400 }],
+	[
+		"overlapping unordered funnel by second purchase",
+		{
+			kind: "funnel",
+			steps: [{ event: "purchase" }, { event: "purchase" }],
+			order: "unordered",
+			window_s: 0,
+			attribution: 2,
+		},
+		{ breakdowns: [{ type: "event", key: "$browser" }] },
+	],
 	["an unordered funnel", { kind: "funnel", steps: STEPS, order: "unordered", window_s: 0 }],
 	[
 		"an unordered funnel in a day",

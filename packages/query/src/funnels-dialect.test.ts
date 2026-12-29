@@ -97,6 +97,34 @@ function shapes(): Array<[string, FunnelQuery]> {
 			},
 		],
 	];
+	out.push([
+		"overlapping unordered with first step attribution",
+		{
+			...BASE,
+			steps: [{ event: "a" }, { event: "a" }, { event: "b" }],
+			order: "unordered",
+			conversion_window_s: 86400,
+			exclusions: [{ event: "x", from: 1, to: 3 }],
+			breakdown: {
+				property: { type: "event", key: "$browser" },
+				limit: 5,
+				attribution: { type: "step", step: 1 },
+			},
+			view: { kind: "trends", from: 1, to: 2, interval: "day", zone: "UTC", week_start: "sunday" },
+		},
+	]);
+	for (const [name, view] of views) {
+		out.push([
+			`overlapping unordered ${name}`,
+			{
+				...BASE,
+				steps: [{ event: null }, { event: "a" }, { event: "b" }],
+				order: "unordered",
+				conversion_window_s: 3600,
+				view,
+			},
+		]);
+	}
 	for (const order of ["ordered", "strict", "unordered"] as FunnelOrder[]) {
 		if (order !== "unordered") {
 			out.push([
@@ -199,6 +227,22 @@ describe.skipIf(!hasDuckDb() || !hasUv())("funnels' SQL, in both engines", () =>
 	// Who a step counts, each with the event they are counted at (`include_recordings`),
 	// carried with their attempts: every order, with exclusions, optional steps and a line.
 	const matchedCases: Array<[string, FunnelQuery, FunnelCell]> = [];
+	const overlap: FunnelQuery = {
+		...BASE,
+		order: "unordered",
+		steps: [{ event: "a" }, { event: "a" }, { event: "b" }],
+		conversion_window_s: 86400,
+		exclusions: [{ event: "x", from: 1, to: 3 }],
+	};
+	matchedCases.push(["overlapping unordered steps", overlap, { step: 2 }]);
+	matchedCases.push([
+		"overlapping unordered trends",
+		{
+			...overlap,
+			view: { kind: "trends", from: 1, to: 2, interval: "day", zone: "UTC", week_start: "sunday" },
+		},
+		{ period: 0 },
+	]);
 	for (const order of ["ordered", "strict", "unordered"] as FunnelOrder[]) {
 		const query: FunnelQuery = { ...BASE, order, conversion_window_s: 86_400 };
 		matchedCases.push([`${order}: step 2's people`, query, { step: 2 }]);

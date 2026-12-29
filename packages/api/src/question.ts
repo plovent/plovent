@@ -6,10 +6,6 @@
  * breakdown's attribution step exists, a time zone is one. Then the question
  * becomes a plan (`@plovent/query`), the plan is priced from the
  * tables' manifests, refused over its budget, and run.
- *
- * What is not built yet is refused with `not_implemented` and the field at
- * fault, never answered as though it had not been asked: SQL filters, which
- * arrive with SQL; an unordered funnel whose steps both count one event.
  */
 
 import type { WarehouseTableRef } from "@plovent/sql";
@@ -128,7 +124,7 @@ import {
 	type RevenueReads,
 } from "@plovent/query";
 import * as v from "valibot";
-import { ApiError, invalid, notConfigured, notImplemented } from "./errors.ts";
+import { ApiError, invalid, notConfigured } from "./errors.ts";
 import { type Actions, type Named, namedOf, withAction } from "./actions.ts";
 import type { Cohorts } from "./cohorts.ts";
 import {
@@ -1943,20 +1939,6 @@ export async function funnelOf(question: FunnelQuestion, answering: Answering) {
 	const setting = settingOf(question, answering, true);
 	const order = question.order ?? "ordered";
 	const n = question.steps.length;
-	if (order === "unordered") {
-		// An event that two steps both count, PostHog gives to whichever has
-		// gone longer without one: that turns on every event before it.
-		question.steps.forEach((inner, j) =>
-			question.steps.forEach((outer, i) => {
-				if (i !== j && covers(outer, inner) && (i < j || !covers(inner, outer))) {
-					throw notImplemented(
-						`In an unordered funnel, every event of step ${j + 1} is also step ${i + 1}'s, and PostHog gives such an event to whichever step has gone longer without one, which a query cannot follow; use \`ordered\``,
-						"steps",
-					);
-				}
-			}),
-		);
-	}
 	const exclusions = (question.exclusions ?? []).map((exclusion, index) => {
 		const at = `exclusions[${index}]`;
 		const from = exclusion.from_step ?? 1;

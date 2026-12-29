@@ -156,7 +156,7 @@ import {
 	type RowContext,
 	type SqlExpression,
 } from "./filters.ts";
-import { funnelReachCtes } from "./funnels.ts";
+import { funnelReachCtes, stepsShare } from "./funnels.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
 import { HOLDOUT_ARM, holdoutBucketSql, holdoutSizeBuckets, MEASUREMENT_ARM } from "./holdout.ts";
 import { personRevenueJoin } from "./person-revenue.ts";
@@ -2065,7 +2065,9 @@ function funnelPlan(
 		);
 		source = "fcut";
 	}
-	ctes.push(...funnelReachCtes(n, metric.order, window_s, source, false, touch));
+	const entry = scope.activation ?? scope.exposure ?? { event: "$feature_flag_called" };
+	const overlap = metric.order === "unordered" && stepsShare([entry, ...metric.steps]);
+	ctes.push(...funnelReachCtes(n, metric.order, window_s, source, false, touch, overlap));
 	// Only the requested properties move. Assignment, segment and epoch stay at exposure.
 	const attributed = bk
 		.map((name) =>
