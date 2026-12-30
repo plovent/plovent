@@ -9,6 +9,7 @@
  * deployment's, the examples filled.
  */
 
+import { PRODUCTS } from "../packages/schema/src/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -20,6 +21,7 @@ import {
 	existingOf,
 	fill,
 	LOOP_STREAMS,
+	streamsFor,
 	newProjectToken,
 	streamsOf,
 	valueSpan,
@@ -59,6 +61,7 @@ const written = (text: string) => parseJsonc(text) as Config;
 
 /** The deployment the tests read, this tree's or the made-up one, as its configs say it. */
 const TEST: Deployment = {
+	products: edge.vars.PRODUCTS ?? "",
 	name: edge.name,
 	bucket: edge.vars.R2_SQL_BUCKET as string,
 	url: edge.vars.PUBLIC_URL as string,
@@ -71,8 +74,39 @@ const TEST: Deployment = {
 };
 
 describe("the examples", () => {
+	it("wires all the new deployment's products and their queues and streams", () => {
+		const config = written(configsFor(MADE_UP, examples, null).edge);
+		expect(new Set(config.vars.PRODUCTS?.split(","))).toEqual(new Set(PRODUCTS));
+		expect(new Set(config.pipelines.map((p) => p.binding))).toEqual(
+			new Set(streamsFor("all").keys()),
+		);
+		expect(config.queues.producers).toContainEqual({
+			binding: "EVALUATIONS_QUEUE",
+			queue: MADE_UP.name + "-evaluations",
+		});
+		expect(config.queues.consumers).toContainEqual({
+			queue: MADE_UP.name + "-evaluations",
+			max_batch_size: 100,
+			max_batch_timeout: 2,
+			max_retries: 3,
+		});
+	});
+	it.each(PRODUCTS)("can offer just %s and keep that choice on reconfiguration", (product) => {
+		const first = configsFor({ ...MADE_UP, products: product }, examples, null).edge;
+		const config = written(configsFor(MADE_UP, examples, first).edge);
+		expect(config.vars.PRODUCTS).toEqual(product);
+		expect(new Set(config.pipelines.map((p) => p.binding))).toEqual(
+			new Set(streamsFor(product).keys()),
+		);
+		expect(config.queues.producers.some((q) => q.binding === "EVALUATIONS_QUEUE")).toBe(
+			product === "evaluations",
+		);
+		expect(config.queues.consumers.some((q) => q.queue.endsWith("-evaluations"))).toBe(
+			product === "evaluations",
+		);
+	});
 	it.skipIf(!own)("are this tree's deployment's configs, filled with its own values", () => {
-		const configs = configsFor(TEST, examples, live.edge);
+		const configs = configsFor({ ...TEST, products: undefined }, examples, live.edge);
 		const expected = structuredClone(edge);
 		// How far back the rollup first reached is a running deployment's alone.
 		delete expected.vars.ROLLUP_START_BEHIND_MS;
@@ -124,13 +158,13 @@ describe("the examples", () => {
 	});
 
 	it("bind the loop's streams, each by the binding provision.sh makes it for", () => {
-		expect([...TEST.streams.keys()]).toEqual([...LOOP_STREAMS.keys()]);
+		expect(new Set(TEST.streams.keys())).toEqual(new Set(streamsFor(TEST.products ?? "").keys()));
 	});
 
 	it("give a new deployment one project, the default, with its new token", () => {
 		const token = newProjectToken();
 		const shop = written(
-			configsFor({ ...TEST, name: "shop", projectToken: token }, examples, null).edge,
+			configsFor({ ...TEST, name: "shop", products: "", projectToken: token }, examples, null).edge,
 		);
 		expect(shop.name).toBe("shop");
 		expect(shop.vars.PROJECT_TOKEN).toBe(token);
@@ -270,6 +304,20 @@ describe("what wrangler says", () => {
 		expect(streamsOf("✘ [ERROR] Not logged in").missing).toHaveLength(LOOP_STREAMS.size);
 	});
 
+	it("requires ids for the selected optional streams", () => {
+		const listed = [...streamsFor("all")].map(([binding, name]) => ({
+			name,
+			id: LOOP_STREAMS.has(binding) ? "id" : undefined,
+		}));
+		const out = JSON.stringify(listed);
+		expect(streamsOf(out, "surveys").missing).toEqual([]);
+		for (const [product, binding] of [
+			["batch_exports", "PERSON_DISTINCT_IDS"],
+			["revenue_analytics", "REVENUE_EVENTS"],
+		] as const) {
+			expect(streamsOf(out, product).missing).toEqual([streamsFor(product).get(binding)]);
+		}
+	});
 	it("gives a D1 database's id by its name", () => {
 		const out = JSON.stringify([
 			{ uuid: "3ef1df8f-0000-4000-8000-000000000000", name: "shop-auth" },

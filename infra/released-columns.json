@@ -117,5 +117,26 @@
 		"pointer_target_fixed",
 		"current_url",
 		"type"
+	],
+	"person_distinct_ids": [
+		"project_id",
+		"distinct_id",
+		"person_id",
+		"person_key",
+		"version"
+	],
+	"person_event_revenue": [
+		"event_id",
+		"project_id",
+		"event",
+		"timestamp",
+		"ingested_at",
+		"distinct_id",
+		"person_id",
+		"person_key",
+		"properties",
+		"person_properties",
+		"person_mode",
+		"groups"
 	]
 }

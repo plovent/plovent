@@ -32,7 +32,7 @@ read it first:
 ```sh
 pnpm provision --bucket my-events   # writes infra/ for that bucket
 ./infra/provision.sh --dry-run      # what it will make
-./infra/provision.sh                # the bucket, its catalog, and the loop's ten streams, sinks and pipelines
+./infra/provision.sh                # the bucket, its catalog, and twelve streams, sinks and pipelines
 ./infra/verify.sh                   # what fails silently: compaction, snapshot expiration, each sink's roll
 ```
 
@@ -55,6 +55,7 @@ pnpm exec wrangler queues create my-plovent-ingest
 pnpm exec wrangler queues create my-plovent-ingest-urgent
 pnpm exec wrangler queues create my-plovent-ingest-dlq --message-retention-period-secs 1209600
 pnpm exec wrangler queues create my-plovent-destinations
+pnpm exec wrangler queues create my-plovent-evaluations
 pnpm exec wrangler queues create my-plovent-destinations-dlq --message-retention-period-secs 1209600
 pnpm exec wrangler d1 create my-plovent-auth
 ```
@@ -66,7 +67,7 @@ pnpm configure --name my-plovent --bucket my-events --subdomain <sub>
 ```
 
 It replaces a config naming another Worker only with `--force`. It
-reads the ten streams' ids and the database's (wrangler, reading only),
+reads the selected streams' ids and the database's (wrangler, reading only),
 makes the project's public token, and names the daily job's image as step 4
 pushes it; `--url` and `--auth-url` in place of `--subdomain` put the two
 on custom domains. Run it again after an update: it keeps your projects,
@@ -139,6 +140,12 @@ The second asks the auth Worker where people reach it, the deployment's own
 address unless step 3 gave it another (`--auth-url`): its own workers.dev
 host only redirects there.
 
+Once you have a token with `project:read` on every project, repeat the API
+check with `--api-token-file infra/.api-token --products all` or your selected
+list. It checks the running Worker's feature flags in `GET /v0` and fails if a
+requested product is unavailable. Token-authenticated edge deployments check
+the configured products before sending traffic and again after switching.
+
 **7. Tokens.** Issue yourself one with `ADMIN_TOKEN`, on the `admin`
 template, and use that; put `ADMIN_TOKEN` away. An agent's is on the
 `agent` template ([Connect an agent](../README.md#connect-an-agent)); a site's build
@@ -184,14 +191,18 @@ figure, without the version taking traffic.
 - **Several sites:** list them in `PROJECTS` in `wrangler.jsonc`, each with
   its own project token; they share the deployment's streams and tables,
   each with its own people, flags and saved things (API.md §3.2).
-- **Parked products:** since 2026-10-08 a deployment offers the loop alone
-  unless it says otherwise (ROADMAP.md, "Refocus, 2026-10-08"): the data
-  warehouse, revenue analytics, data modeling, batch exports, subscriptions,
-  endpoints, notebooks, surveys, early access features, AI observability's
-  trace views, evaluations and prompts are parked. Name those to offer in
-  `PRODUCTS` in `wrangler.jsonc` (`"surveys,notebooks"`, or `"all"`), and
-  give `pnpm provision --products` the same so their tables are made
-  (API.md §3.12). Logs, metrics and traces are Cloudflare's: Workers Logs,
+- **Product selection.** New installs include all twelve products in API.md §3.12.
+  To install a subset, pass the same `--products surveys,notebooks` (for example)
+  to both `pnpm provision` and `pnpm configure`. Use `--products ""` for only
+  core analytics. Skip the evaluations queue when excluding evaluations.
+  Reconfiguration preserves a Worker's selection unless overridden. Before
+  expanding a core install with an existing catalog, run `pnpm provision
+  --bucket my-events --products batch_exports,revenue_analytics` with just
+  the missing products, inspect `./infra/provision.sh --products-only --dry-run`,
+  then run `./infra/provision.sh --products-only`. Create the evaluations queue
+  if needed and pass the full desired list to `pnpm configure --products`. Batch exports use
+  `person_distinct_ids` and revenue analytics uses `person_event_revenue`.
+  Logs, metrics and traces are Cloudflare's: Workers Logs,
   Traces and OTLP export
   ([one observability platform](https://blog.cloudflare.com/one-observability-platform/)).
 - **Where the data is kept**, Cloudflare's choice by default. Chosen before

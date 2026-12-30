@@ -1,0 +1,253 @@
+/**
+ * Exercise the actual Worker upload before a release is marked latest.
+ * Use Wrangler's own Miniflare version. Every object, queue, workflow and bucket
+ * is local. Stripe, the Iceberg catalog and Basin return empty fixtures.
+ * Non-empty answers and delivery retries are covered by the API and engine tests.
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { filled } from "../apps/site/src/features/start/installer/release.ts";
+import { PRODUCTS } from "../packages/schema/src/products.ts";
+
+const fromRoot = createRequire(import.meta.url);
+const wrangler = createRequire(fromRoot.resolve("wrangler/package.json"));
+const { Miniflare, convertV4MiniflareOptions } = wrangler("miniflare");
+
+async function fixtureResponse(req) {
+	const u = new URL(req.url);
+	if (u.hostname === "catalog.cloudflarestorage.com" && u.pathname.endsWith("/v1/config"))
+		return Response.json({ overrides: { prefix: "p" } });
+	if (u.hostname === "catalog.cloudflarestorage.com")
+		return Response.json({
+			metadata: {
+				"current-snapshot-id": -1,
+				snapshots: [],
+				schemas: [],
+				location: "s3://local-bucket/test",
+			},
+		});
+	if (u.hostname === "api.sql.cloudflarestorage.com" && u.pathname.includes("/r2-sql/query/")) {
+		const sql = (await req.json()).query;
+		if (!/SELECT/iu.test(sql)) throw new Error("unrecognized query");
+		return Response.json({
+			result: {
+				schema: [{ name: "event", descriptor: { type: { name: "utf8" } } }],
+				rows: [],
+				metrics: { bytes_scanned: 0, files_scanned: 0 },
+			},
+			success: true,
+		});
+	}
+	if (u.hostname === "api.stripe.com" && req.method === "GET")
+		return Response.json({ object: "list", data: [], has_more: false });
+	return new Response("offline", { status: 503 });
+}
+
+export async function checkReleaseProducts(release, dir) {
+	const m = release.edge.metadata;
+	const raw = Object.groupBy(m.bindings, (b) => b.type);
+	for (const table of release.tables) {
+		assert(
+			raw.pipelines.some(
+				(b) => b.name === table.binding && b.stream === `{{stream:${table.binding}}}`,
+			),
+			table.binding,
+		);
+	}
+	for (const name of ["PERSON_DISTINCT_IDS", "REVENUE_EVENTS"])
+		assert(
+			release.tables.some((t) => t.binding === name),
+			name,
+		);
+	const bindings = filled(
+		Object.fromEntries(
+			[...raw.plain_text, ...raw.json].map((b) => [b.name, b.type === "json" ? b.json : b.text]),
+		),
+		{
+			projectToken: "phc_local_release",
+			name: "local",
+			account: "a".repeat(32),
+			subdomain: "example",
+			datasetPrefix: "local",
+			bucket: "local-bucket",
+			url: "https://app.test",
+		},
+	);
+	Object.assign(bindings, {
+		ADMIN_TOKEN: "release-test-token",
+		R2_SQL_TOKEN: "fake",
+		R2_CATALOG_TOKEN: "fake",
+		ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
+	});
+	const modules = release.edge.modules
+		.filter((f) => f.type !== "application/source-map")
+		.map((f) => ({
+			type: {
+				"application/javascript+module": "ESModule",
+				"application/wasm": "CompiledWasm",
+				"text/plain": "Text",
+			}[f.type],
+			path: join(dir, "edge/modules", f.name),
+			contents: readFileSync(join(dir, f.key)),
+		}));
+	const mf = new Miniflare(
+		convertV4MiniflareOptions({
+			workers: [
+				{
+					name: "local",
+					modules,
+					modulesRoot: join(dir, "edge/modules"),
+					compatibilityDate: m.compatibility_date,
+					compatibilityFlags: m.compatibility_flags,
+					bindings,
+					durableObjects: Object.fromEntries(
+						raw.durable_object_namespace.map((b) => [
+							b.name,
+							{ className: b.class_name, useSQLite: true },
+						]),
+					),
+					r2Buckets: raw.r2_bucket.map((b) => b.name),
+					queueProducers: Object.fromEntries(raw.queue.map((b) => [b.name, b.name.toLowerCase()])),
+					workflows: Object.fromEntries(
+						raw.workflow.map((b) => [
+							b.name,
+							{ name: b.name.toLowerCase(), className: b.class_name },
+						]),
+					),
+					outboundService: fixtureResponse,
+				},
+			],
+		}),
+	);
+	async function call(p, body, method = body ? "POST" : "GET") {
+		const r = await mf.dispatchFetch("https://app.test" + p, {
+			method,
+			headers: {
+				authorization: "Bearer " + bindings.ADMIN_TOKEN,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		const text = await r.text();
+		if (!r.ok) throw new Error(p + " " + r.status + " " + text.slice(0, 210));
+		return JSON.parse(text);
+	}
+	try {
+		const info = await call("/v0");
+		assert.deepEqual(info.parked, []);
+		for (const product of PRODUCTS) assert.equal(info.features[product], true, product);
+		const survey = await call("/v0/surveys", {
+			name: "Quality",
+			type: "popover",
+			questions: [{ type: "open", question: "How was checkout?" }],
+		});
+		await call("/v0/surveys/" + survey.id, { start_date: "2026-01-01T00:00:00Z" }, "PATCH");
+		const feature = await call("/v0/early_access_features", { name: "New", stage: "beta" });
+		for (const [route, key, id] of [
+			["surveys", "surveys", survey.id],
+			["early_access_features", "earlyAccessFeatures", feature.id],
+		]) {
+			const result = await call("/posthog/api/" + route + "/?token=phc_local_release");
+			assert(result[key].some((x) => x.id === id));
+			console.log(route, "published to SDK");
+		}
+		const book = await call("/v0/notebooks", { markdown: "# Test" });
+		assert.equal((await call("/v0/notebooks/" + book.short_id)).markdown, "# Test");
+		console.log("notebook saved and read");
+		await call("/v0/prompts", { name: "sample", prompt: "Welcome" });
+		assert.equal(
+			(
+				await call(
+					"/posthog/api/environments/@current/llm_prompts/name/sample/?token=phc_local_release",
+				)
+			).prompt,
+			"Welcome",
+		);
+		console.log("prompt published to SDK");
+		const rule = await call("/v0/evaluations", {
+			name: "Check",
+			evaluation_type: "hog",
+			evaluation_config: { source: "return true" },
+			output_type: "boolean",
+		});
+		assert.equal((await call("/v0/evaluations/" + rule.id)).name, "Check");
+		console.log("evaluation created and read");
+		const query = {
+			kind: "sql",
+			query: "select event as event from events LIMIT 100",
+			window: { from: "2026-09-01", to: "2026-10-01" },
+		};
+		const view = await call("/v0/warehouse_saved_queries", { name: "visits", query });
+		assert.equal((await call("/v0/warehouse_saved_queries/" + view.id)).name, "visits");
+		console.log("SQL model saved and read");
+		const question = { kind: "trend", series: [{ event: "$pageview" }] };
+		const insight = await call("/v0/insights", { name: "Pageviews", question });
+		const sub = await call("/v0/subscriptions", {
+			insight: insight.short_id,
+			frequency: "daily",
+			interval: 1,
+			start_date: "2026-10-01T09:00:00Z",
+			send_test_now: false,
+		});
+		assert.equal((await call("/v0/subscriptions/" + sub.id)).frequency, "daily");
+		console.log("subscription scheduled");
+		await call("/v0/endpoints", { name: "pageviews", query: question });
+		assert((await call("/v0/endpoints/pageviews/run", {})).answer.results);
+		console.log("saved endpoint executed");
+		const traces = await call("/v0/query", { kind: "ai_traces", window: { from: "-7d" } });
+		assert.deepEqual(traces.results.traces, []);
+		console.log("trace query returned expected empty fixture");
+		const integration = await call("/v0/integrations", {
+			kind: "s3-compatible",
+			config: {
+				name: "R2",
+				endpoint_url: "https://account.r2.cloudflarestorage.com",
+				aws_access_key_id: "key",
+				aws_secret_access_key: "secret",
+			},
+		});
+		const job = await call("/v0/batch_exports", {
+			name: "Events",
+			interval: "hour",
+			destination: {
+				type: "S3Compatible",
+				integration_id: integration.id,
+				config: { bucket_name: "my-bucket", region: "auto", prefix: "events/" },
+			},
+		});
+		await call("/v0/batch_exports/" + job.id + "/pause", undefined, "POST");
+		assert.equal((await call("/v0/batch_exports/" + job.id)).paused, true);
+		console.log("batch export scheduled and paused");
+		await call(
+			"/v0/project/settings",
+			{
+				base_currency: "USD",
+				revenue_analytics: {
+					events: [
+						{ event: "purchase", revenue_property: "revenue", currency: { property: "currency" } },
+					],
+				},
+			},
+			"PATCH",
+		);
+		const settings = await call("/v0/project/settings");
+		assert(JSON.stringify(settings).includes("purchase"));
+		console.log("revenue tracking saved");
+		const source = await call("/v0/external_data_sources", {
+			source_type: "Stripe",
+			created_via: "web",
+			payload: {
+				auth_method: { selection: "api_key", stripe_secret_key: "sk_test_workflow" },
+				schemas: [{ name: "Customer", should_sync: false, sync_type: "full_refresh" }],
+			},
+		});
+		const read = await call("/v0/external_data_sources/" + source.id);
+		assert.equal(read.source_type, "Stripe");
+		assert(!JSON.stringify(read).includes("sk_test_workflow"));
+		console.log("Stripe source saved with credential redacted");
+	} finally {
+		await mf.dispose();
+	}
+}

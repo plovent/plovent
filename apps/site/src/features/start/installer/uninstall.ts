@@ -121,6 +121,7 @@ export async function uninstall(
 	const queueNames = [
 		parts.ingestQueue,
 		parts.urgentQueue,
+		parts.evaluationsQueue,
 		parts.ingestDeadLetters,
 		parts.queue,
 		parts.destinationsDeadLetters,

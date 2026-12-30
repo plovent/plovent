@@ -49,6 +49,9 @@
 		],
 		"PAGE_TALLIES_DATASET": [
 			"{{datasetPrefix}}_page_tallies"
+		],
+		"PRODUCTS": [
+			"surveys,early_access_features,revenue_analytics,warehouse,ai_observability,prompts,evaluations,subscriptions,batch_exports,notebooks,data_modeling,endpoints"
 		]
 	},
 	"auth": {

@@ -3107,6 +3107,40 @@ describe("an update, against a stand-in Cloudflare", () => {
 		expect(cloudflare.calls.slice(calls).filter((call) => call.method === "DELETE")).toEqual([]);
 	});
 
+	it("adds the product streams and evaluation queue when upgrading a core install", async () => {
+		const { cloudflare, clock } = await installed();
+		const { made } = cloudflare;
+		const find = () => made.queues.find((q) => q.queue_name === "acme-evaluations");
+		expect(find()).toBeUndefined();
+		const release = structuredClone(LATER);
+		const bindings = release.edge.metadata.bindings as Binding[];
+		bindings.push({ type: "queue", name: "EVALUATIONS_QUEUE", queue_name: "{{name}}-evaluations" });
+		const added = [
+			{ binding: "PERSON_DISTINCT_IDS", table: "person_distinct_ids" },
+			{ binding: "REVENUE_EVENTS", table: "person_event_revenue" },
+		].map((table) => ({
+			...table,
+			namespace: "plovent",
+			fields: [{ name: "project_id", type: "string", required: true }],
+		}));
+		release.tables = [...release.tables, ...added];
+		for (const { binding } of added)
+			bindings.push({ type: "pipelines", name: binding, stream: "{{stream:" + binding + "}}" });
+		const state = beginUpdate(clock.now);
+		await run(state, cloudflare, { clock, release });
+		expect(finished(installOf(state))).toBe(true);
+		const active = bindingsOf(cloudflare, "acme");
+		expect(active.EVALUATIONS_QUEUE?.queue_name).toBe("acme-evaluations");
+		for (const table of added) {
+			const stream = made.streams.find((one) => one.name === tablePartsOf("acme", table).stream);
+			expect(stream).toBeDefined();
+			expect(active[table.binding]?.stream).toBe(stream?.id);
+		}
+		expect(find()).toMatchObject({ jurisdiction: "eu" });
+		expect(made.consumers.filter((c) => c.queue_id === find()?.queue_id)).toMatchObject([
+			{ script: "acme", settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 } },
+		]);
+	});
 	it("gives an install made before the urgent queue the queue and its consumer", async () => {
 		const { cloudflare, clock } = await installed();
 		const urgent = cloudflare.made.queues.find((one) => one.queue_name === "acme-ingest-urgent");

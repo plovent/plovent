@@ -1360,20 +1360,17 @@ answers for the same events, or refuses, naming SQL. Never a third thing.
 - **Live.** `pnpm check:deployment` holds a deployment's events list, and a
   question's refusal, to Basin SQL asked directly.
 
-### 3.12 Products parked by default **[built]**
+### 3.12 Product selection **[built]**
 
-Since the refocus of 2026-10-08 on one workflow (ROADMAP.md, "Refocus,
-2026-10-08"), a deployment offers the loop and nothing else unless it says
-so. The loop is always offered, as far as its bindings allow: capture,
-persons and groups, cohorts and actions, definitions, product and web
-analytics, saved insights and dashboards, annotations, session replay and
-its playlists, error tracking, feature flags and experiments, insight
-alerts and the destinations that deliver them, MCP and Skills.
+New installations include the twelve products below. Core analytics, flags,
+experiments, session replay, error tracking and alerts are always available
+where their bindings are configured.
 
-The rest is built, tested and parked. A deployment offers a parked product
-by naming it in `PRODUCTS`, a comma-separated list, or `all`; unset, it
-offers none. A name that is no parked product fails every request, as a
-mistake in `PROJECTS` does, rather than leave a product off without a word.
+Use the same `--products` selection for `pnpm provision` and `pnpm configure`.
+The Worker reads `PRODUCTS` as a comma-separated list or `all`. Empty or
+unset keeps only the core workflow, including on legacy Workers. Unknown
+names fail configuration. Reconfiguring an existing Worker preserves its
+selection unless you supply a new one.
 
 | `PRODUCTS` name | What it offers |
 | --- | --- |
@@ -14988,7 +14985,7 @@ Where this differs from PostHog's, on purpose:
   `$mcp_missing_capability` into a project's events, which its MCP
   analytics reads. Here they would count toward the site's quota and land in
   its event list and every all-events trend. Nor are they `$ai_span`s for
-  AI observability (§5.34), which reads events and is parked by default
+  AI observability (§5.34), which reads events and can be disabled
   (§3.12).
 - **REST requests too.** PostHog's MCP analytics sees its MCP server's
   calls alone. Here an agent with a shell calls the API as often as the

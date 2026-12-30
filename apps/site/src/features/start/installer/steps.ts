@@ -46,6 +46,7 @@ export interface Made {
 	ingestQueueId?: string;
 	/** The urgent queue, a batch's exceptions ahead of the rest (the urgent errors path's G4). */
 	urgentQueueId?: string;
+	evaluationsQueueId?: string;
 	deadLettersId?: string;
 	/** The destinations queue, and its dead-letter queue. */
 	queueId?: string;
@@ -68,6 +69,7 @@ export interface Made {
 		| "bucket"
 		| "ingest-queue"
 		| "urgent-queue"
+		| "evaluations-queue"
 		| "dead-letters"
 		| "queue"
 		| "destinations-dead-letters"
@@ -287,6 +289,11 @@ export async function queue(context: StepContext) {
 		made.urgentQueueId = await queueNamed(api, parts.urgentQueue, install.location);
 		await save();
 	}
+	const bindings = (release.edge.metadata as Metadata).bindings;
+	if (!made.evaluationsQueueId && bindings?.some((b) => b.name === "EVALUATIONS_QUEUE")) {
+		made.evaluationsQueueId = await queueNamed(api, parts.evaluationsQueue, install.location);
+		await save();
+	}
 	if (!made.deadLettersId) {
 		made.deadLettersId = await queueNamed(api, parts.ingestDeadLetters, install.location, {
 			message_retention_period: DEAD_LETTERS_KEPT_S,
@@ -359,6 +366,8 @@ export async function queue(context: StepContext) {
 	}
 	if (made.ingestQueueId) await tag(context, "ingest-queue", queueTagged(made.ingestQueueId));
 	if (made.urgentQueueId) await tag(context, "urgent-queue", queueTagged(made.urgentQueueId));
+	if (made.evaluationsQueueId)
+		await tag(context, "evaluations-queue", queueTagged(made.evaluationsQueueId));
 	if (made.deadLettersId) await tag(context, "dead-letters", queueTagged(made.deadLettersId));
 	if (made.queueId) await tag(context, "queue", queueTagged(made.queueId));
 	if (made.destinationsDeadLettersId)
@@ -987,6 +996,20 @@ export async function consume(
 		await api.put(`/queues/${queueId}/consumers/${mine.consumer_id}`, body);
 }
 
+export async function consumeEvaluations({ api, install, made }: StepContext) {
+	if (made.evaluationsQueueId)
+		await consume(
+			api,
+			made.evaluationsQueueId,
+			partsOf(install.name).worker,
+			{
+				dead_letter_queue: null,
+				settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
+			},
+			true,
+		);
+}
+
 /**
  * The destinations queue's consumers, as its wrangler config says: its dead
  * letters' first, which the Worker keeps in the bucket and the hourly cron
@@ -1107,6 +1130,7 @@ async function workers(context: StepContext) {
 		await save();
 	}
 	if (!made.consumer) {
+		await consumeEvaluations(context);
 		await consumeDestinations(context);
 		made.consumer = true;
 		await save();

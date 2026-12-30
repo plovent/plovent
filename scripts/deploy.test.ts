@@ -170,6 +170,7 @@ describe("what wrangler says", () => {
 			kind: "api",
 			url: "https://plovent-check.madeup.workers.dev",
 		});
+		expect(edge.products).toHaveLength(12);
 		expect(edge.container?.application).toBe("plovent-check-dailyjob");
 		const auth = targetOf("auth", configs.auth);
 		expect(auth).toMatchObject({
@@ -480,7 +481,10 @@ describe("the quick checks", () => {
 					{ status: 401, headers: { "www-authenticate": 'Bearer realm="v0"' } },
 				);
 			if (path === "/v0")
-				return Response.json({ projects: [{ id: "default", token: "phc_site" }] });
+				return Response.json({
+					features: { surveys: true, evaluations: false },
+					projects: [{ id: "default", token: "phc_site" }],
+				});
 			if (path === "/v0/mcp") return new Response(null, { status: 401 });
 			if (path === "/v0/health")
 				return Response.json({ status: "ok", version: { id: version } }, { status: health.status });
@@ -490,6 +494,22 @@ describe("the quick checks", () => {
 		return { fetcher, asked };
 	}
 
+	it("holds a version to the products it offers, including a missing binding", async () => {
+		const { fetcher } = worker(NEW);
+		const run = (products: string[]) =>
+			quickChecks({
+				kind: "api",
+				url: "https://w.example",
+				apiToken: "read-token",
+				fetch: fetcher,
+				products,
+			});
+		expect((await run(["surveys"])).every((check) => check.ok)).toBe(true);
+		const errors = (await run(["surveys", "evaluations", "batch_exports"])).filter(
+			(check) => !check.ok,
+		);
+		expect(errors).toMatchObject([{ detail: "Products unavailable: evaluations, batch_exports" }]);
+	});
 	it("ask the Worker's public face, and with a token what it says of itself, its version among it", async () => {
 		const { fetcher, asked } = worker(NEW);
 		const checks = await quickChecks({

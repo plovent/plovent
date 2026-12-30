@@ -122,6 +122,30 @@ function scripted(
 	};
 }
 
+describe("adding products to an existing catalog", () => {
+	it("plans only the extra tables and never prints a configured token", () => {
+		const run = scripted({ "provision.sh": provisionScript() });
+		const planned = run("provision.sh", ["--dry-run", "--products-only"], {
+			CATALOG_TOKEN: "private-test-token",
+		});
+		expect(planned.status, planned.out).toBe(0);
+		expect(planned.asked).toEqual(["wrangler whoami"]);
+		expect(planned.out).not.toContain("private-test-token");
+		expect(planned.out).toContain("--catalog-token <CATALOG_TOKEN>");
+		expect(planned.out).not.toContain("r2 bucket");
+		expect(planned.out.match(/Stream: .+/g)).toEqual([
+			"Stream: person_distinct_ids",
+			"Stream: person_event_revenue",
+		]);
+	});
+	it("refuses an unknown option before any account calls", () => {
+		const run = scripted({ "provision.sh": provisionScript() });
+		const plan = run("provision.sh", ["--product-only"], {});
+		expect(plan.status).toBe(2);
+		expect(plan.asked).toEqual([]);
+	});
+});
+
 describe("where the buckets are placed", () => {
 	it("is R2's location hint, --location, and nowhere chosen without it", () => {
 		expect(locationOf(["node", "provision.ts", "--bucket", "my-events"])).toBeNull();
@@ -158,7 +182,7 @@ describe("the daily backup's bucket", () => {
 		);
 		const without = provisionScript(null);
 		expect(without).not.toContain("BACKUP");
-		expect(without).toContain('echo "==> 1/35  Bucket"');
+		expect(without).toContain('echo "==> 1/41  Bucket"');
 	});
 
 	it("is made beside the tables' bucket, its rule put on afresh, and its binding printed", () => {
@@ -168,8 +192,8 @@ describe("the daily backup's bucket", () => {
 		expect(plan.out).toContain("Backup:  plovent-events-backup");
 		const lines = plan.out.split("\n");
 		const at = (text: string) => lines.findIndex((line) => line.includes(text));
-		expect(at("==> 1/37  Bucket")).toBeLessThan(at("==> 2/37  Backup bucket"));
-		expect(at("==> 3/37  Backup expiry")).toBeLessThan(at("==> 4/37  Recording expiry"));
+		expect(at("==> 1/43  Bucket")).toBeLessThan(at("==> 2/43  Backup bucket"));
+		expect(at("==> 3/43  Backup expiry")).toBeLessThan(at("==> 4/43  Recording expiry"));
 		expect(plan.out).toContain(
 			"npx wrangler r2 bucket lifecycle add plovent-events-backup backup-expiry --expire-days 21 --force",
 		);

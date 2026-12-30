@@ -42,6 +42,8 @@ export interface QuickOptions {
 	url: string;
 	/** A token that may read the deployment's health: `project:read`, on every project. */
 	apiToken?: string;
+	/** Products expected to be usable, including their bindings. */
+	products?: readonly string[];
 	/** The Worker, by name, and the version every request is sent to. */
 	override?: { worker: string; version: string };
 	/** The version that should answer with no override: the one a deploy has just given the traffic. */
@@ -185,7 +187,11 @@ export async function quickChecks(options: QuickOptions): Promise<Check[]> {
 	await check("the API answers its token", "/v0", { headers: authorization }, async (r) => {
 		const wrong = status(r, 200);
 		if (wrong) return wrong;
-		const projects = (await body(r))?.projects;
+		const info = await body(r);
+		const features = info?.features as Record<string, unknown> | undefined;
+		const missing = options.products?.filter((name) => features?.[name] !== true);
+		if (missing?.length) return "Products unavailable: " + missing.join(", ");
+		const projects = info?.projects;
 		const first = Array.isArray(projects)
 			? (projects[0] as { token?: unknown } | undefined)
 			: undefined;

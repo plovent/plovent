@@ -50,6 +50,7 @@ import {
 	checks,
 	consume,
 	consumeDestinations,
+	consumeEvaluations,
 	daily,
 	DEAD_LETTERS_CONSUMER,
 	EDGE_SECRETS,
@@ -607,6 +608,7 @@ async function updateWorkers(context: StepContext) {
 	await consume(api, made.deadLettersId, parts.worker, DEAD_LETTERS_CONSUMER, true);
 	// A deployment made before the destinations queue had dead letters has their queue from
 	// `prepare`; its consumer is set here, and the queue's own set again to name it.
+	await consumeEvaluations(context);
 	await consumeDestinations(context);
 	await schedule(context);
 	const tags = (await api.get<Script[]>("/workers/scripts")).find(

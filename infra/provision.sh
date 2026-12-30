@@ -7,9 +7,9 @@
 # cannot be changed afterwards, only deleted and recreated. Read this before
 # running it.
 #
-# Parked products offered: none, so the loop's tables alone.
+# Products offered: ai_observability, batch_exports, data_modeling, early_access_features, endpoints, evaluations, notebooks, prompts, revenue_analytics, subscriptions, surveys, warehouse.
 # Their tables are made only where PRODUCTS offers them (API.md §3.12):
-# regenerate with `pnpm provision --products <list>` to make more.
+# regenerate with `pnpm provision --products <list>` to select a subset.
 #
 # Buckets placed where Cloudflare puts them: regenerate with --location <hint> to choose.
 #
@@ -18,7 +18,8 @@
 # argument, and OAuth does not mint one. Make it at
 # dash.cloudflare.com > R2 > Manage API tokens.
 #
-#   ./infra/provision.sh --dry-run          # print every command, run nothing
+#   ./infra/provision.sh --dry-run          # preview with credentials redacted
+#   ./infra/provision.sh --products-only    # only the selected optional tables
 #   CATALOG_TOKEN=... ./infra/provision.sh  # create the resources
 #
 # The token is read from infra/.catalog-token when CATALOG_TOKEN is not set.
@@ -28,11 +29,20 @@
 set -euo pipefail
 
 DRY_RUN=""
-for arg in "$@"; do [ "$arg" = "--dry-run" ] && DRY_RUN=yes; done
+PRODUCTS_ONLY=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=yes ;;
+    --products-only) PRODUCTS_ONLY=yes ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
 
 # The token is only needed for real: a dry run should work with nothing set up,
 # because reading the plan is the point of it.
-if [ -z "${CATALOG_TOKEN:-}" ] && [ -f infra/.catalog-token ]; then
+if [ -n "$DRY_RUN" ]; then
+  CATALOG_TOKEN="<CATALOG_TOKEN>"
+elif [ -z "${CATALOG_TOKEN:-}" ] && [ -f infra/.catalog-token ]; then
   CATALOG_TOKEN="$(tr -d '[:space:]' < infra/.catalog-token)"
 fi
 if [ -z "$DRY_RUN" ]; then
@@ -60,15 +70,67 @@ if [ -n "$DRY_RUN" ]; then
   echo "Bucket:  $BUCKET"
   echo
 fi
+# Existing catalog with compaction and snapshot expiry already enabled.
+if [ -n "$PRODUCTS_ONLY" ]; then
 
-echo "==> 1/35  Bucket"
+# HTTP ingest is off: records arrive through the Worker binding, which keeps
+# the token check and person resolution in the request path.
+echo "==> 1/6  Stream: person_distinct_ids"
+run npx wrangler pipelines streams create plovent_person_distinct_ids \
+  --schema-file infra/person-distinct-ids-schema.json \
+  --http-enabled false
+
+# --roll-interval is immutable. 300s is chosen over the 60s
+# minimum because file count, not byte count, drives the Class B charge.
+echo "==> 2/6  Sink: person_distinct_ids"
+run npx wrangler pipelines sinks create plovent_person_distinct_ids_sink \
+  --type r2-data-catalog \
+  --bucket "$BUCKET" \
+  --namespace plovent \
+  --table person_distinct_ids \
+  --catalog-token "$CATALOG_TOKEN" \
+  --compression zstd \
+  --target-row-group-size 256 \
+  --roll-interval 300
+
+echo "==> 3/6  Pipeline: person_distinct_ids"
+run npx wrangler pipelines create plovent_person_distinct_ids_pipeline --sql-file infra/person-distinct-ids.sql
+
+# HTTP ingest is off: records arrive through the Worker binding, which keeps
+# the token check and person resolution in the request path.
+echo "==> 4/6  Stream: person_event_revenue"
+run npx wrangler pipelines streams create plovent_person_event_revenue \
+  --schema-file infra/person-event-revenue-schema.json \
+  --http-enabled false
+
+# --roll-interval is immutable. 300s is chosen over the 60s
+# minimum because file count, not byte count, drives the Class B charge.
+echo "==> 5/6  Sink: person_event_revenue"
+run npx wrangler pipelines sinks create plovent_person_event_revenue_sink \
+  --type r2-data-catalog \
+  --bucket "$BUCKET" \
+  --namespace plovent \
+  --table person_event_revenue \
+  --catalog-token "$CATALOG_TOKEN" \
+  --compression zstd \
+  --target-row-group-size 256 \
+  --roll-interval 300
+
+echo "==> 6/6  Pipeline: person_event_revenue"
+run npx wrangler pipelines create plovent_person_event_revenue_pipeline --sql-file infra/person-event-revenue.sql
+
+  echo "Selected product tables: person_distinct_ids, person_event_revenue"
+  exit 0
+fi
+
+echo "==> 1/41  Bucket"
 run npx wrangler r2 bucket create "$BUCKET" || echo "    (already exists, continuing)"
 
 # A recording's blocks go to R2 under recordings/{retention}/, and a session
 # expires at the start of the day it began plus its retention, as PostHog's
 # recordings do (REPLAY.md §4). Each rule removes a block that long after it
 # was written, which is never before its session has expired.
-echo "==> 2/35  Recording expiry"
+echo "==> 2/41  Recording expiry"
 run npx wrangler r2 bucket lifecycle add "$BUCKET" recordings-30d recordings/30d/ --expire-days 30 --force
 run npx wrangler r2 bucket lifecycle add "$BUCKET" recordings-90d recordings/90d/ --expire-days 90 --force
 run npx wrangler r2 bucket lifecycle add "$BUCKET" recordings-1y recordings/1y/ --expire-days 365 --force
@@ -85,7 +147,7 @@ run npx wrangler r2 bucket lifecycle add "$BUCKET" ingest-dead ingest/dead/ --ex
 run npx wrangler r2 bucket lifecycle add "$BUCKET" destinations-spill destinations/spill/ --expire-days 19 --force
 run npx wrangler r2 bucket lifecycle add "$BUCKET" destinations-dead destinations/dead/ --expire-days 90 --force
 
-echo "==> 3/35  Iceberg catalog"
+echo "==> 3/41  Iceberg catalog"
 run npx wrangler r2 bucket catalog enable "$BUCKET"
 
 # Before the table exists, so the table inherits it. This is not tuning.
@@ -95,7 +157,7 @@ run npx wrangler r2 bucket catalog enable "$BUCKET"
 # (DESIGN.md §4): ~$2.58/month compacted versus ~$1,023/month not, for
 # identical data and identical queries. Enabling it later leaves a window where
 # the table is accumulating files that nothing will merge.
-echo "==> 4/35  Compaction (mandatory — see DESIGN.md §4)"
+echo "==> 4/41  Compaction (mandatory — see DESIGN.md §4)"
 run npx wrangler r2 bucket catalog compaction enable "$BUCKET" \
   --target-size 128 \
   --token "$CATALOG_TOKEN"
@@ -104,7 +166,7 @@ run npx wrangler r2 bucket catalog compaction enable "$BUCKET" \
 # and R2 only when no snapshot names its file any more. Off by default — which
 # keeps every erased row for ever — and its own defaults (30 days, the last 5
 # snapshots whatever their age) outlast the month GDPR allows on a quiet table.
-echo "==> 5/35  Snapshot expiration (how erased data leaves R2)"
+echo "==> 5/41  Snapshot expiration (how erased data leaves R2)"
 run npx wrangler r2 bucket catalog snapshot-expiration enable "$BUCKET" \
   --older-than-days 7 \
   --retain-last 1 \
@@ -112,14 +174,14 @@ run npx wrangler r2 bucket catalog snapshot-expiration enable "$BUCKET" \
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 6/35  Stream: events"
+echo "==> 6/41  Stream: events"
 run npx wrangler pipelines streams create plovent_events \
   --schema-file infra/stream-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 7/35  Sink: events"
+echo "==> 7/41  Sink: events"
 run npx wrangler pipelines sinks create plovent_events_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -130,19 +192,19 @@ run npx wrangler pipelines sinks create plovent_events_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 8/35  Pipeline: events"
+echo "==> 8/41  Pipeline: events"
 run npx wrangler pipelines create plovent_events_pipeline --sql-file infra/pipeline.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 9/35  Stream: person_overrides"
+echo "==> 9/41  Stream: person_overrides"
 run npx wrangler pipelines streams create plovent_person_overrides \
   --schema-file infra/person-overrides-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 10/35  Sink: person_overrides"
+echo "==> 10/41  Sink: person_overrides"
 run npx wrangler pipelines sinks create plovent_person_overrides_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -153,19 +215,19 @@ run npx wrangler pipelines sinks create plovent_person_overrides_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 11/35  Pipeline: person_overrides"
+echo "==> 11/41  Pipeline: person_overrides"
 run npx wrangler pipelines create plovent_person_overrides_pipeline --sql-file infra/person-overrides.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 12/35  Stream: persons"
+echo "==> 12/41  Stream: persons"
 run npx wrangler pipelines streams create plovent_persons \
   --schema-file infra/persons-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 13/35  Sink: persons"
+echo "==> 13/41  Sink: persons"
 run npx wrangler pipelines sinks create plovent_persons_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -176,19 +238,42 @@ run npx wrangler pipelines sinks create plovent_persons_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 14/35  Pipeline: persons"
+echo "==> 14/41  Pipeline: persons"
 run npx wrangler pipelines create plovent_persons_pipeline --sql-file infra/persons.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 15/35  Stream: groups"
+echo "==> 15/41  Stream: person_distinct_ids"
+run npx wrangler pipelines streams create plovent_person_distinct_ids \
+  --schema-file infra/person-distinct-ids-schema.json \
+  --http-enabled false
+
+# --roll-interval is immutable. 300s is chosen over the 60s
+# minimum because file count, not byte count, drives the Class B charge.
+echo "==> 16/41  Sink: person_distinct_ids"
+run npx wrangler pipelines sinks create plovent_person_distinct_ids_sink \
+  --type r2-data-catalog \
+  --bucket "$BUCKET" \
+  --namespace plovent \
+  --table person_distinct_ids \
+  --catalog-token "$CATALOG_TOKEN" \
+  --compression zstd \
+  --target-row-group-size 256 \
+  --roll-interval 300
+
+echo "==> 17/41  Pipeline: person_distinct_ids"
+run npx wrangler pipelines create plovent_person_distinct_ids_pipeline --sql-file infra/person-distinct-ids.sql
+
+# HTTP ingest is off: records arrive through the Worker binding, which keeps
+# the token check and person resolution in the request path.
+echo "==> 18/41  Stream: groups"
 run npx wrangler pipelines streams create plovent_groups \
   --schema-file infra/groups-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 16/35  Sink: groups"
+echo "==> 19/41  Sink: groups"
 run npx wrangler pipelines sinks create plovent_groups_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -199,19 +284,19 @@ run npx wrangler pipelines sinks create plovent_groups_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 17/35  Pipeline: groups"
+echo "==> 20/41  Pipeline: groups"
 run npx wrangler pipelines create plovent_groups_pipeline --sql-file infra/groups.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 18/35  Stream: person_event_daily"
+echo "==> 21/41  Stream: person_event_daily"
 run npx wrangler pipelines streams create plovent_person_event_daily \
   --schema-file infra/person-event-daily-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 19/35  Sink: person_event_daily"
+echo "==> 22/41  Sink: person_event_daily"
 run npx wrangler pipelines sinks create plovent_person_event_daily_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -222,19 +307,19 @@ run npx wrangler pipelines sinks create plovent_person_event_daily_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 20/35  Pipeline: person_event_daily"
+echo "==> 23/41  Pipeline: person_event_daily"
 run npx wrangler pipelines create plovent_person_event_daily_pipeline --sql-file infra/person-event-daily.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 21/35  Stream: event_counts_15m"
+echo "==> 24/41  Stream: event_counts_15m"
 run npx wrangler pipelines streams create plovent_event_counts_15m \
   --schema-file infra/event-counts-15m-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 22/35  Sink: event_counts_15m"
+echo "==> 25/41  Sink: event_counts_15m"
 run npx wrangler pipelines sinks create plovent_event_counts_15m_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -245,19 +330,19 @@ run npx wrangler pipelines sinks create plovent_event_counts_15m_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 23/35  Pipeline: event_counts_15m"
+echo "==> 26/41  Pipeline: event_counts_15m"
 run npx wrangler pipelines create plovent_event_counts_15m_pipeline --sql-file infra/event-counts-15m.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 24/35  Stream: person_event_first"
+echo "==> 27/41  Stream: person_event_first"
 run npx wrangler pipelines streams create plovent_person_event_first \
   --schema-file infra/person-event-first-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 25/35  Sink: person_event_first"
+echo "==> 28/41  Sink: person_event_first"
 run npx wrangler pipelines sinks create plovent_person_event_first_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -268,19 +353,42 @@ run npx wrangler pipelines sinks create plovent_person_event_first_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 26/35  Pipeline: person_event_first"
+echo "==> 29/41  Pipeline: person_event_first"
 run npx wrangler pipelines create plovent_person_event_first_pipeline --sql-file infra/person-event-first.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 27/35  Stream: session_replay_events"
+echo "==> 30/41  Stream: person_event_revenue"
+run npx wrangler pipelines streams create plovent_person_event_revenue \
+  --schema-file infra/person-event-revenue-schema.json \
+  --http-enabled false
+
+# --roll-interval is immutable. 300s is chosen over the 60s
+# minimum because file count, not byte count, drives the Class B charge.
+echo "==> 31/41  Sink: person_event_revenue"
+run npx wrangler pipelines sinks create plovent_person_event_revenue_sink \
+  --type r2-data-catalog \
+  --bucket "$BUCKET" \
+  --namespace plovent \
+  --table person_event_revenue \
+  --catalog-token "$CATALOG_TOKEN" \
+  --compression zstd \
+  --target-row-group-size 256 \
+  --roll-interval 300
+
+echo "==> 32/41  Pipeline: person_event_revenue"
+run npx wrangler pipelines create plovent_person_event_revenue_pipeline --sql-file infra/person-event-revenue.sql
+
+# HTTP ingest is off: records arrive through the Worker binding, which keeps
+# the token check and person resolution in the request path.
+echo "==> 33/41  Stream: session_replay_events"
 run npx wrangler pipelines streams create plovent_session_replay_events \
   --schema-file infra/session-replay-events-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 28/35  Sink: session_replay_events"
+echo "==> 34/41  Sink: session_replay_events"
 run npx wrangler pipelines sinks create plovent_session_replay_events_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -291,19 +399,19 @@ run npx wrangler pipelines sinks create plovent_session_replay_events_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 29/35  Pipeline: session_replay_events"
+echo "==> 35/41  Pipeline: session_replay_events"
 run npx wrangler pipelines create plovent_session_replay_events_pipeline --sql-file infra/session-replay-events.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 30/35  Stream: console_logs"
+echo "==> 36/41  Stream: console_logs"
 run npx wrangler pipelines streams create plovent_console_logs \
   --schema-file infra/console-logs-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 31/35  Sink: console_logs"
+echo "==> 37/41  Sink: console_logs"
 run npx wrangler pipelines sinks create plovent_console_logs_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -314,19 +422,19 @@ run npx wrangler pipelines sinks create plovent_console_logs_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 32/35  Pipeline: console_logs"
+echo "==> 38/41  Pipeline: console_logs"
 run npx wrangler pipelines create plovent_console_logs_pipeline --sql-file infra/console-logs.sql
 
 # HTTP ingest is off: records arrive through the Worker binding, which keeps
 # the token check and person resolution in the request path.
-echo "==> 33/35  Stream: heatmaps"
+echo "==> 39/41  Stream: heatmaps"
 run npx wrangler pipelines streams create plovent_heatmaps \
   --schema-file infra/heatmaps-schema.json \
   --http-enabled false
 
 # --roll-interval is immutable. 300s is chosen over the 60s
 # minimum because file count, not byte count, drives the Class B charge.
-echo "==> 34/35  Sink: heatmaps"
+echo "==> 40/41  Sink: heatmaps"
 run npx wrangler pipelines sinks create plovent_heatmaps_sink \
   --type r2-data-catalog \
   --bucket "$BUCKET" \
@@ -337,7 +445,7 @@ run npx wrangler pipelines sinks create plovent_heatmaps_sink \
   --target-row-group-size 256 \
   --roll-interval 300
 
-echo "==> 35/35  Pipeline: heatmaps"
+echo "==> 41/41  Pipeline: heatmaps"
 run npx wrangler pipelines create plovent_heatmaps_pipeline --sql-file infra/heatmaps.sql
 
 if [ -n "$DRY_RUN" ]; then
@@ -352,15 +460,17 @@ echo
 echo "  - Run ./infra/verify.sh to confirm compaction is actually on."
 echo
 echo "  - Write the Workers' configs with the stream IDs above in them:"
-echo "       pnpm configure --name <worker> --bucket $BUCKET --subdomain <workers.dev subdomain>"
+echo "       pnpm configure --name <worker> --bucket $BUCKET --subdomain <workers.dev subdomain> --products 'surveys,early_access_features,revenue_analytics,warehouse,ai_observability,prompts,evaluations,subscriptions,batch_exports,notebooks,data_modeling,endpoints'"
 echo "    (scripts/configure.ts; README.md, \"Deploy your own\"). By hand, each binding is:"
 echo '       { "binding": "STREAM", "stream": "<plovent_events ID>" }'
 echo '       { "binding": "OVERRIDES", "stream": "<plovent_person_overrides ID>" }'
 echo '       { "binding": "PERSONS", "stream": "<plovent_persons ID>" }'
+echo '       { "binding": "PERSON_DISTINCT_IDS", "stream": "<plovent_person_distinct_ids ID>" }'
 echo '       { "binding": "GROUPS", "stream": "<plovent_groups ID>" }'
 echo '       { "binding": "ROLLUP", "stream": "<plovent_person_event_daily ID>" }'
 echo '       { "binding": "COUNTS", "stream": "<plovent_event_counts_15m ID>" }'
 echo '       { "binding": "FIRSTS", "stream": "<plovent_person_event_first ID>" }'
+echo '       { "binding": "REVENUE_EVENTS", "stream": "<plovent_person_event_revenue ID>" }'
 echo '       { "binding": "RECORDINGS", "stream": "<plovent_session_replay_events ID>" }'
 echo '       { "binding": "CONSOLE_LOGS", "stream": "<plovent_console_logs ID>" }'
 echo '       { "binding": "HEATMAPS", "stream": "<plovent_heatmaps ID>" }'

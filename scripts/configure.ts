@@ -14,7 +14,7 @@
  *   twin; or `--url` and `--auth-url`, for custom domains.
  * - **The bucket**, `--bucket`, as `pnpm provision --bucket` made it.
  * - **The account**, `CLOUDFLARE_ACCOUNT_ID`, from the environment or `.env`.
- * - **The ids Cloudflare gave**: the loop's ten streams, found by the names
+ * - **The ids Cloudflare gave**: the selected products' streams, found by the names
  *   `infra/provision.sh` gives them, and the auth Worker's D1 database,
  *   asked of wrangler (`pipelines streams list`, `d1 list`), which only read.
  * - **The project's public token**: a new `phc_` one, or `--project-token`.
@@ -38,7 +38,7 @@
  *
  *   node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> \
  *     (--subdomain <workers.dev subdomain> | --url <https://…>) [--auth-url <https://…>] \
- *     [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--dry-run] [--force]
+ *     [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--products <list>] [--dry-run] [--force]
  *
  * `--dry-run` prints both configs and writes nothing.
  */
@@ -50,7 +50,13 @@ import { fileURLToPath } from "node:url";
 import { productsOf } from "../packages/schema/src/index.ts";
 import { dailyImageInputs, pushedImageOf } from "./check-daily-image.ts";
 import { type Jurisdiction, jurisdictionOf } from "../apps/edge-self/src/jurisdiction.ts";
-import { LOCATION_HINTS, type LocationHint, locationOf, tablesFor } from "./provision.ts";
+import {
+	DEFAULT_PRODUCTS,
+	LOCATION_HINTS,
+	type LocationHint,
+	locationOf,
+	tablesFor,
+} from "./provision.ts";
 import { accountId } from "./r2-sql-direct.ts";
 import { parseJsonc } from "./setup-access.ts";
 
@@ -65,13 +71,15 @@ export const CONFIGS = {
 	auth: { example: "apps/auth/wrangler.example.jsonc", config: "apps/auth/wrangler.jsonc" },
 } as const;
 
-/** The loop's streams, by the binding each is bound as: what `infra/provision.sh` makes by default. */
-export const LOOP_STREAMS: ReadonlyMap<string, string> = new Map(
-	tablesFor(productsOf("")).map((table) => [table.binding, table.stream]),
-);
+/** The streams provisioned for this product selection, by Worker binding. */
+export function streamsFor(products: string | readonly string[]) {
+	return new Map(tablesFor(productsOf(products)).map((table) => [table.binding, table.stream]));
+}
+export const LOOP_STREAMS = streamsFor("");
 
 /** What a deployment's configs are filled with. */
 export interface Deployment {
+	products?: string | readonly string[];
 	name: string;
 	bucket: string;
 	url: string;
@@ -215,7 +223,12 @@ function carried(text: string, from: string, key: string): string {
 
 interface Config {
 	name?: string;
-	vars?: { PROJECT_TOKEN?: string; JURISDICTION?: string; DATA_LOCATION?: string };
+	vars?: {
+		PRODUCTS?: string | readonly string[];
+		PROJECT_TOKEN?: string;
+		JURISDICTION?: string;
+		DATA_LOCATION?: string;
+	};
 }
 
 /**
@@ -270,9 +283,23 @@ export function configsFor(
 	examples: { edge: string; auth: string },
 	existing: string | null,
 ): { edge: string; auth: string } {
-	let edge = fill(examples.edge, deployment);
 	const same = existing !== null && (parseJsonc(existing) as Config).name === deployment.name;
 	const kept = same ? (parseJsonc(existing) as Config).vars : undefined;
+	const selected = deployment.products ?? (same ? (kept?.PRODUCTS ?? "") : DEFAULT_PRODUCTS);
+	const enabled = productsOf(selected);
+	const required = streamsFor(selected);
+	// Drop optional bindings before resolving stream ids. Existing installations
+	// without PRODUCTS keep their original set until explicitly upgraded.
+	const template = examples.edge.replace(
+		/^([ \t]*)\/\/ begin binding ([A-Z_]+)\r?\n([\s\S]*?)^\1\/\/ end binding\r?\n/gm,
+		(_, _indent: string, name: string, block: string) => {
+			const keep = name === "EVALUATIONS_QUEUE" ? enabled.has("evaluations") : required.has(name);
+			return keep ? block : "";
+		},
+	);
+	let edge = fill(template, deployment);
+	if (deployment.products !== undefined || !same || kept?.PRODUCTS !== undefined)
+		edge = withVar(edge, "PRODUCTS", [...enabled].join(","));
 	if (same) {
 		for (const key of ["PROJECT_ID", "PROJECTS"]) edge = carried(edge, existing, key);
 	}
@@ -294,18 +321,25 @@ export function newProjectToken(): string {
 	return token;
 }
 
-/** The stream ids `wrangler pipelines streams list --json` gives, by the loop's bindings; and which are missing. */
-export function streamsOf(output: string): { streams: Map<string, string>; missing: string[] } {
+/** The stream ids `wrangler pipelines streams list --json` gives, by the selected bindings, including the missing ones. */
+export function streamsOf(
+	output: string,
+	products: string | readonly string[] = "",
+): { streams: Map<string, string>; missing: string[] } {
 	let listed: Array<{ id?: unknown; name?: unknown }> = [];
 	try {
 		listed = JSON.parse(output.slice(output.indexOf("["))) as typeof listed;
 	} catch {
 		listed = [];
 	}
-	const byName = new Map(listed.map((stream) => [String(stream.name), String(stream.id)]));
+	const byName = new Map<string, string>();
+	for (const stream of listed) {
+		if (typeof stream?.name === "string" && typeof stream.id === "string" && stream.id.trim())
+			byName.set(stream.name, stream.id);
+	}
 	const streams = new Map<string, string>();
 	const missing: string[] = [];
-	for (const [binding, name] of LOOP_STREAMS) {
+	for (const [binding, name] of streamsFor(products)) {
 		const id = byName.get(name);
 		if (id) streams.set(binding, id);
 		else missing.push(name);
@@ -337,7 +371,7 @@ function option(name: string): string | undefined {
 
 function main(): number {
 	const usage =
-		"usage: node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> (--subdomain <workers.dev subdomain> | --url <https://…>) [--auth-url <https://…>] [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--dry-run] [--force]";
+		"usage: node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> (--subdomain <workers.dev subdomain> | --url <https://…>) [--auth-url <https://…>] [--project-token phc_…] [--jurisdiction eu|us|fedramp] [--location <hint>] [--products <list>] [--dry-run] [--force]";
 	const name = option("name");
 	const bucket = option("bucket");
 	const subdomain = option("subdomain");
@@ -426,13 +460,20 @@ function main(): number {
 		});
 		return { code: done.status ?? 1, out: `${done.stdout ?? ""}${done.stderr ?? ""}` };
 	};
+	const products = option("products") ?? process.env.PRODUCTS;
+	const selected =
+		products ??
+		(current && existing.sameWorker
+			? ((parseJsonc(current) as Config).vars?.PRODUCTS ?? "")
+			: DEFAULT_PRODUCTS);
+	const required = productsOf(selected);
 	const listed = wrangler(["pipelines", "streams", "list", "--json", "--per-page", "100"]);
-	const { streams, missing } = streamsOf(listed.out);
+	const { streams, missing } = streamsOf(listed.out, [...required]);
 	if (listed.code !== 0 || missing.length > 0) {
 		console.error(
 			listed.code !== 0
 				? `wrangler could not list the account's streams:\n${listed.out.trim()}`
-				: `the account has no stream ${missing.join(", ")}: make them with ./infra/provision.sh (pnpm provision --bucket ${bucket} writes it)`,
+				: `the account has no stream ${missing.join(", ")}: generate the plan with pnpm provision --bucket ${bucket} --products "${[...required].join(",")}" and create only the missing resources (docs/deploy.md)`,
 		);
 		return 1;
 	}
@@ -462,6 +503,7 @@ function main(): number {
 		image,
 		d1Id,
 		streams,
+		products,
 		...(jurisdiction ? { jurisdiction } : {}),
 		...(location ? { location } : {}),
 	};
@@ -483,7 +525,7 @@ function main(): number {
 			`Wrote ${CONFIGS.edge.config} and ${CONFIGS.auth.config}:`,
 			`  the deployment      ${name}, at ${url}`,
 			`  the auth Worker     ${name}-auth, at ${authUrl === url ? "the same address" : authUrl}, on D1 ${database}`,
-			`  the bucket          ${bucket}, and the loop's ${streams.size} streams`,
+			`  the bucket          ${bucket}, and ${streams.size} streams`,
 			`  the project token   ${projectToken} (public: it ships in every page)`,
 			`  the daily job       ${image}${existing.image ? "" : ", not pushed yet: sh scripts/push-daily-image.sh"}`,
 			`  where it is kept    ${(parseJsonc(written.edge) as Config).vars?.DATA_LOCATION ?? "not said: --jurisdiction and --location say it"}`,

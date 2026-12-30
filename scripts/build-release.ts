@@ -44,7 +44,8 @@ import {
 import { CONFIGS, configsFor, type Deployment } from "./configure.ts";
 import { parseJsonc } from "./setup-access.ts";
 import { mapWithoutComments } from "./strip-comments.ts";
-import { tablesFor } from "./provision.ts";
+import { checkReleaseProducts } from "./release-products.mjs";
+import { DEFAULT_PRODUCTS, tablesFor } from "./provision.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -220,7 +221,7 @@ async function main() {
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
 
-	const tables = tablesFor(productsOf(""));
+	const tables = tablesFor(productsOf(DEFAULT_PRODUCTS));
 	const streams = new Map(tables.map((table, i) => [table.binding, streamId(i + 1)]));
 	const deployment: Deployment = {
 		name: NAME,
@@ -303,6 +304,7 @@ async function main() {
 			{ id: "destinations-dead", prefix: "destinations/dead/", days: 90 }, // DESTINATIONS_DEAD_PREFIX
 		],
 	};
+	await checkReleaseProducts(release, out);
 	firstRequired(release.tables);
 	release.defaults = releasedDefaults(release);
 	// What a release ships is licensed, and says so where it is read: the licence's name in

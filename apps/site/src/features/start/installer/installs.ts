@@ -134,6 +134,8 @@ async function ownScope(api: Rest, state: InstallState): Promise<Scope> {
 		queue:
 			scope.queue &&
 			(!made.ingestQueueId || (await ours("ingest-queue", queueTagged(made.ingestQueueId)))) &&
+			(!made.evaluationsQueueId ||
+				(await ours("evaluations-queue", queueTagged(made.evaluationsQueueId)))) &&
 			(!made.urgentQueueId || (await ours("urgent-queue", queueTagged(made.urgentQueueId)))) &&
 			(!made.deadLettersId || (await ours("dead-letters", queueTagged(made.deadLettersId)))) &&
 			(!made.queueId || (await ours("queue", queueTagged(made.queueId)))) &&

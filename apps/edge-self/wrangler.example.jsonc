@@ -95,16 +95,8 @@
     // PROJECTS, CLOUDFLARE_HOSTS and CLOUDFLARE_ZONES, comma-separated.
     "PROJECTS": [{ "id": "default", "token": "{{project_token}}" }],
 
-    // The parked products this deployment offers (API.md §3.12; ROADMAP.md,
-    // "Refocus, 2026-10-08"): a comma-separated list of ai_observability,
-    // batch_exports, data_modeling, early_access_features, endpoints,
-    // evaluations, notebooks, prompts, revenue_analytics, subscriptions,
-    // surveys and warehouse, or "all". Unset, none:
-    // the loop alone. A parked product's routes and questions answer
-    // `not_configured`, its intake 404, its MCP tools are not offered, and its
-    // bindings below go unread. Make what one binds before offering it: its
-    // streams with `pnpm provision` under the same PRODUCTS, and a queue where
-    // its comment below says. A name that is no product fails every request.
+    // Filled by configure. Use the same --products list for provision and configure.
+    // An explicit empty list keeps just the core analytics workflow.
     // "PRODUCTS": "surveys,notebooks",
 
     // Where the data is kept. JURISDICTION, eu, us or fedramp, keeps every
@@ -527,6 +519,12 @@
   // revenue table's (API.md §5.35), is bound as the others are once made:
   // without it a person's revenue reads every event there is.
   "pipelines": [
+    // begin binding PERSON_DISTINCT_IDS
+    { "binding": "PERSON_DISTINCT_IDS", "stream": "{{stream PERSON_DISTINCT_IDS}}" },
+    // end binding
+    // begin binding REVENUE_EVENTS
+    { "binding": "REVENUE_EVENTS", "stream": "{{stream REVENUE_EVENTS}}" },
+    // end binding
     { "binding": "STREAM", "stream": "{{stream STREAM}}" },
     { "binding": "OVERRIDES", "stream": "{{stream OVERRIDES}}" },
     { "binding": "PERSONS", "stream": "{{stream PERSONS}}" },
@@ -598,8 +596,7 @@
   // AI evaluations (API.md §5.43), parked unless PRODUCTS names
   // `evaluations`: ingest queues each generation an evaluation samples; this
   // Worker consumes the queue and judges them. A queue must exist before a
-  // deploy that binds it, so its two entries stay commented out until then.
-  // Made once, then uncommented:
+  // deploy that binds it. Create it once when evaluations are enabled:
   //   wrangler queues create {{name}}-evaluations
   // Workers Analytics Engine datasets, each made by its first write, its
   // name the deployment's with `_` for `-`, as the SQL API names a table.
@@ -622,7 +619,9 @@
       { "binding": "INGEST_QUEUE", "queue": "{{name}}-ingest" },
       { "binding": "INGEST_URGENT", "queue": "{{name}}-ingest-urgent" },
       { "binding": "DESTINATIONS_QUEUE", "queue": "{{name}}-destinations" },
-      // { "binding": "EVALUATIONS_QUEUE", "queue": "{{name}}-evaluations" },
+      // begin binding EVALUATIONS_QUEUE
+      { "binding": "EVALUATIONS_QUEUE", "queue": "{{name}}-evaluations" },
+      // end binding
     ],
     "consumers": [
       // A second's wait fills a batch under load without holding a lone
@@ -672,14 +671,16 @@
         "max_retries": 100,
         "retry_delay": 3600,
       },
+      // begin binding EVALUATIONS_QUEUE
       // PostHog's judge retry policy: three attempts in all, the consumer
       // choosing each delay (10 s doubling to 60 s, or a rate limit's own).
-      // {
-      //   "queue": "{{name}}-evaluations",
-      //   "max_batch_size": 100,
-      //   "max_batch_timeout": 2,
-      //   "max_retries": 3,
-      // },
+      {
+        "queue": "{{name}}-evaluations",
+        "max_batch_size": 100,
+        "max_batch_timeout": 2,
+        "max_retries": 3,
+      },
+      // end binding
     ],
   },
 

@@ -51,6 +51,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { productsOf } from "../packages/schema/src/products.ts";
 import { parseJsonc } from "./setup-access.ts";
 import { type Check, type QuickOptions, quickChecks, report, untilPassing } from "./smoke.ts";
 
@@ -61,6 +62,7 @@ export interface Target {
 	app: "edge-self" | "auth";
 	dir: string;
 	kind: QuickOptions["kind"];
+	products?: readonly string[];
 	worker: string;
 	url: string;
 	/** The auth Worker's D1 database, by name. */
@@ -71,7 +73,7 @@ export interface Target {
 
 interface Config {
 	name?: string;
-	vars?: { PUBLIC_URL?: string; AUTH_URL?: string };
+	vars?: { PRODUCTS?: string | readonly string[]; PUBLIC_URL?: string; AUTH_URL?: string };
 	d1_databases?: Array<{ database_name?: string }>;
 	containers?: Array<{ class_name?: string; image?: string }>;
 }
@@ -91,6 +93,7 @@ export function targetOf(app: string, configText: string): Target {
 		app,
 		dir: `apps/${app}`,
 		kind: app === "auth" ? "auth" : "api",
+		...(app === "edge-self" ? { products: [...productsOf(config.vars?.PRODUCTS)] } : {}),
 		worker: config.name,
 		url: url.replace(/\/+$/, ""),
 		...(app === "auth" && config.d1_databases?.[0]?.database_name
@@ -220,6 +223,7 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 			() =>
 				io.checks({
 					kind: target.kind,
+					products: target.products,
 					url: target.url,
 					...(options.apiToken ? { apiToken: options.apiToken } : {}),
 					...(version === null

@@ -127,6 +127,18 @@ npx wrangler pipelines streams get plovent_persons --json 2>/dev/null \
   | head -40 || echo "    (could not read stream config)"
 
 echo
+echo "==> Sink: person_distinct_ids"
+npx wrangler pipelines sinks get plovent_person_distinct_ids_sink --json 2>/dev/null \
+  | grep -E 'roll|interval|compression' || echo "    (could not read sink config)"
+echo "    roll interval should be 300s; it is immutable, so if it"
+echo "    is 60 the sink needs deleting and recreating."
+
+echo
+echo "==> Stream: person_distinct_ids"
+npx wrangler pipelines streams get plovent_person_distinct_ids --json 2>/dev/null \
+  | head -40 || echo "    (could not read stream config)"
+
+echo
 echo "==> Sink: groups"
 npx wrangler pipelines sinks get plovent_groups_sink --json 2>/dev/null \
   | grep -E 'roll|interval|compression' || echo "    (could not read sink config)"
@@ -172,6 +184,18 @@ echo "    is 60 the sink needs deleting and recreating."
 echo
 echo "==> Stream: person_event_first"
 npx wrangler pipelines streams get plovent_person_event_first --json 2>/dev/null \
+  | head -40 || echo "    (could not read stream config)"
+
+echo
+echo "==> Sink: person_event_revenue"
+npx wrangler pipelines sinks get plovent_person_event_revenue_sink --json 2>/dev/null \
+  | grep -E 'roll|interval|compression' || echo "    (could not read sink config)"
+echo "    roll interval should be 300s; it is immutable, so if it"
+echo "    is 60 the sink needs deleting and recreating."
+
+echo
+echo "==> Stream: person_event_revenue"
+npx wrangler pipelines streams get plovent_person_event_revenue --json 2>/dev/null \
   | head -40 || echo "    (could not read stream config)"
 
 echo

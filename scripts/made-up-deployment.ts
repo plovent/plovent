@@ -4,7 +4,7 @@
  * fill the examples with these values rather than read a real one's.
  */
 
-import { type Deployment, LOOP_STREAMS } from "./configure.ts";
+import { type Deployment, streamsFor } from "./configure.ts";
 
 export const MADE_UP: Deployment = {
 	name: "plovent-check",
@@ -16,7 +16,7 @@ export const MADE_UP: Deployment = {
 	image: "registry.cloudflare.com/0123456789abcdef0123456789abcdef/plovent-daily:abc1234",
 	d1Id: "00000000-0000-4000-8000-000000000000",
 	streams: new Map(
-		[...LOOP_STREAMS.keys()].map((binding, index) => [
+		[...streamsFor("all").keys()].map((binding, index) => [
 			binding,
 			index.toString(16).padStart(32, "0"),
 		]),

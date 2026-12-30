@@ -28,25 +28,29 @@
  * reaching every location.
  *
  *   node --experimental-strip-types scripts/check-deployment.ts --quick --url https://<worker> \
- *     [--api-token-file <file>] [--auth] [--worker <name> --version <id>] [--wait 120]
+ *     [--api-token-file <file>] [--products <list>] [--auth] [--worker <name> --version <id>] [--wait 120]
  */
 
 import { readFileSync } from "node:fs";
 import { DIALECTS } from "../packages/query/src/index.ts";
-import { EVENTS_NAMESPACE } from "../packages/schema/src/index.ts";
+import { EVENTS_NAMESPACE, productsOf } from "../packages/schema/src/index.ts";
 import { flag, option, r2sql } from "./r2-sql-direct.ts";
 import { quickChecks, report, untilPassing } from "./smoke.ts";
 
 if (flag("quick")) {
 	const usage =
-		"node --experimental-strip-types scripts/check-deployment.ts --quick --url <worker> [--api-token-file <file>] [--auth] [--worker <name> --version <id>] [--wait <seconds>]";
+		"node --experimental-strip-types scripts/check-deployment.ts --quick --url <worker> [--api-token-file <file>] [--products <list>] [--auth] [--worker <name> --version <id>] [--wait <seconds>]";
 	const given = (name: string) =>
 		process.argv.includes(`--${name}`) ? option(name, usage) : undefined;
 	const tokenFile = given("api-token-file");
 	const version = given("version");
+	const products = [...productsOf(given("products"))];
+	if (products.length && (!tokenFile || flag("auth")))
+		throw new Error("--products checks the API Worker with --api-token-file");
 	const run = () =>
 		quickChecks({
 			kind: flag("auth") ? "auth" : "api",
+			products,
 			url: option("url", usage),
 			...(tokenFile ? { apiToken: readFileSync(tokenFile, "utf8").trim() } : {}),
 			...(version ? { override: { worker: option("worker", usage), version } } : {}),

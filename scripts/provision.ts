@@ -16,7 +16,7 @@
  *
  * A parked product's tables are made only where `--products`, or the
  * `PRODUCTS` the Worker is deployed with, offers it (API.md §3.12): by
- * default the loop's alone. Their definitions are generated whatever, so
+ * default all twelve products. Their definitions are generated whatever, so
  * offering one later is regenerating with it named and running the steps
  * `provision.sh` then has.
  *
@@ -332,7 +332,21 @@ function arg(name: string, fallback: string): string {
 const bucket = arg("bucket", "plovent-events");
 
 /** The parked products offered: `--products`, else the `PRODUCTS` the Worker is deployed with. */
-const products = productsOf(arg("products", process.env.PRODUCTS ?? ""));
+export const DEFAULT_PRODUCTS = [
+	"surveys",
+	"early_access_features",
+	"revenue_analytics",
+	"warehouse",
+	"ai_observability",
+	"prompts",
+	"evaluations",
+	"subscriptions",
+	"batch_exports",
+	"notebooks",
+	"data_modeling",
+	"endpoints",
+] as const satisfies readonly Product[];
+const products = productsOf(arg("products", process.env.PRODUCTS ?? DEFAULT_PRODUCTS.join(",")));
 
 /** What `provision.sh` makes and `verify.sh` checks. `teardown.sh` deletes every table, whatever was made. */
 const MADE = tablesFor(products);
@@ -449,6 +463,7 @@ export function provisionScript(
 	location: LocationHint | null = LOCATION,
 ): string {
 	const backup = backupDays !== null;
+	const additions = MADE.filter((table) => table.products);
 	const steps = 5 + (backup ? 2 : 0) + MADE.length * 3;
 	let done = 0;
 	/** The next step's number, as `provision.sh` counts them. */
@@ -464,9 +479,9 @@ export function provisionScript(
 # cannot be changed afterwards, only deleted and recreated. Read this before
 # running it.
 #
-# Parked products offered: ${products.size === 0 ? "none, so the loop's tables alone" : [...products].sort().join(", ")}.
+# Products offered: ${products.size === 0 ? "none, so the loop's tables alone" : [...products].sort().join(", ")}.
 # Their tables are made only where PRODUCTS offers them (API.md §3.12):
-# regenerate with \`pnpm provision --products <list>\` to make more.
+# regenerate with \`pnpm provision --products <list>\` to select a subset.
 #
 # ${
 		location
@@ -488,7 +503,8 @@ export function provisionScript(
 # argument, and OAuth does not mint one. Make it at
 # dash.cloudflare.com > R2 > Manage API tokens.
 #
-#   ./infra/provision.sh --dry-run          # print every command, run nothing
+#   ./infra/provision.sh --dry-run          # preview with credentials redacted
+#   ./infra/provision.sh --products-only    # only the selected optional tables
 #   CATALOG_TOKEN=... ./infra/provision.sh  # create the resources
 #
 # The token is read from infra/.catalog-token when CATALOG_TOKEN is not set.
@@ -498,19 +514,28 @@ export function provisionScript(
 set -euo pipefail
 
 DRY_RUN=""
-${
-	backup
-		? `BACKUP_ONLY=""
-for arg in "$@"; do
-  [ "$arg" = "--dry-run" ] && DRY_RUN=yes
-  [ "$arg" = "--backup-only" ] && BACKUP_ONLY=yes
-done`
-		: `for arg in "$@"; do [ "$arg" = "--dry-run" ] && DRY_RUN=yes; done`
-}
+PRODUCTS_ONLY=""
+${backup ? 'BACKUP_ONLY=""\n' : ""}for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=yes ;;
+    --products-only) PRODUCTS_ONLY=yes ;;
+${backup ? "    --backup-only) BACKUP_ONLY=yes ;;\n" : ""}    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done${
+		backup
+			? `
+if [ -n "$PRODUCTS_ONLY" ] && [ -n "$BACKUP_ONLY" ]; then
+  echo "Choose either --products-only or --backup-only" >&2
+  exit 2
+fi`
+			: ""
+	}
 
 # The token is only needed for real: a dry run should work with nothing set up,
 # because reading the plan is the point of it.${backup ? " The backup's bucket needs none." : ""}
-if [ -z "\${CATALOG_TOKEN:-}" ] && [ -f infra/.catalog-token ]; then
+if [ -n "$DRY_RUN" ]; then
+  CATALOG_TOKEN="<CATALOG_TOKEN>"
+elif [ -z "\${CATALOG_TOKEN:-}" ] && [ -f infra/.catalog-token ]; then
   CATALOG_TOKEN="$(tr -d '[:space:]' < infra/.catalog-token)"
 fi
 if [ -z "$DRY_RUN" ]${backup ? ` && [ -z "$BACKUP_ONLY" ]` : ""}; then
@@ -547,6 +572,12 @@ if [ -n "$DRY_RUN" ]; then
   echo "Account: $(npx wrangler whoami 2>/dev/null | grep -oE '[0-9a-f]{32}' | head -1)"
   echo "Bucket:  $BUCKET"${backup ? `\n  echo "Backup:  $BACKUP_BUCKET"` : ""}
   echo
+fi
+# Existing catalog with compaction and snapshot expiry already enabled.
+if [ -n "$PRODUCTS_ONLY" ]; then
+${additions.map((table, i) => tableSteps(table, i * 3 + 1, additions.length * 3)).join("")}
+  echo "Selected product tables: ${additions.map((table) => table.table).join(", ") || "none"}"
+  exit 0
 fi
 ${backup ? backupSteps(backupDays, location) : ""}
 echo "==> ${step()}  Bucket${location ? `, in ${LOCATION_HINTS[location]} (${location})` : ""}"
@@ -614,7 +645,7 @@ echo
 echo "  - Run ./infra/verify.sh to confirm compaction is actually on."
 echo
 echo "  - Write the Workers' configs with the stream IDs above in them:"
-echo "       pnpm configure --name <worker> --bucket $BUCKET --subdomain <workers.dev subdomain>${location ? ` --location ${location}` : ""}"
+echo "       pnpm configure --name <worker> --bucket $BUCKET --subdomain <workers.dev subdomain> --products '${[...products].join(",")}'${location ? ` --location ${location}` : ""}"
 echo "    (scripts/configure.ts; README.md, \\"Deploy your own\\"). By hand, each binding is:"
 ${MADE.map((t) => `echo '       { "binding": "${t.binding}", "stream": "<${t.stream} ID>" }'`).join("\n")}
 echo${
