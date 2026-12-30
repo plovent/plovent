@@ -46,7 +46,7 @@ async function fixtureResponse(req) {
 	return new Response("offline", { status: 503 });
 }
 
-export async function checkReleaseProducts(release, dir, { basin, checkForm } = {}) {
+export async function checkReleaseProducts(release, dir, { basin, checkForm, webhook } = {}) {
 	const m = release.edge.metadata;
 	const raw = Object.groupBy(m.bindings, (b) => b.type);
 	for (const table of release.tables) {
@@ -118,6 +118,7 @@ export async function checkReleaseProducts(release, dir, { basin, checkForm } = 
 						]),
 					),
 					outboundService: async (request) => {
+						if (webhook && request.url === "https://hooks.example/errors") return webhook(request);
 						if (basin && new URL(request.url).hostname === "api.sql.cloudflarestorage.com") {
 							const answer = await basin((await request.json()).query);
 							return new Response(answer.text, {
@@ -179,6 +180,14 @@ export async function checkReleaseProducts(release, dir, { basin, checkForm } = 
 			});
 			return { status: response.status, body: await response.json() };
 		};
+		if (webhook) {
+			const destination = await call("/v0/error_tracking/destinations", {
+				type: "webhook",
+				webhook_url: "https://hooks.example/errors",
+			});
+			const test = await call(`/v0/error_tracking/destinations/${destination.id}/test`, {}, "POST");
+			assert.equal(test.status, "success", JSON.stringify(test.errors));
+		}
 		if (checkForm) await checkForm(site, call, bindings.PROJECT_TOKEN, layout);
 		const old = await submit({ email: "test@example.com" });
 		assert.equal(old.status, 400);

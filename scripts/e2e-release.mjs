@@ -1,23 +1,47 @@
 /** Run a trusted local release against a test bucket. Local state only.
- * The SQL credential stays outside the Worker. Catalog, Stripe and Turnstile are fixtures. */
+ * The SQL credential stays outside the Worker. Catalog and Stripe use fixtures. Turnstile can use public test keys. */
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { chromium } from "playwright";
 import { formMarkup, DEFAULT_SUCCESS_MESSAGE } from "../packages/schema/src/forms.ts";
 import { handle } from "../packages/worker/dist/index.js";
 import { readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { option, r2sql } from "./r2-sql-direct.ts";
+import { flag, option, r2sql } from "./r2-sql-direct.ts";
 import { checkReleaseProducts } from "./release-products.mjs";
 const usage =
-	"pnpm e2e:release --release <local release directory> --bucket <test bucket> --token-file <R2 SQL token file>";
+	"pnpm e2e:release --release <local release directory> --bucket <test bucket> --token-file <R2 SQL token file> [--live-turnstile]";
 const dir = resolve(option("release", usage));
 const bucket = option("bucket", usage);
 if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(bucket)) throw new Error("Invalid test bucket");
 const direct = r2sql(bucket, option("token-file", usage));
-await checkReleaseProducts(JSON.parse(readFileSync(join(dir, "release.json"), "utf8")), dir, {
-	basin: direct,
-	checkForm,
+const deliveries = [];
+const receiver = createServer(async (request, response) => {
+	let body = "";
+	for await (const chunk of request) body += chunk;
+	deliveries.push({ method: request.method, body });
+	response.writeHead(200).end("ok");
 });
+receiver.listen(0, "127.0.0.1");
+await once(receiver, "listening");
+try {
+	await checkReleaseProducts(JSON.parse(readFileSync(join(dir, "release.json"), "utf8")), dir, {
+		basin: direct,
+		checkForm,
+		webhook: async (request) =>
+			fetch(`http://127.0.0.1:${receiver.address().port}/errors`, {
+				method: request.method,
+				body: await request.text(),
+			}),
+	});
+	assert.equal(deliveries.length, 1);
+	assert.equal(deliveries[0].method, "POST");
+	assert.match(deliveries[0].body, /\[TEST\]/u);
+	console.log("Private HTTP receiver got one test notification");
+} finally {
+	receiver.close();
+}
 
 // Leave the old HTML open in Chrome across a schema change. Submit both
 // versions through the built site's middleware and the release's Site binding.
@@ -26,12 +50,14 @@ async function checkForm(site, call, projectToken, layout) {
 	try {
 		const page = await browser.newPage();
 		let form = await call("/v0/forms", { id: "signup", name: "Signup", layout: layout("email") });
-		const siteKey = "test-widget";
-		const secret = "test-secret";
+		// Cloudflare's public testing keys always return example.com from Siteverify.
+		const live = flag("live-turnstile");
+		const siteKey = live ? "1x00000000000000000000AA" : "test-widget";
+		const secret = live ? "1x0000000000000000000000000000000AA" : "test-secret";
 		const token = "test-response";
 		let verified = false;
 		const action = "/_p/f/signup";
-		const origin = "https://shop.test";
+		const origin = live ? "https://example.com" : "https://shop.test";
 		const address = origin + "/join";
 		await page.route("**/*", async (route) => {
 			const req = route.request();
@@ -44,6 +70,8 @@ async function checkForm(site, call, projectToken, layout) {
 						form.turnstile === "required" ? siteKey : undefined,
 					),
 				});
+			if (live && new URL(req.url()).origin === "https://challenges.cloudflare.com")
+				return route.continue();
 			if (req.url() === "https://challenges.cloudflare.com/turnstile/v0/api.js")
 				return route.fulfill({
 					contentType: "application/javascript",
@@ -71,6 +99,11 @@ async function checkForm(site, call, projectToken, layout) {
 				env: { TURNSTILE_SECRET_KEY: secret },
 				forms: {
 					siteverify: async (url, init) => {
+						if (live) {
+							const response = await fetch(url, init);
+							verified = (await response.clone().json()).success === true;
+							return response;
+						}
 						const body = JSON.parse(init.body);
 						verified =
 							url === "https://challenges.cloudflare.com/turnstile/v0/siteverify" &&
@@ -103,13 +136,20 @@ async function checkForm(site, call, projectToken, layout) {
 		form = await call("/v0/forms/signup", { turnstile: "required" }, "PATCH");
 		await page.goto(address);
 		await page.locator("[name=work_email]").fill("ada@example.com");
+		const ready = () =>
+			page.waitForFunction(() =>
+				Boolean(document.querySelector("[name=cf-turnstile-response]")?.value),
+			);
+		await ready();
 		await page.locator("[name=cf-turnstile-response]").evaluate((input) => input.remove());
 		assert.equal(await submit(), 403);
 		assert.equal(verified, false);
 		await page.goto(address);
 		await page.locator("[name=work_email]").fill("ada@example.com");
+		await ready();
 		assert.equal(await submit(), 303);
 		assert.equal(verified, true);
+		if (live) console.log("Cloudflare test widget and live Siteverify passed");
 		await page.waitForURL(origin + action + "/sent");
 		await page.reload();
 		assert((await page.locator("body").innerText()).includes(DEFAULT_SUCCESS_MESSAGE));

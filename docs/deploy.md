@@ -275,5 +275,8 @@ from `pnpm release`. It builds the site middleware, submits forms in Chrome
 and checks product workflows against the packaged Worker in local storage.
 It compares a saved endpoint with a direct R2 SQL count. The test bucket
 must have events in the default project between 24 hours and 10 minutes ago.
-Turnstile, Stripe and catalog responses are fixtures. This check sends no deliveries
-and leaves the deployed Worker unchanged.
+The notification test routes a single webhook to a temporary HTTP receiver
+on this machine. Stripe and catalog responses are fixtures. Turnstile uses
+a fixture by default. Add `--live-turnstile` to load Cloudflare's widget in
+Chrome and use Siteverify with Cloudflare's public test keys. The form and
+its answers stay local. These checks leave the deployed Worker unchanged.
