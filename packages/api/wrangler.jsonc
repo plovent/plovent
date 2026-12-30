@@ -7,6 +7,8 @@
   "compatibility_date": "2026-11-27",
   "durable_objects": {
     "bindings": [
+      { "name": "BATCH_EXPORTS", "class_name": "BatchExportsDO" },
+      { "name": "WAREHOUSE", "class_name": "WarehouseDO" },
       { "name": "TOKENS", "class_name": "TokenDO" },
       { "name": "FLAGS", "class_name": "FlagsDO" },
       { "name": "DESTINATIONS", "class_name": "DestinationsDO" },
@@ -22,6 +24,8 @@
     ],
   },
   "exports": {
+    "BatchExportsDO": { "type": "durable-object", "storage": "sqlite" },
+    "WarehouseDO": { "type": "durable-object", "storage": "sqlite" },
     "TokenDO": { "type": "durable-object", "storage": "sqlite" },
     "FlagsDO": { "type": "durable-object", "storage": "sqlite" },
     "DestinationsDO": { "type": "durable-object", "storage": "sqlite" },

@@ -55,3 +55,5 @@ export default {
 		return new Response("Plovent api test worker", { status: 200 });
 	},
 };
+export { WarehouseDO } from "@plovent/warehouse";
+export { BatchExportsDO } from "@plovent/batch-exports";

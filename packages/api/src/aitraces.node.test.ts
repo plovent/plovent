@@ -244,6 +244,7 @@ function project() {
 			ENV,
 			{
 				tokens: new MemoryTokenStore(),
+				products: new Set(["ai_observability"]),
 				flags,
 				now: () => Date.parse(now),
 				engine: engine(),

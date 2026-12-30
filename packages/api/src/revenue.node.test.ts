@@ -299,6 +299,7 @@ async function deployment(options: Options = {}) {
 		dropTable: async (table) => void dropped.push(table.table),
 	};
 	const api: ApiOptions = {
+		products: new Set(["revenue_analytics", "warehouse", "endpoints"]),
 		tokens,
 		now: () => now,
 		engine: engineOver(roots, events),

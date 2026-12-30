@@ -1,3 +1,5 @@
+import type { BatchExportsDO } from "@plovent/batch-exports";
+import type { WarehouseDO } from "@plovent/warehouse";
 import type { DestinationsDO } from "@plovent/destinations";
 import type { FlagsDO } from "@plovent/flags";
 import type { TokenDO } from "../src/tokens.ts";
@@ -8,6 +10,8 @@ import type { ArchivingFlagsDO, LimitedIssuesDO, OutboxIssuesDO } from "./worker
 declare global {
 	namespace Cloudflare {
 		interface Env {
+			BATCH_EXPORTS: DurableObjectNamespace<BatchExportsDO>;
+			WAREHOUSE: DurableObjectNamespace<WarehouseDO>;
 			TOKENS: DurableObjectNamespace<TokenDO>;
 			FLAGS: DurableObjectNamespace<FlagsDO>;
 			DESTINATIONS: DurableObjectNamespace<DestinationsDO>;
