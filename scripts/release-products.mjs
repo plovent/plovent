@@ -1,7 +1,8 @@
 /**
  * Exercise the actual Worker upload before a release is marked latest.
  * Use Wrangler's own Miniflare version. Every object, queue, workflow and bucket
- * is local. Stripe, the Iceberg catalog and Basin return empty fixtures.
+ * is local. Stripe and catalog calls use fixtures. Basin uses empty fixtures
+ * unless the release E2E runner supplies a test bucket.
  * Non-empty answers and delivery retries are covered by the API and engine tests.
  */
 import assert from "node:assert/strict";
@@ -45,7 +46,7 @@ async function fixtureResponse(req) {
 	return new Response("offline", { status: 503 });
 }
 
-export async function checkReleaseProducts(release, dir) {
+export async function checkReleaseProducts(release, dir, { basin, checkForm } = {}) {
 	const m = release.edge.metadata;
 	const raw = Object.groupBy(m.bindings, (b) => b.type);
 	for (const table of release.tables) {
@@ -116,6 +117,23 @@ export async function checkReleaseProducts(release, dir) {
 							{ name: b.name.toLowerCase(), className: b.class_name },
 						]),
 					),
+					outboundService: async (request) => {
+						if (basin && new URL(request.url).hostname === "api.sql.cloudflarestorage.com") {
+							const answer = await basin((await request.json()).query);
+							return new Response(answer.text, {
+								status: answer.ok ? 200 : 502,
+								headers: { "content-type": "application/json" },
+							});
+						}
+						return fixtureResponse(request);
+					},
+				},
+				{
+					name: "site",
+					compatibilityDate: m.compatibility_date,
+					modules: true,
+					script: "export default {fetch(request,env){return env.PLOVENT.fetch(request)}}",
+					serviceBindings: { PLOVENT: { name: "local", entrypoint: "Site" } },
 					outboundService: fixtureResponse,
 				},
 			],
@@ -138,6 +156,40 @@ export async function checkReleaseProducts(release, dir) {
 		const info = await call("/v0");
 		assert.deepEqual(info.parked, []);
 		for (const product of PRODUCTS) assert.equal(info.features[product], true, product);
+		const site = await mf.getWorker("site");
+		const layout = (name) => ({
+			blocks: [{ type: "email", name, label: "Email", required: true }],
+		});
+		await call("/v0/forms", { id: "contact", name: "Contact", layout: layout("email") });
+		await call("/v0/forms/contact", { layout: layout("work_email") }, "PATCH");
+		const submit = async (fields) => {
+			const response = await site.fetch("https://app.test/posthog/form", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					api_key: bindings.PROJECT_TOKEN,
+					form: "contact",
+					id: crypto.randomUUID(),
+					agent: false,
+					fields,
+					checks: { honeypot: false, turnstile: "unchecked" },
+					visitor: { address: "203.0.113.9", country: "DE" },
+					page: {},
+				}),
+			});
+			return { status: response.status, body: await response.json() };
+		};
+		if (checkForm) await checkForm(site, call, bindings.PROJECT_TOKEN, layout);
+		const old = await submit({ email: "test@example.com" });
+		assert.equal(old.status, 400);
+		assert.equal(old.body.code, "form_changed");
+		assert.equal((await submit({ work_email: "invalid" })).status, 400);
+		const accepted = await submit({ work_email: "test@example.com" });
+		assert.equal(accepted.body.status, "accepted");
+		assert.deepEqual((await call("/v0/forms/submissions/" + accepted.body.id)).values, {
+			work_email: "test@example.com",
+		});
+		console.log("stale and invalid submissions rejected, current answers recovered from storage");
 		const survey = await call("/v0/surveys", {
 			name: "Quality",
 			type: "popover",
@@ -174,15 +226,25 @@ export async function checkReleaseProducts(release, dir) {
 		});
 		assert.equal((await call("/v0/evaluations/" + rule.id)).name, "Check");
 		console.log("evaluation created and read");
+		const now = Date.now();
+		const window = {
+			from: new Date(now - 86_400_000).toISOString(),
+			to: new Date(now - 600_000).toISOString(),
+		};
 		const query = {
 			kind: "sql",
 			query: "select event as event from events LIMIT 100",
-			window: { from: "2026-09-01", to: "2026-10-01" },
+			window,
 		};
 		const view = await call("/v0/warehouse_saved_queries", { name: "visits", query });
 		assert.equal((await call("/v0/warehouse_saved_queries/" + view.id)).name, "visits");
 		console.log("SQL model saved and read");
-		const question = { kind: "trend", series: [{ event: "$pageview" }] };
+		const question = {
+			kind: "trend",
+			series: [{ event: "$pageview" }],
+			window,
+			filter_test_accounts: false,
+		};
 		const insight = await call("/v0/insights", { name: "Pageviews", question });
 		const sub = await call("/v0/subscriptions", {
 			insight: insight.short_id,
@@ -197,8 +259,22 @@ export async function checkReleaseProducts(release, dir) {
 		assert((await call("/v0/endpoints/pageviews/run", {})).answer.results);
 		console.log("saved endpoint executed");
 		const traces = await call("/v0/query", { kind: "ai_traces", window: { from: "-7d" } });
-		assert.deepEqual(traces.results.traces, []);
-		console.log("trace query returned expected empty fixture");
+		assert(Array.isArray(traces.results.traces));
+		if (!basin) assert.deepEqual(traces.results.traces, []);
+		console.log("trace query completed");
+		if (basin) {
+			const direct = await basin(
+				`SELECT count(*) AS n FROM plovent.events WHERE project_id = 'default' AND timestamp >= TIMESTAMP '${window.from.slice(0, 23).replace("T", " ")}' AND timestamp < TIMESTAMP '${window.to.slice(0, 23).replace("T", " ")}'`,
+			);
+			assert(direct.ok, "Basin count failed");
+			const count = Number(direct.rows[0]?.n);
+			assert(count > 0, "no live events in the last day");
+			const sql = { kind: "sql", query: "SELECT count(*) AS n FROM events", window };
+			await call("/v0/endpoints", { name: "event_count", query: sql });
+			const result = await call("/v0/endpoints/event_count/run", {});
+			assert.equal(Number(result.answer.results.rows[0][0]), count);
+			console.log("saved SQL endpoint matched live Basin count", count);
+		}
 		const integration = await call("/v0/integrations", {
 			kind: "s3-compatible",
 			config: {

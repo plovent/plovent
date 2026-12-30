@@ -213,6 +213,38 @@ describe.skipIf(!hasDuckDb())("lists and people, through the API", () => {
 		}
 	}
 
+	it("streams a 50,000-event page and resumes inside a timestamp tie", async () => {
+		const events = join(dir, "large.parquet");
+		execFileSync("duckdb", [
+			"-c",
+			`COPY (SELECT e.* REPLACE (printf('%032x', i) AS event_id)
+			       FROM (SELECT * FROM read_parquet('${join(dir, "events.parquet")}') LIMIT 1) e
+			       CROSS JOIN range(50001) t(i))
+			 TO '${events}' (FORMAT PARQUET);`,
+		]);
+		const { call } = setup({
+			engine: new DuckDbEngine({
+				tables: {
+					events,
+					person_overrides: join(dir, "overrides.parquet"),
+					persons: join(dir, "persons.parquet"),
+				},
+			}),
+		});
+		const question = { kind: "events", window: WINDOW, columns: ["uuid"], limit: 50_000 };
+		const first = await call("POST", "/v0/query", question);
+		expect(first.status).toBe(200);
+		expect(first.body?.results.rows).toHaveLength(50_000);
+		const cursor = first.body?.results.next_cursor;
+		expect(cursor).toBeTruthy();
+		const next = await call("POST", "/v0/query", { ...question, cursor });
+		expect(next.status).toBe(200);
+		expect(next.body?.results.rows).toHaveLength(1);
+		expect(next.body?.results.next_cursor).toBeNull();
+		const ids = [first, next].flatMap(({ body }) => body?.results.rows.map(([id]) => id) ?? []);
+		expect(new Set(ids).size).toBe(50_001);
+	});
+
 	it("pages the events of a window, 15 at a time, every one once, newest first", async () => {
 		const { call } = setup();
 		const { pages, last } = await every(

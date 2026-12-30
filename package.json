@@ -43,6 +43,7 @@
     "check:r2-sql": "node --experimental-strip-types scripts/check-r2-sql.ts",
     "check:deployment": "node --experimental-strip-types scripts/check-deployment.ts",
     "e2e": "node --experimental-strip-types --no-warnings scripts/e2e.ts",
+    "e2e:release": "pnpm --filter @plovent/worker build && node scripts/e2e-release.mjs",
     "deploy:edge-self": "node --experimental-strip-types scripts/deploy.ts edge-self",
     "deploy:auth": "node --experimental-strip-types scripts/deploy.ts auth",
     "notifications": "node --experimental-strip-types scripts/notifications.ts",

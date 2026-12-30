@@ -251,3 +251,29 @@ figure, without the version taking traffic.
   someone removed from Access is out when their session ends. If Access
   breaks, turn it off in the auth Worker's config, or make a recovery link
   with `ADMIN_TOKEN` (apps/auth/README.md, "Through Access alone").
+
+## End-to-end checks
+
+Use a dedicated test deployment. Install Google Chrome and run these commands
+from the repository root.
+
+```sh
+pnpm e2e --api-token-file infra/.api-token
+pnpm e2e:release --release <release-directory> --bucket my-events --token-file infra/.catalog-token
+```
+
+The first command reads the configured deployment from
+`apps/edge-self/wrangler.jsonc`. It creates a synthetic visitor, flags and an
+experiment, waits for events to reach the tables, and reads back replay frames.
+Allow several minutes for the pipelines. It removes its flags, experiment and
+recordings, resolves its issues, and checks that erasure hides the visitor's
+events. Anonymous heatmap points expire with the table. See `scripts/e2e.ts`
+for token scopes and cleanup of interrupted runs.
+
+The second command takes a trusted local directory containing `release.json`
+from `pnpm release`. It builds the site middleware, submits forms in Chrome
+and checks product workflows against the packaged Worker in local storage.
+It compares a saved endpoint with a direct R2 SQL count. The test bucket
+must have events in the default project between 24 hours and 10 minutes ago.
+Turnstile, Stripe and catalog responses are fixtures. This check sends no deliveries
+and leaves the deployed Worker unchanged.

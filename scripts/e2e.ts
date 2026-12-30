@@ -33,7 +33,7 @@
  *   autocapture, both exceptions and the flag's call, under the one person;
  * - the experiment counts the visitor's exposure, in the variant they got;
  * - its clicks are heatmap points on the run's own pages;
- * - its session recording is listed;
+ * - its session recording is listed and contains a full snapshot;
  * - once its teardown erases the visitor, none of its events is left to any question.
  *
  * Deterministic and idempotent: every name is the run's own (`plovent-e2e-<run>`),
@@ -114,6 +114,11 @@ async function api(method: string, path: string, body?: unknown): Promise<Json> 
 	});
 	const text = await response.text();
 	if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text.slice(0, 300)}`);
+	if (response.headers.get("content-type")?.startsWith("application/jsonl"))
+		return text
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
 	return text ? JSON.parse(text) : null;
 }
 
@@ -511,7 +516,8 @@ async function run() {
 			const mine = (listed.issues as Json[]).filter((i) =>
 				`${i.name} ${i.description ?? ""}`.includes(RUN),
 			);
-			return mine.length >= 1 ? mine : null;
+			// The urgent queue may publish the two exceptions in different batches.
+			return mine.length >= 2 ? mine : null;
 		},
 		90_000,
 		2_000,
@@ -653,8 +659,12 @@ async function run() {
 					? { session_ids: [...sessions] }
 					: { distinct_ids: [DISTINCT_ID], ...(person?.id ? { person_id: person.id } : {}) }),
 			});
-			const text = JSON.stringify(answer.results ?? answer);
-			const ids = [...text.matchAll(/"(?:session_id|id)":"([^"]+)"/gu)].map((m) => m[1] as string);
+			// Only the recording itself is eligible for teardown. Nested person
+			// or event IDs in its metadata do not identify recordings.
+			const rows = (answer.results?.recordings ?? []) as Array<{ id: string }>;
+			const ids = rows
+				.map((row) => row.id)
+				.filter((id) => id && (!sessions.size || sessions.has(id)));
 			return ids.length ? ids : null;
 		},
 		TIMEOUT_MS,
@@ -668,6 +678,35 @@ async function run() {
 			? `${recordings.length} recording(s)`
 			: why("recordings", `none, for session(s) ${[...sessions].join(", ") || "unknown"}`),
 	);
+	for (const id of made.recordings) {
+		const path = `/v0/recordings/${encodeURIComponent(id)}/snapshots`;
+		const snapshot = await until(
+			"playback",
+			async () => {
+				const { sources } = await api("GET", path);
+				for (const { blob_key } of sources) {
+					const params = new URLSearchParams({
+						source: "blob_v2",
+						start_blob_key: blob_key,
+						end_blob_key: blob_key,
+					});
+					const frames = (await api("GET", `${path}?${params}`)) as Array<
+						[string, { type: number; timestamp: number }]
+					>;
+					if (frames.some(([, event]) => event.type === 2 && Number.isFinite(event.timestamp)))
+						return true;
+				}
+				return null;
+			},
+			90000,
+			10000,
+		);
+		check(
+			"the replay contains a full snapshot",
+			Boolean(snapshot),
+			snapshot ? "read from storage" : why("playback", "no full snapshot"),
+		);
+	}
 }
 
 /** Whatever happened: what the run made, gone. Each step alone, and said. */
@@ -675,7 +714,7 @@ async function teardown() {
 	const step = async (what: string, act: () => Promise<unknown>) =>
 		act().then(
 			() => console.log(`teardown: ${what}`),
-			(error: unknown) => console.log(`teardown: ${what} FAILED: ${String(error).slice(0, 200)}`),
+			(error: unknown) => check(`teardown: ${what}`, false, String(error).slice(0, 200)),
 		);
 	if (made.experiment) {
 		const id = made.experiment;
@@ -711,8 +750,8 @@ async function teardown() {
 					columns: ["event"],
 					limit: 10,
 				});
-				const rows = (answer.results?.rows ?? []) as unknown[];
-				return rows.length === 0 ? "none" : null;
+				const rows = answer.results?.rows;
+				return Array.isArray(rows) && rows.length === 0 ? "none" : null;
 			},
 			90_000,
 			10_000,
