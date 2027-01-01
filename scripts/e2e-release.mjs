@@ -8,6 +8,7 @@ import { formMarkup, DEFAULT_SUCCESS_MESSAGE } from "../packages/schema/src/form
 import { handle } from "../packages/worker/dist/index.js";
 import { readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { text } from "node:stream/consumers";
 import { flag, option, r2sql } from "./r2-sql-direct.ts";
 import { checkReleaseProducts } from "./release-products.mjs";
 const usage =
@@ -17,11 +18,15 @@ const bucket = option("bucket", usage);
 if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(bucket)) throw new Error("Invalid test bucket");
 const direct = r2sql(bucket, option("token-file", usage));
 const deliveries = [];
-const receiver = createServer(async (request, response) => {
-	let body = "";
-	for await (const chunk of request) body += chunk;
-	deliveries.push({ method: request.method, body });
-	response.writeHead(200).end("ok");
+const receiver = createServer((request, response) => {
+	void text(request)
+		.then((body) => {
+			deliveries.push({ method: request.method, body });
+			response.writeHead(200).end("ok");
+		})
+		.catch(() => {
+			response.destroy();
+		});
 });
 receiver.listen(0, "127.0.0.1");
 await once(receiver, "listening");
