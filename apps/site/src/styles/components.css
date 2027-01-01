@@ -1543,12 +1543,323 @@
 	}
 }
 
-/* The hero's product: the live dashboard, cropped to a screen and faded out at its foot. */
+/* The site event, its path to Cloudflare, and the conversion it adds. */
 @utility hero-product {
-	scroll-margin-top: var(--spacing-nav);
-	max-height: min(680px, 80svh);
+	inline-size: 100%;
+	max-inline-size: 54rem;
+	margin-inline: auto;
+}
+
+.hero-flow {
+	--art-height: clamp(3.75rem, 10vw, 6rem);
+	padding: clamp(1rem, 3vw, 2.5rem);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-corner);
+	background:
+		radial-gradient(ellipse at 50% 15%, var(--accent-wash), transparent 60%),
+		radial-gradient(circle at 1px 1px, var(--dot) 1px, transparent 0) 0 0 / 14px 14px,
+		color-mix(in oklab, var(--page) 92%, var(--raised));
+	box-shadow: 0 14px 40px -26px var(--panel-shadow);
+}
+
+.hero-flow-diagram {
+	--track-width: 0.65fr;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr) minmax(0.625rem, var(--track-width))) minmax(
+			0,
+			1fr
+		);
+	align-items: start;
+}
+
+@media (max-width: 30rem) {
+	.hero-flow-diagram {
+		--track-width: 0.34fr;
+	}
+}
+
+.hero-flow-stage {
+	display: grid;
+	justify-items: center;
+	gap: var(--spacing-space-m);
+	color: var(--strong);
+	font-size: clamp(var(--text-micro), 2.8vw, var(--text-small));
+	font-weight: 600;
+	line-height: var(--leading-note);
+	text-align: center;
+	text-wrap: balance;
+}
+
+.hero-flow-art {
+	display: grid;
+	place-items: center;
+	inline-size: 100%;
+	block-size: var(--art-height);
+}
+
+.hero-flow-window,
+.hero-flow-chart {
+	inline-size: min(100%, 9.5rem);
+	block-size: 100%;
 	overflow: hidden;
-	mask-image: linear-gradient(to bottom, #000 72%, transparent);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-corner);
+	background: var(--card);
+	box-shadow: 0 8px 20px -14px var(--panel-shadow);
+}
+
+.hero-flow-window {
+	display: grid;
+	align-content: center;
+	gap: clamp(3px, 1vw, 8px);
+	padding: clamp(0.375rem, 1.2vw, 0.875rem);
+}
+
+.hero-flow-window-bar {
+	inline-size: 100%;
+	block-size: 1px;
+	background: var(--line);
+}
+
+.hero-flow-event {
+	position: relative;
+	inline-size: 70%;
+	block-size: clamp(5px, 1vw, 10px);
+	background: var(--accent-wash);
+}
+
+.hero-flow-event::after {
+	position: absolute;
+	inset: 0;
+	background: var(--accent);
+	content: "";
+	opacity: 0.5;
+}
+
+.hero-flow-line {
+	inline-size: 96%;
+	block-size: 2px;
+	background: var(--line-strong);
+}
+
+.hero-flow-line:last-child {
+	inline-size: 58%;
+}
+
+.hero-flow-core {
+	position: relative;
+	display: grid;
+	place-items: center;
+	inline-size: min(100%, var(--art-height));
+	aspect-ratio: 1;
+	isolation: isolate;
+}
+
+.hero-flow-core::before,
+.hero-flow-core::after {
+	position: absolute;
+	z-index: -1;
+	border-radius: 50%;
+	content: "";
+}
+
+.hero-flow-core::before {
+	inset: 0;
+	border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--line));
+	background: radial-gradient(circle, var(--card) 48%, var(--accent-wash));
+	box-shadow: 0 8px 22px -13px var(--panel-shadow);
+}
+
+.hero-flow-core::after {
+	inset: 9%;
+	border: 1px dashed color-mix(in oklab, var(--accent) 44%, var(--line));
+	opacity: 0.68;
+}
+
+.hero-flow-core svg {
+	max-inline-size: 54%;
+	height: auto;
+}
+
+.hero-flow-track {
+	position: relative;
+	block-size: 1px;
+	margin-block-start: calc(var(--art-height) / 2);
+	background: linear-gradient(90deg, var(--line-strong), var(--accent));
+}
+
+.hero-flow-track-out {
+	background: linear-gradient(90deg, var(--accent), var(--line-strong));
+}
+
+.hero-flow-packet {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+}
+
+.hero-flow-packet::after {
+	position: absolute;
+	inset-inline-start: 0;
+	inset-block-start: 50%;
+	inline-size: clamp(5px, 1vw, 9px);
+	aspect-ratio: 1;
+	transform: translate(-50%, -50%);
+	border-radius: 50%;
+	background: var(--accent);
+	box-shadow: 0 0 10px 3px var(--accent-wash);
+	content: "";
+}
+
+.hero-flow-chart {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	align-items: end;
+	gap: clamp(0.1875rem, 1vw, 0.5rem);
+	padding: clamp(0.375rem, 1.2vw, 0.875rem);
+	background:
+		repeating-linear-gradient(to top, transparent 0 19%, var(--line) 19% 20%) center / 100% 67%
+			no-repeat,
+		var(--card);
+}
+
+.hero-flow-chart > span {
+	block-size: 37%;
+	border: 1px solid color-mix(in oklab, var(--accent) 25%, var(--line));
+	background: color-mix(in oklab, var(--accent) 17%, var(--raised));
+}
+
+.hero-flow-chart > span:nth-child(2) {
+	block-size: 54%;
+}
+
+.hero-flow-chart > span:nth-child(3) {
+	block-size: 47%;
+}
+
+.hero-flow-chart > span:last-child {
+	block-size: 82%;
+	transform-origin: bottom;
+	border-color: var(--accent);
+	background: linear-gradient(to top, var(--accent-wash), var(--accent));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.hero-flow[data-playing] .hero-flow-event::after {
+		animation: hero-event 640ms var(--ease-out) 280ms backwards;
+	}
+
+	.hero-flow[data-playing] .hero-flow-track .hero-flow-packet {
+		animation: hero-packet 800ms var(--ease-in-out) 660ms both;
+	}
+
+	.hero-flow[data-playing] .hero-flow-core::after {
+		animation: hero-arrival 560ms var(--ease-out) 1290ms backwards;
+	}
+
+	.hero-flow[data-playing] .hero-flow-track-out .hero-flow-packet {
+		animation-delay: 1650ms;
+	}
+
+	.hero-flow[data-playing] .hero-flow-chart > span:last-child {
+		animation: hero-conversion 520ms var(--ease-out) 2330ms backwards;
+	}
+}
+
+@keyframes hero-event {
+	0% {
+		opacity: 0.24;
+	}
+	45% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0.5;
+	}
+}
+
+@keyframes hero-packet {
+	0% {
+		transform: translateX(0);
+		opacity: 0;
+	}
+	18%,
+	76% {
+		opacity: 1;
+	}
+	100% {
+		transform: translateX(100%);
+		opacity: 0;
+	}
+}
+
+@keyframes hero-arrival {
+	0% {
+		transform: scale(0.93);
+		opacity: 0.5;
+	}
+	36% {
+		transform: scale(1.06);
+		opacity: 1;
+	}
+	100% {
+		transform: scale(1);
+		opacity: 0.68;
+	}
+}
+
+@keyframes hero-conversion {
+	from {
+		transform: scaleY(0.56);
+		opacity: 0.46;
+	}
+}
+
+/* The waitlist example sits just below the product tour. */
+.form-workflow {
+	display: grid;
+	grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+	align-items: center;
+	gap: var(--spacing-hero);
+	margin-block-start: var(--spacing-space-4xl);
+	padding: clamp(var(--spacing-space-xl), 4.5vw, var(--spacing-space-4xl));
+	scroll-margin-block-start: var(--spacing-nav);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-corner);
+	background: var(--raised);
+}
+
+.form-workflow-steps {
+	display: grid;
+}
+
+.form-workflow-steps > li {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: start;
+	gap: var(--spacing-space-m);
+	padding-block: var(--spacing-space-l);
+}
+
+.form-workflow-steps > li + li {
+	border-block-start: 1px dashed var(--line-strong);
+}
+
+.form-workflow-icon {
+	display: grid;
+	place-items: center;
+	inline-size: 2.25rem;
+	aspect-ratio: 1;
+	border-radius: var(--radius-corner);
+	background: var(--accent-wash);
+	color: var(--accent-ink);
+}
+
+@media (max-width: 45rem) {
+	.form-workflow {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--spacing-space-s);
+	}
 }
 /*
  * A pair of pictures drawn for each theme (the robot P in principle-stash.tsx):

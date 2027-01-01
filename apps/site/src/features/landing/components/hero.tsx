@@ -5,8 +5,6 @@ import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
 import { ButtonList } from "../../../components/button.tsx";
 import { Tweak } from "../../../components/tweak.tsx";
 import { Box, Grid, Row, Text } from "@plovent/ui";
-import { DashboardDemo } from "../../../components/dashboard-demo/dashboard-demo.tsx";
-import { Frame } from "../../../components/frame.tsx";
 import { HeroProduct } from "../../../components/hero-product.tsx";
 import { HeroOrb } from "../../../components/logo.tsx";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
@@ -16,8 +14,7 @@ const HEADLINE = ["Growth,", "analytics,", "and", "self‑improving", "Cloudflar
 
 /**
  * The hero, centred: local weather, the mark standing in it over the pitch, and under them the
- * product itself, the dashboard filling with this visit's own events and showing what your
- * agent decided, cropped to the screen and faded out at its foot.
+ * path an event takes from the site to your Cloudflare account and into a conversion metric.
  */
 export function Hero() {
 	return (
@@ -101,15 +98,7 @@ export function Hero() {
 						onCopy={(button) => live.capture("code_copied", { snippet: "agent_brief" }, button)}
 					/>
 				</Row>
-				<HeroProduct
-					id="dashboard"
-					label="The dashboard, with sample data and your own events"
-					enter={520}
-				>
-					<Frame>
-						<DashboardDemo />
-					</Frame>
-				</HeroProduct>
+				<HeroProduct />
 			</Grid>
 		</Box>
 	);

@@ -16,6 +16,7 @@ import {
 import { lazy, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Section } from "../../../components/section.tsx";
+import { FormWorkflow } from "../../../components/form-workflow.tsx";
 import { TourPanel, TourTabs } from "../../../components/tour-tabs.tsx";
 import { Box } from "@plovent/ui";
 import { live } from "../../../lib/live/live.ts";
@@ -168,6 +169,7 @@ export function Tour() {
 					{near ? stop.panel : null}
 				</TourPanel>
 			</Box>
+			<FormWorkflow />
 		</Section>
 	);
 }
