@@ -5,12 +5,18 @@ import {
 	Bug,
 	ChartColumn,
 	ChartLine,
+	ChartNoAxesCombined,
+	CircleDollarSign,
 	Flag,
 	FlaskConical,
 	GitCommitHorizontal,
 	type IconNode,
+	Network,
 	Play,
 	Rewind,
+	ScanSearch,
+	Search,
+	Sparkles,
 	Wrench,
 } from "lucide";
 import { lazy, type ReactNode, useEffect, useRef, useState } from "react";
@@ -25,6 +31,9 @@ type Load = () => Promise<{ default: () => ReactNode }>;
 
 const load = {
 	analytics: () => import("./panels/analytics.tsx"),
+	revenue: () => import("./panels/revenue.tsx"),
+	"ai-visibility": () => import("./panels/ai-visibility.tsx"),
+	"ai-observability": () => import("./panels/ai-observability.tsx"),
 	errors: () => import("./panels/errors.tsx"),
 	replay: () => import("./panels/replay.tsx"),
 	flags: () => import("./panels/flags.tsx"),
@@ -34,6 +43,9 @@ const load = {
 
 // Each made once, here: a component made during render would start over each time.
 const Analytics = lazy(load.analytics);
+const Revenue = lazy(load.revenue);
+const AiVisibility = lazy(load["ai-visibility"]);
+const AiObservability = lazy(load["ai-observability"]);
 const Errors = lazy(load.errors);
 const Replay = lazy(load.replay);
 const Flags = lazy(load.flags);
@@ -41,9 +53,8 @@ const Alerts = lazy(load.alerts);
 const Agent = lazy(load.agent);
 
 /**
- * What Plovent does, one working miniature at a time. Each stop's copy is a
- * claim and a line; its panel shows it working on this visit, with sample
- * data where a visit has none.
+ * A tour of Plovent workflows. The panels that count this visit label
+ * their live data, and the others label their examples.
  */
 const STOPS: ReadonlyArray<{
 	id: keyof typeof load;
@@ -61,6 +72,30 @@ const STOPS: ReadonlyArray<{
 		title: "Web and product analytics",
 		line: "Visitors, sources and pages, then trends, funnels, retention and paths. Ask in the dashboard, over the API, or in SQL.",
 		panel: <Analytics />,
+	},
+	{
+		id: "revenue",
+		icon: { rest: CircleDollarSign, hover: ChartNoAxesCombined },
+		tab: "Revenue",
+		title: "Connect signups to revenue",
+		line: "Follow a landing page signup through a Stripe payment, then compare what each campaign earned.",
+		panel: <Revenue />,
+	},
+	{
+		id: "ai-visibility",
+		icon: { rest: Search, hover: ScanSearch },
+		tab: "AI Visibility",
+		title: "See how AI assistants find you",
+		line: "Check which pages answer engines cite, then see the visits and signups each assistant sends.",
+		panel: <AiVisibility />,
+	},
+	{
+		id: "ai-observability",
+		icon: { rest: Network, hover: Sparkles },
+		tab: "AI Observability",
+		title: "See what changed in your AI app",
+		line: "Inspect one model request from start to finish and compare how prompt versions score.",
+		panel: <AiObservability />,
 	},
 	{
 		id: "errors",

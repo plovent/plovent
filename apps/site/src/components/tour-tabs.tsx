@@ -57,7 +57,7 @@ export function TourTabs({
 			role="tablist"
 			aria-label={label}
 			tabIndex={-1}
-			className="tour-tabs mb-6 flex gap-1 overflow-x-auto"
+			className="mb-6 flex flex-wrap gap-1"
 			onKeyDown={onKey}
 		>
 			{tabs.map((each, index) => (

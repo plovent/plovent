@@ -1535,12 +1535,36 @@
 @utility min-h-tour {
 	min-height: 26rem;
 }
-/* Its tabs scroll sideways on a phone, without a bar. */
-@utility tour-tabs {
-	scrollbar-width: none;
-	&::-webkit-scrollbar {
-		display: none;
-	}
+
+@utility tour-sample-fill {
+	inline-size: var(--fill);
+	margin-inline-start: var(--offset);
+}
+
+.tour-sample-journey {
+	margin-inline-start: var(--spacing-space-xs);
+	border-inline-start: 1px solid var(--line);
+}
+
+.tour-sample-journey > li {
+	position: relative;
+	padding-inline-start: var(--spacing-space-l);
+	padding-block-end: var(--spacing-space-l);
+}
+
+.tour-sample-journey > li:last-child {
+	padding-block-end: 0;
+}
+
+.tour-sample-journey > li::before {
+	position: absolute;
+	inset-inline-start: -0.25rem;
+	inset-block-start: 0.4rem;
+	inline-size: 0.5rem;
+	aspect-ratio: 1;
+	border-radius: 50%;
+	background: var(--accent);
+	content: "";
 }
 
 /* The site event, its path to Cloudflare, and the conversion it adds. */
