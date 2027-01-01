@@ -63,7 +63,7 @@ The answer names the file, its rows and bytes, and when it expires. Fetch it fro
 Two other ways out:
 
 - **Read the tables directly** with your own engine, as above.
-- **Scheduled exports to S3 or R2**, from every five minutes to every week, as JSON lines or Parquet, are available on new installations. Older deployments need the `person_distinct_ids` stream and `batch_exports` in `PRODUCTS`.
+- **Scheduled exports to S3 or R2**, from every five minutes to every week, as JSON lines or Parquet, are available with batch exports enabled. New deployments from the repository include them. Older deployments need the `person_distinct_ids` stream and `batch_exports` in `PRODUCTS`.
 
 ## Erasing a person
 

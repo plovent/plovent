@@ -1861,6 +1861,61 @@
 		gap: var(--spacing-space-s);
 	}
 }
+
+.product-suite {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	margin-block-start: var(--spacing-space-xl);
+	border-block-start: 1px dashed var(--line-strong);
+	border-inline-start: 1px dashed var(--line-strong);
+}
+
+.product-suite > li {
+	padding: clamp(var(--spacing-space-l), 2.1vw, var(--spacing-space-xl));
+	border-block-end: 1px dashed var(--line-strong);
+	border-inline-end: 1px dashed var(--line-strong);
+}
+
+.product-suite-icon {
+	display: grid;
+	place-items: center;
+	inline-size: 2.5rem;
+	aspect-ratio: 1;
+	border-radius: var(--radius-corner);
+	background: var(--accent-wash);
+	color: var(--accent-ink);
+}
+
+.product-suite dl {
+	display: grid;
+	gap: var(--spacing-space-l);
+}
+
+.product-suite dt {
+	color: var(--strong);
+	font-size: var(--text-small);
+	font-weight: 600;
+}
+
+.product-suite dd {
+	margin-block-start: var(--spacing-space-xs);
+	color: var(--muted);
+	font-size: var(--text-small);
+	line-height: var(--leading-body);
+	text-wrap: pretty;
+}
+
+@media (max-width: 60rem) {
+	.product-suite {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 35rem) {
+	.product-suite {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
 /*
  * A pair of pictures drawn for each theme (the robot P in principle-stash.tsx):
  * only the one for the page's theme is shown.

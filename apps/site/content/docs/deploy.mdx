@@ -79,3 +79,11 @@ The repository's `docs/deploy.md` has each step in full.
 - See that each project has the hosts its site is served on. A site whose Worker reaches the deployment (`@plovent/worker` with the `Site` binding or a proxy secret) needs nothing: the host of each page it serves is learned, and `GET /v0/project/settings` shows them (`site_hosts_learned`). To name them, the main one first: its `site_hosts` setting (`PATCH /v0/project/settings` with full access, as [after an install from /start](/docs/start#what-an-install-makes)), which is then the only list read, or `cloudflare_hosts` in its `PROJECTS` entry, which [page speed](/docs/page-speed) reads too and which comes before anything learned. They are the only hosts the deployment fetches a page of or makes a preview link on; with none, its checks of the site answer 409 `no_site_host`.
 
 Then [install it on your site](/docs/install), and [connect your agent](/docs/agents).
+
+## Product selection
+
+A new deployment from the current repository includes data warehouse imports, data modeling, batch exports, revenue analytics, surveys, early access, notebooks, subscriptions, query endpoints, AI observability, prompt management, and AI evaluations.
+
+To choose a subset, pass the same `--products` list to `pnpm provision` and `pnpm configure`. Existing deployments keep their selection on reconfigure unless you specify a new one. Before adding products to an existing deployment, follow the [repository deployment guide](https://github.com/plovent/plovent/blob/main/docs/deploy.md) to provision the resources they need.
+
+The one-click installer uses a separately published Worker release. For these defaults today, deploy from the repository.

@@ -1362,9 +1362,9 @@ answers for the same events, or refuses, naming SQL. Never a third thing.
 
 ### 3.12 Product selection **[built]**
 
-New installations include the twelve products below. Core analytics, flags,
-experiments, session replay, error tracking and alerts are always available
-where their bindings are configured.
+New installations from the current repository include the twelve products
+below. Core analytics, flags, experiments, session replay, error tracking and
+alerts are always available where their bindings are configured.
 
 Use the same `--products` selection for `pnpm provision` and `pnpm configure`.
 The Worker reads `PRODUCTS` as a comma-separated list or `all`. Empty or
@@ -5252,7 +5252,7 @@ device of ClickHouse's, with the same answers.
 
 ### 5.19 Surveys **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `surveys` (§3.12).
+> Available where `PRODUCTS` enables `surveys`. See §3.12 for deployment defaults.
 
 PostHog's surveys (`products/surveys/backend` at `6e7cc9f`), kept with the
 project's flags and held to PostHog's tests of them in
@@ -5406,7 +5406,7 @@ Where this deliberately differs from PostHog's:
 
 ### 5.20 Early access features **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `early_access_features` (§3.12).
+> Available where `PRODUCTS` enables `early_access_features`. See §3.12 for deployment defaults.
 
 PostHog's early access features (`products/early_access_features/backend` at
 `6e7cc9f`), kept with the project's flags and held to PostHog's tests in
@@ -6982,7 +6982,7 @@ Where this deliberately differs from PostHog's:
 
 ### 5.26 Batch exports **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `batch_exports` (§3.12).
+> Available where `PRODUCTS` enables `batch_exports`. See §3.12 for deployment defaults.
 
 PostHog's batch exports (`products/batch_exports` at `6e7cc9f`): the
 project's events, every interval, to an S3 bucket or an S3-compatible
@@ -7189,7 +7189,7 @@ Where this deliberately differs from PostHog's:
 
 ### 5.27 Data warehouse imports **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `warehouse` (§3.12).
+> Available where `PRODUCTS` enables `warehouse`. See §3.12 for deployment defaults.
 
 PostHog's data warehouse sources (`products/warehouse_sources` at
 `6e7cc9f`): a source of rows — Stripe, for now — the tables it offers
@@ -8537,7 +8537,7 @@ Where this deliberately differs from PostHog's:
 
 ### 5.31 Notebooks **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `notebooks` (§3.12).
+> Available where `PRODUCTS` enables `notebooks`. See §3.12 for deployment defaults.
 
 PostHog's notebooks, their core (`products/notebooks` at `6e7cc9f`): a
 markdown document with component tags that embed recordings, insights,
@@ -8988,7 +8988,7 @@ not apply it. Needs `person:read`, or `group:read` for groups.
 
 ### 5.34 AI observability: traces **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `ai_observability` (§3.12).
+> Available where `PRODUCTS` enables `ai_observability`. See §3.12 for deployment defaults.
 
 PostHog's LLM traces, the core of what it now calls AI observability: the
 trace list, one trace with its tree and timeline, the AI sessions, and who
@@ -9326,7 +9326,7 @@ has run on Basin yet.
 
 ### 5.35 Revenue analytics **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `revenue_analytics` (§3.12).
+> Available where `PRODUCTS` enables `revenue_analytics`. See §3.12 for deployment defaults.
 
 PostHog's revenue analytics at `938cae8f0d`, read from
 `products/revenue_analytics/backend/views/`, `posthog/models/exchange_rate/`,
@@ -9696,7 +9696,7 @@ Rates with a key; and the revenue table's stream, which
 
 ### 5.36 Endpoints **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `endpoints` (§3.12).
+> Available where `PRODUCTS` enables `endpoints`. See §3.12 for deployment defaults.
 
 PostHog's endpoints (`products/endpoints/backend` at `938cae8f0d`): a name,
 and a numbered history of versions each holding a copy of one query, which
@@ -9951,7 +9951,7 @@ Where this deliberately differs from PostHog's:
 
 ### 5.37 Data modeling **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `data_modeling` (§3.12).
+> Available where `PRODUCTS` enables `data_modeling`. See §3.12 for deployment defaults.
 
 PostHog's saved queries — views — their lineage, and their materialization
 (`products/data_warehouse/backend/presentation/views/saved_query/`,
@@ -10909,7 +10909,7 @@ default minimum detectable effect (`default_minimum_detectable_effect`):
 
 ### 5.40 Subscriptions **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `subscriptions` (§3.12).
+> Available where `PRODUCTS` enables `subscriptions`. See §3.12 for deployment defaults.
 
 PostHog's insight and dashboard subscriptions (`products/exports/backend`:
 the model, `models/subscription.py`, and its deliveries' Temporal
@@ -11221,7 +11221,7 @@ Where this deliberately differs from PostHog's:
 
 ### 5.42 Prompts **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `prompts` (§3.12).
+> Available where `PRODUCTS` enables `prompts`. See §3.12 for deployment defaults.
 
 PostHog's managed prompts (`products/ai_observability/backend/models/llm_prompt.py`
 and `prompt_references.py`, `posthog/api/llm_prompt.py`,
@@ -11429,7 +11429,7 @@ location's cache there.
 
 ### 5.43 AI evaluations **[built]**
 
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `evaluations` (§3.12).
+> Available where `PRODUCTS` enables `evaluations`. See §3.12 for deployment defaults.
 
 PostHog's evaluations, part of AI observability: each scores AI output as an
 `$ai_evaluation` event, with an LLM judge, Hog code or a sentiment

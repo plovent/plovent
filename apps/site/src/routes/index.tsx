@@ -11,6 +11,7 @@ import { CostCalculator } from "../features/landing/components/cost-calculator.t
 import { Footer } from "../components/footer.tsx";
 import { Hero } from "../features/landing/components/hero.tsx";
 import { Proof } from "../features/landing/components/proof.tsx";
+import { ProductSuite } from "../components/product-suite.tsx";
 import { Questions } from "../features/landing/components/questions.tsx";
 import { YourData } from "../features/landing/components/your-data.tsx";
 import { runAgent } from "../features/landing/tweaks.ts";
@@ -43,6 +44,7 @@ function Landing() {
 					<Hero />
 					<Proof />
 					<Tour />
+					<ProductSuite />
 					<CostCalculator />
 					<Compare />
 					<YourData />
