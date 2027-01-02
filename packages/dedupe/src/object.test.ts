@@ -100,11 +100,15 @@ describe("DedupeDO", () => {
 
 	it("deletes what it wrote down once it has lapsed, and then everything", async () => {
 		const object = fresh();
-		const long = Date.now() - 2 * SAVED;
-		await object.claim([one("a", SAVED)], long);
-		await object.settle(["a"], [], long);
-		// Set in the past, the alarm may already have run; else it runs now.
-		await runDurableObjectAlarm(object);
+		const now = Date.now();
+		await object.claim([one("a", SAVED)], now);
+		await object.settle(["a"], [], now);
+		// Expire the row without racing the runtime by scheduling an alarm in the past.
+		await runInDurableObject(object, async (_, state) => {
+			expect(await state.storage.getAlarm()).toBe(now + SAVED);
+			expect(state.storage.sql.exec("UPDATE taken SET until = ?", now - 1).rowsWritten).toBe(1);
+		});
+		expect(await runDurableObjectAlarm(object)).toBe(true);
 		await runInDurableObject(object, async (_, state) => {
 			expect(state.storage.sql.exec("SELECT name FROM sqlite_master").toArray()).toEqual([]);
 			expect(await state.storage.getAlarm()).toBeNull();
