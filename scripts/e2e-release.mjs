@@ -192,7 +192,12 @@ async function checkDashboard(dispatch) {
 			if (u.origin !== origin) return route.abort();
 			if (u.pathname === "/v0" || u.pathname.startsWith("/v0/")) {
 				const path = u.pathname.slice(3);
-				if (!callAt(APP_CALLS, request.method(), path)) {
+				const allowed = callAt(APP_CALLS, request.method(), path);
+				if (
+					!allowed ||
+					(allowed.fields &&
+						Object.keys(request.postDataJSON() ?? {}).some((key) => !allowed.fields.includes(key)))
+				) {
 					failures.push("Not in app proxy: " + path);
 					return route.fulfill({ status: 403, body: "{}" });
 				}
@@ -210,13 +215,22 @@ async function checkDashboard(dispatch) {
 					body: request.postData() ?? undefined,
 				});
 				const body = await r.text();
-				if (!r.ok) failures.push(path + " " + r.status + " " + body.slice(0, 110));
+				if (!r.ok) failures.push(path + " " + r.status);
 				return route.fulfill({ status: r.status, contentType: "application/json", body });
 			}
 			const key = files.get(request.isNavigationRequest() ? "/index.html" : u.pathname);
 			if (!key) return route.abort();
 			return route.fulfill({ path: join(dir, key) });
 		});
+		const sql = "SELECT event FROM events LIMIT 10";
+		const editors = {
+			data_modeling: ["SQL · last 7 days", sql, "Save view"],
+			early_access_features: ["Description", "Try a new report", "Add concept"],
+			endpoints: ["SQL · last 7 days", sql, "Create endpoint"],
+			evaluations: ["Hog expression", "return true", "Save disabled evaluation"],
+			prompts: ["Prompt", "Welcome back", "Publish prompt"],
+			surveys: ["Question", "How was checkout?", "Draft survey"],
+		};
 		await page.goto(origin + "/products");
 		for (const product of PRODUCTS) {
 			try {
@@ -225,6 +239,31 @@ async function checkDashboard(dispatch) {
 					.first()
 					.click();
 				await page.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+				if (product === "batch_exports") {
+					const job = page.locator("article").filter({ hasText: "Events" });
+					await job.getByRole("button", { name: "Pause", exact: true }).click();
+					await job.getByText(/Paused ·/u).waitFor();
+				}
+				if (editors[product]) {
+					const [field, value, submit] = editors[product];
+					const title = "browser_" + product;
+					await page.getByRole("button", { name: "New", exact: true }).click();
+					await page.getByLabel("Name", { exact: true }).fill(title);
+					await page.getByLabel(field, { exact: true }).fill(value);
+					await page.getByRole("button", { name: submit, exact: true }).click();
+					await page.getByText(title, { exact: true }).first().waitFor();
+				}
+				if (product === "subscriptions") {
+					await page.getByRole("button", { name: "New", exact: true }).click();
+					await page.getByText("Choose an insight", { exact: true }).first().click();
+					await page.getByRole("option", { name: "Pageviews" }).click();
+					await page
+						.locator('input[type="datetime-local"]')
+						.fill(new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 16));
+					await page.getByRole("button", { name: "Schedule daily delivery" }).click();
+					await page.getByText("Saved", { exact: true }).first().waitFor();
+					await page.locator("article").nth(1).waitFor();
+				}
 				if (product === "notebooks") {
 					await page.getByRole("button", { name: "New", exact: true }).click();
 					await page.getByLabel("Name", { exact: true }).fill("Browser note");
@@ -257,7 +296,7 @@ async function checkDashboard(dispatch) {
 					"Dashboard failed",
 					product,
 					failures,
-					(await page.locator("body").innerText()).slice(-360),
+					(await page.locator("body").innerText()).split("Details")[0].slice(-300),
 				);
 				throw error;
 			}

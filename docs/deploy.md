@@ -273,6 +273,11 @@ for token scopes and cleanup of interrupted runs.
 The second command takes a trusted local directory containing `release.json`
 from `pnpm release`. It builds the site middleware, submits forms in Chrome
 and checks product workflows against the packaged Worker in local storage.
+Chrome opens all twelve product screens, submits eight creation forms,
+pages through notebooks, reads a saved note, runs an endpoint and pauses
+a batch export. The harness checks the dashboard's allowed routes and
+write fields. It supplies local credentials outside the browser, so these
+checks do not exercise live sign-in.
 It compares a saved endpoint with a direct R2 SQL count. The test bucket
 must have events in the default project between 24 hours and 10 minutes ago.
 The notification test routes a single webhook to a temporary HTTP receiver

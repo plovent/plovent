@@ -321,9 +321,7 @@ export async function checkReleaseProducts(
 				config: { bucket_name: "my-bucket", region: "auto", prefix: "events/" },
 			},
 		});
-		await call("/v0/batch_exports/" + job.id + "/pause", undefined, "POST");
-		assert.equal((await call("/v0/batch_exports/" + job.id)).paused, true);
-		console.log("batch export scheduled and paused");
+		if (!checkDashboard) await call("/v0/batch_exports/" + job.id + "/pause", undefined, "POST");
 		await call(
 			"/v0/project/settings",
 			{
@@ -362,6 +360,8 @@ export async function checkReleaseProducts(
 					headers: { ...init.headers, authorization: "Bearer " + bindings.ADMIN_TOKEN },
 				}),
 			);
+		assert.equal((await call("/v0/batch_exports/" + job.id)).paused, true);
+		console.log("batch export scheduled and paused");
 	} finally {
 		await mf.dispose();
 	}
