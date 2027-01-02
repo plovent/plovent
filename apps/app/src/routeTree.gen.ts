@@ -45,6 +45,8 @@ import { Route as PagesIndexRouteImport } from './routes/pages/index'
 import { Route as PagesEditRouteImport } from './routes/pages/edit'
 import { Route as PeopleIndexRouteImport } from './routes/people/index'
 import { Route as PeopleIdRouteImport } from './routes/people/$id'
+import { Route as ProductsIndexRouteImport } from './routes/products/index'
+import { Route as ProductsProductRouteImport } from './routes/products/$product'
 import { Route as SlotsIndexRouteImport } from './routes/slots/index'
 import { Route as SlotsEditRouteImport } from './routes/slots/edit'
 
@@ -228,6 +230,16 @@ const PeopleIdRoute = PeopleIdRouteImport.update({
   path: '/people/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProductsIndexRoute = ProductsIndexRouteImport.update({
+  id: '/products/',
+  path: '/products/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProductsProductRoute = ProductsProductRouteImport.update({
+  id: '/products/$product',
+  path: '/products/$product',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SlotsIndexRoute = SlotsIndexRouteImport.update({
   id: '/slots/',
   path: '/slots/',
@@ -266,6 +278,7 @@ export interface FileRoutesByFullPath {
   '/insights/$id': typeof InsightsIdRoute
   '/pages/edit': typeof PagesEditRoute
   '/people/$id': typeof PeopleIdRoute
+  '/products/$product': typeof ProductsProductRoute
   '/slots/edit': typeof SlotsEditRoute
   '/alerts/': typeof AlertsIndexRoute
   '/approvals/': typeof ApprovalsIndexRoute
@@ -277,6 +290,7 @@ export interface FileRoutesByFullPath {
   '/insights/': typeof InsightsIndexRoute
   '/pages/': typeof PagesIndexRoute
   '/people/': typeof PeopleIndexRoute
+  '/products/': typeof ProductsIndexRoute
   '/slots/': typeof SlotsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -306,6 +320,7 @@ export interface FileRoutesByTo {
   '/insights/$id': typeof InsightsIdRoute
   '/pages/edit': typeof PagesEditRoute
   '/people/$id': typeof PeopleIdRoute
+  '/products/$product': typeof ProductsProductRoute
   '/slots/edit': typeof SlotsEditRoute
   '/alerts': typeof AlertsIndexRoute
   '/approvals': typeof ApprovalsIndexRoute
@@ -317,6 +332,7 @@ export interface FileRoutesByTo {
   '/insights': typeof InsightsIndexRoute
   '/pages': typeof PagesIndexRoute
   '/people': typeof PeopleIndexRoute
+  '/products': typeof ProductsIndexRoute
   '/slots': typeof SlotsIndexRoute
 }
 export interface FileRoutesById {
@@ -347,6 +363,7 @@ export interface FileRoutesById {
   '/insights/$id': typeof InsightsIdRoute
   '/pages/edit': typeof PagesEditRoute
   '/people/$id': typeof PeopleIdRoute
+  '/products/$product': typeof ProductsProductRoute
   '/slots/edit': typeof SlotsEditRoute
   '/alerts/': typeof AlertsIndexRoute
   '/approvals/': typeof ApprovalsIndexRoute
@@ -358,6 +375,7 @@ export interface FileRoutesById {
   '/insights/': typeof InsightsIndexRoute
   '/pages/': typeof PagesIndexRoute
   '/people/': typeof PeopleIndexRoute
+  '/products/': typeof ProductsIndexRoute
   '/slots/': typeof SlotsIndexRoute
 }
 export interface FileRouteTypes {
@@ -389,6 +407,7 @@ export interface FileRouteTypes {
     | '/insights/$id'
     | '/pages/edit'
     | '/people/$id'
+    | '/products/$product'
     | '/slots/edit'
     | '/alerts/'
     | '/approvals/'
@@ -400,6 +419,7 @@ export interface FileRouteTypes {
     | '/insights/'
     | '/pages/'
     | '/people/'
+    | '/products/'
     | '/slots/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -429,6 +449,7 @@ export interface FileRouteTypes {
     | '/insights/$id'
     | '/pages/edit'
     | '/people/$id'
+    | '/products/$product'
     | '/slots/edit'
     | '/alerts'
     | '/approvals'
@@ -440,6 +461,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/pages'
     | '/people'
+    | '/products'
     | '/slots'
   id:
     | '__root__'
@@ -469,6 +491,7 @@ export interface FileRouteTypes {
     | '/insights/$id'
     | '/pages/edit'
     | '/people/$id'
+    | '/products/$product'
     | '/slots/edit'
     | '/alerts/'
     | '/approvals/'
@@ -480,6 +503,7 @@ export interface FileRouteTypes {
     | '/insights/'
     | '/pages/'
     | '/people/'
+    | '/products/'
     | '/slots/'
   fileRoutesById: FileRoutesById
 }
@@ -510,6 +534,7 @@ export interface RootRouteChildren {
   InsightsIdRoute: typeof InsightsIdRoute
   PagesEditRoute: typeof PagesEditRoute
   PeopleIdRoute: typeof PeopleIdRoute
+  ProductsProductRoute: typeof ProductsProductRoute
   SlotsEditRoute: typeof SlotsEditRoute
   AlertsIndexRoute: typeof AlertsIndexRoute
   ApprovalsIndexRoute: typeof ApprovalsIndexRoute
@@ -521,6 +546,7 @@ export interface RootRouteChildren {
   InsightsIndexRoute: typeof InsightsIndexRoute
   PagesIndexRoute: typeof PagesIndexRoute
   PeopleIndexRoute: typeof PeopleIndexRoute
+  ProductsIndexRoute: typeof ProductsIndexRoute
   SlotsIndexRoute: typeof SlotsIndexRoute
 }
 
@@ -778,6 +804,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PeopleIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/products/': {
+      id: '/products/'
+      path: '/products'
+      fullPath: '/products/'
+      preLoaderRoute: typeof ProductsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/products/$product': {
+      id: '/products/$product'
+      path: '/products/$product'
+      fullPath: '/products/$product'
+      preLoaderRoute: typeof ProductsProductRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/slots/': {
       id: '/slots/'
       path: '/slots'
@@ -822,6 +862,7 @@ const rootRouteChildren: RootRouteChildren = {
   InsightsIdRoute: InsightsIdRoute,
   PagesEditRoute: PagesEditRoute,
   PeopleIdRoute: PeopleIdRoute,
+  ProductsProductRoute: ProductsProductRoute,
   SlotsEditRoute: SlotsEditRoute,
   AlertsIndexRoute: AlertsIndexRoute,
   ApprovalsIndexRoute: ApprovalsIndexRoute,
@@ -833,6 +874,7 @@ const rootRouteChildren: RootRouteChildren = {
   InsightsIndexRoute: InsightsIndexRoute,
   PagesIndexRoute: PagesIndexRoute,
   PeopleIndexRoute: PeopleIndexRoute,
+  ProductsIndexRoute: ProductsIndexRoute,
   SlotsIndexRoute: SlotsIndexRoute,
 }
 export const routeTree = rootRouteImport

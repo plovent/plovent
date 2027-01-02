@@ -59,6 +59,15 @@ describe("a person's cap as it stands today", () => {
 			"alert:write",
 			"hog_function:write",
 			"form:write",
+			"survey:write",
+			"early_access_feature:write",
+			"notebook:write",
+			"llm_prompt:write",
+			"evaluation:write",
+			"warehouse_view:write",
+			"endpoint:write",
+			"subscription:write",
+			"batch_export:write",
 		]);
 	});
 

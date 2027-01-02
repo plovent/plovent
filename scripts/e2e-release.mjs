@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { APP_CALLS, callAt } from "../packages/api/src/app-calls.ts";
+import { PRODUCTS } from "../packages/schema/src/products.ts";
 import { chromium } from "playwright";
 import { formMarkup, DEFAULT_SUCCESS_MESSAGE } from "../packages/schema/src/forms.ts";
 import { handle } from "../packages/worker/dist/index.js";
@@ -17,6 +19,7 @@ const dir = resolve(option("release", usage));
 const bucket = option("bucket", usage);
 if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(bucket)) throw new Error("Invalid test bucket");
 const direct = r2sql(bucket, option("token-file", usage));
+const release = JSON.parse(readFileSync(join(dir, "release.json"), "utf8"));
 const deliveries = [];
 const receiver = createServer((request, response) => {
 	void text(request)
@@ -31,7 +34,8 @@ const receiver = createServer((request, response) => {
 receiver.listen(0, "127.0.0.1");
 await once(receiver, "listening");
 try {
-	await checkReleaseProducts(JSON.parse(readFileSync(join(dir, "release.json"), "utf8")), dir, {
+	await checkReleaseProducts(release, dir, {
+		checkDashboard,
 		basin: direct,
 		checkForm,
 		webhook: async (request) =>
@@ -166,6 +170,98 @@ async function checkForm(site, call, projectToken, layout) {
 		console.log(
 			"Chrome rejected stale HTML and missing Turnstile, saved the updated form once and confirmed it after reload",
 		);
+	} finally {
+		await browser.close();
+	}
+}
+
+// Exercise the files that ship with auth against a fresh, local API.
+// Keep the test token outside the page, and enforce the dashboard route list.
+async function checkDashboard(dispatch) {
+	const files = new Map(release.auth.assets.files.map((file) => [file.name, file.key]));
+	const origin = "https://app.test";
+	const browser = await chromium.launch({ channel: "chrome" });
+	try {
+		const page = await browser.newPage();
+		page.setDefaultTimeout(15000);
+		const failures = [];
+		page.on("pageerror", (e) => failures.push(e.message));
+		await page.route("**/*", async (route) => {
+			const request = route.request();
+			const u = new URL(request.url());
+			if (u.origin !== origin) return route.abort();
+			if (u.pathname === "/v0" || u.pathname.startsWith("/v0/")) {
+				const path = u.pathname.slice(3);
+				if (!callAt(APP_CALLS, request.method(), path)) {
+					failures.push("Not in app proxy: " + path);
+					return route.fulfill({ status: 403, body: "{}" });
+				}
+				const headers = request.headers();
+				// Force a second page with just the seed note and the browser's new one.
+				if (path === "/notebooks" && request.method() === "GET") u.searchParams.set("limit", "1");
+				const r = await dispatch(u.pathname + u.search, {
+					method: request.method(),
+					headers: {
+						"content-type": "application/json",
+						...(headers["x-plovent-project"]
+							? { "x-plovent-project": headers["x-plovent-project"] }
+							: {}),
+					},
+					body: request.postData() ?? undefined,
+				});
+				const body = await r.text();
+				if (!r.ok) failures.push(path + " " + r.status + " " + body.slice(0, 110));
+				return route.fulfill({ status: r.status, contentType: "application/json", body });
+			}
+			const key = files.get(request.isNavigationRequest() ? "/index.html" : u.pathname);
+			if (!key) return route.abort();
+			return route.fulfill({ path: join(dir, key) });
+		});
+		await page.goto(origin + "/products");
+		for (const product of PRODUCTS) {
+			try {
+				await page
+					.locator('a[href^="/products/' + product + '"]')
+					.first()
+					.click();
+				await page.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+				if (product === "notebooks") {
+					await page.getByRole("button", { name: "New", exact: true }).click();
+					await page.getByLabel("Name", { exact: true }).fill("Browser note");
+					await page.getByLabel("Markdown", { exact: true }).fill("Persisted through Chrome");
+					await page.getByRole("button", { name: "Save notebook" }).click();
+					await page.getByText("Browser note", { exact: true }).first().waitFor();
+					await page.reload();
+					await page.getByRole("button", { name: "Load more" }).click();
+					await page.locator("article").nth(1).waitFor();
+					await page
+						.locator("article")
+						.filter({ hasText: "Browser note" })
+						.getByRole("button", { name: "Read" })
+						.click();
+					await page.getByText("Persisted through Chrome", { exact: false }).first().waitFor();
+				}
+				if (product === "endpoints") {
+					await page
+						.locator("article")
+						.filter({ hasText: "pageviews" })
+						.getByRole("button", { name: "Run" })
+						.click();
+					await page.locator("article pre:visible").first().waitFor();
+				}
+				assert.deepEqual(failures, []);
+				console.log("Dashboard passed", product);
+				await page.goto(origin + "/products");
+			} catch (error) {
+				console.error(
+					"Dashboard failed",
+					product,
+					failures,
+					(await page.locator("body").innerText()).slice(-360),
+				);
+				throw error;
+			}
+		}
 	} finally {
 		await browser.close();
 	}

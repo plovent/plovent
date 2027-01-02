@@ -46,7 +46,11 @@ async function fixtureResponse(req) {
 	return new Response("offline", { status: 503 });
 }
 
-export async function checkReleaseProducts(release, dir, { basin, checkForm, webhook } = {}) {
+export async function checkReleaseProducts(
+	release,
+	dir,
+	{ basin, checkForm, checkDashboard, webhook } = {},
+) {
 	const m = release.edge.metadata;
 	const raw = Object.groupBy(m.bindings, (b) => b.type);
 	for (const table of release.tables) {
@@ -154,6 +158,21 @@ export async function checkReleaseProducts(release, dir, { basin, checkForm, web
 		return JSON.parse(text);
 	}
 	try {
+		const first = await mf.dispatchFetch("https://app.test/posthog/batch/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				api_key: bindings.PROJECT_TOKEN,
+				batch: [
+					{ event: "installation_test", distinct_id: "test-visitor", properties: { fresh: true } },
+				],
+			}),
+		});
+		assert(
+			first.ok,
+			"First event rejected: " + first.status + " " + (await first.text()).slice(0, 160),
+		);
+		console.log("Fresh Worker accepted first event");
 		const info = await call("/v0");
 		assert.deepEqual(info.parked, []);
 		for (const product of PRODUCTS) assert.equal(info.features[product], true, product);
@@ -310,9 +329,7 @@ export async function checkReleaseProducts(release, dir, { basin, checkForm, web
 			{
 				base_currency: "USD",
 				revenue_analytics: {
-					events: [
-						{ event: "purchase", revenue_property: "revenue", currency: { property: "currency" } },
-					],
+					events: [{ event: "purchase", revenue_property: "revenue", currency: { static: "USD" } }],
 				},
 			},
 			"PATCH",
@@ -332,6 +349,19 @@ export async function checkReleaseProducts(release, dir, { basin, checkForm, web
 		assert.equal(read.source_type, "Stripe");
 		assert(!JSON.stringify(read).includes("sk_test_workflow"));
 		console.log("Stripe source saved with credential redacted");
+		// This source has no synced tables. Use event revenue until the first rates refresh.
+		await call(
+			"/v0/external_data_sources/" + source.id + "/revenue_analytics_config",
+			{ enabled: false },
+			"PATCH",
+		);
+		if (checkDashboard)
+			await checkDashboard((path, init) =>
+				mf.dispatchFetch("https://app.test" + path, {
+					...init,
+					headers: { ...init.headers, authorization: "Bearer " + bindings.ADMIN_TOKEN },
+				}),
+			);
 	} finally {
 		await mf.dispose();
 	}

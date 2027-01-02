@@ -38,6 +38,8 @@ import {
 } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { productNames } from "../features/products/catalog.ts";
+import type { ProductName } from "../lib/api.ts";
 import { Commands } from "../components/command-palette.tsx";
 import { useLocalNotice } from "../components/local-development.tsx";
 import { AppFrame } from "../components/shell.tsx";
@@ -55,7 +57,7 @@ interface NavScreen {
 	needs?: readonly Feature[];
 }
 
-type Feature = "attribution" | "library" | "links" | "search_console" | "ad_accounts";
+type Feature = ProductName | "attribution" | "library" | "links" | "search_console" | "ad_accounts";
 
 /**
  * Every screen, by what a person comes for. One the deployment keeps nothing
@@ -65,6 +67,13 @@ const NAV: ReadonlyArray<{ label?: string; items: readonly NavScreen[] }> = [
 	{
 		items: [
 			{ href: "/", label: "Overview", key: "o", icon: ChartLineUpIcon },
+			{
+				href: "/products",
+				label: "Products",
+				key: "1",
+				icon: SquaresFourIcon,
+				needs: productNames,
+			},
 			{ href: "/errors", label: "Errors", key: "e", icon: BugIcon },
 			{ href: "/alerts", label: "Alerts", key: "z", icon: BellIcon, needs: ["library"] },
 		],

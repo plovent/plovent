@@ -653,6 +653,11 @@ export async function preflight(
 	for (const script of [parts.worker, parts.auth, parts.capture])
 		if (await api.find(`/workers/scripts/${script}/settings`)) taken.add("worker");
 	for (const queue of [
+		...((release.edge.metadata.bindings as { name?: string }[] | undefined)?.some(
+			(binding) => binding.name === "EVALUATIONS_QUEUE",
+		)
+			? [parts.evaluationsQueue]
+			: []),
 		parts.ingestQueue,
 		parts.urgentQueue,
 		parts.ingestDeadLetters,

@@ -524,6 +524,27 @@ describe("the app's changes", () => {
 		method: "PATCH",
 	});
 
+	it("keeps the product dashboard within the signed-in person's scope and its declared fields", async () => {
+		const { go } = await signedIn(["survey:write", "survey:read"], ["shop"]);
+		const made = await go(
+			"/v0/surveys",
+			post({ name: "Feedback", type: "popover", questions: [] }, same),
+		);
+		expect(made.status).toBe(200);
+		const claims = await verified(((await made.json()) as Echo).received.token);
+		expect(claims.scope).toBe("survey:write");
+		expect((await go("/v0/surveys", post({ start_date: "2027-01-02" }, same))).status).toBe(400);
+		expect((await go("/v0/evaluations", post({ enabled: true }, same))).status).toBe(400);
+		expect(
+			(
+				await go(
+					"/v0/notebooks",
+					post({ markdown: "Test" }, { ...same, "sec-fetch-site": "cross-site" }),
+				)
+			).status,
+		).toBe(403);
+	});
+
 	it("ask the API as the person, with their writes of the app's and full access where held", async () => {
 		const { go, user } = await signedIn(
 			["query:read", "error_tracking:write", "feature_flag:write", "token:write"],
@@ -572,10 +593,14 @@ describe("the app's changes", () => {
 			"activity_log:read",
 			// A live alert made, any alert changed or deleted from the Alerts page (§5.29).
 			"alert:write",
+			"batch_export:write",
 			"change_request:write",
 			"cohort:write",
 			"dashboard:write",
+			"early_access_feature:write",
+			"endpoint:write",
 			"error_tracking:write",
+			"evaluation:write",
 			"experiment:write",
 			"feature_flag:write",
 			// One of the site's forms made or changed from the Forms page (§5.65).
@@ -586,11 +611,16 @@ describe("the app's changes", () => {
 			"insight:write",
 			// A campaign link made or changed from the Links page (§5.71).
 			"link:write",
+			"llm_prompt:write",
+			"notebook:write",
 			"person:write",
 			// Local development counted or left out (§5.16), one of the app's own writes.
 			"project:write",
 			// The props editor, which `admin` holds as everything does (§5.67).
 			"slot_draft:write",
+			"subscription:write",
+			"survey:write",
+			"warehouse_view:write",
 		]);
 	});
 
@@ -1055,10 +1085,14 @@ describe("a cap that holds everything, in the app", () => {
 	const EVERY_CHANGE = [
 		"activity_log:read",
 		"alert:write",
+		"batch_export:write",
 		"change_request:write",
 		"cohort:write",
 		"dashboard:write",
+		"early_access_feature:write",
+		"endpoint:write",
 		"error_tracking:write",
+		"evaluation:write",
 		"experiment:write",
 		"feature_flag:write",
 		"form:write",
@@ -1066,9 +1100,14 @@ describe("a cap that holds everything, in the app", () => {
 		"hog_function:write",
 		"insight:write",
 		"link:write",
+		"llm_prompt:write",
+		"notebook:write",
 		"person:write",
 		"project:write",
 		"slot_draft:write",
+		"subscription:write",
+		"survey:write",
+		"warehouse_view:write",
 	];
 	/** The three a cap was read as everything by, until 2026-11-12, beside a read and a write. */
 	const THREE = ["query:read", "feature_flag:write", "full_access", "token:write", "project:write"];
@@ -1215,6 +1254,13 @@ describe("a cap that holds everything, in the app", () => {
 		expect(await changes(go)).toEqual(
 			EVERY_CHANGE.filter(
 				(scope) =>
+					scope !== "notebook:write" &&
+					scope !== "llm_prompt:write" &&
+					scope !== "evaluation:write" &&
+					scope !== "warehouse_view:write" &&
+					scope !== "endpoint:write" &&
+					scope !== "subscription:write" &&
+					scope !== "batch_export:write" &&
 					scope !== "person:write" &&
 					scope !== "change_request:write" &&
 					scope !== "slot_draft:write" &&

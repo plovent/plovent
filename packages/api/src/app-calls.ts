@@ -114,6 +114,13 @@ const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
 /** What the app reads, with a token carrying the person's reads (`purpose: "app"`). */
 export const APP_READS: readonly AppCall[] = [
+	{
+		method: "GET",
+		path: /^\/(surveys|early_access_features|subscriptions|external_data_sources|batch_exports|notebooks|evaluations|warehouse_saved_queries|endpoints|prompts)$/,
+	},
+	{ method: "GET", path: /^\/notebooks\/[a-zA-Z0-9_-]+$/ },
+	{ method: "POST", path: /^\/endpoints\/[a-zA-Z0-9_-]+\/run$/ },
+
 	// Discovery: the projects, their limits and what they have spent.
 	{ method: "GET", path: /^$/ },
 	{ method: "POST", path: /^\/query$/ },
@@ -218,6 +225,15 @@ export const APP_CHANGE_SCOPES = [
 	"hog_function:write",
 	// One of the site's forms made, changed or turned off, never what people wrote (§5.65).
 	"form:write",
+	"survey:write",
+	"early_access_feature:write",
+	"notebook:write",
+	"llm_prompt:write",
+	"evaluation:write",
+	"warehouse_view:write",
+	"endpoint:write",
+	"subscription:write",
+	"batch_export:write",
 ] as const;
 
 /**
@@ -238,6 +254,28 @@ export const APP_CHANGE_SCOPES = [
  * by two methods (a flag's or a cohort's `PATCH` and `DELETE`).
  */
 export const APP_CHANGES: readonly AppChange[] = [
+	{ method: "POST", path: /^\/surveys$/, fields: ["name", "questions", "type"] },
+	{ method: "POST", path: /^\/early_access_features$/, fields: ["name", "stage", "description"] },
+	{ method: "POST", path: /^\/notebooks$/, fields: ["title", "markdown"] },
+	{ method: "POST", path: /^\/prompts$/, fields: ["name", "prompt"] },
+	{
+		method: "POST",
+		path: /^\/evaluations$/,
+		fields: ["name", "evaluation_type", "evaluation_config", "output_type"],
+	},
+	{
+		method: "POST",
+		path: /^\/(warehouse_saved_queries|endpoints)$/,
+		fields: ["name", "query"],
+		reads: ["sql:read", "query:read"],
+	},
+	{
+		method: "POST",
+		path: /^\/subscriptions$/,
+		fields: ["insight", "frequency", "interval", "start_date", "send_test_now"],
+	},
+	{ method: "POST", path: /^\/batch_exports\/[a-zA-Z0-9_-]+\/pause$/, fields: [] },
+
 	{
 		method: "PATCH",
 		path: new RegExp(`^/error_tracking/issues/${ISSUE}$`),

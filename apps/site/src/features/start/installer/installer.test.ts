@@ -1893,6 +1893,20 @@ describe("starting an install", () => {
 		});
 	});
 
+	it("reserves the evaluations queue only for releases that use it", async () => {
+		const cf = fakeCloudflare();
+		cf.made.queues.push({ queue_id: "existing", queue_name: "acme-evaluations" });
+		const api = rest("t", ACCOUNT, cf.fetch);
+		await expect(preflight(api, "acme", RELEASE)).resolves.toMatchObject({ bucket: false });
+		const release = structuredClone(RELEASE);
+		(release.edge.metadata.bindings as Binding[]).push({
+			type: "queue",
+			name: "EVALUATIONS_QUEUE",
+			queue_name: "{{name}}-evaluations",
+		});
+		await expect(preflight(api, "acme", release)).rejects.toMatchObject({ taken: ["queue"] });
+	});
+
 	it("takes over nothing of another's: every name it would give must be free", async () => {
 		const taken = async (setUp: (cloudflare: ReturnType<typeof fakeCloudflare>) => void) => {
 			const cloudflare = fakeCloudflare();

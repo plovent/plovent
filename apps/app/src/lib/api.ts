@@ -189,6 +189,15 @@ export const mayChange = (
 		| "alert:write"
 		| "hog_function:write"
 		| "form:write"
+		| "survey:write"
+		| "early_access_feature:write"
+		| "notebook:write"
+		| "llm_prompt:write"
+		| "evaluation:write"
+		| "warehouse_view:write"
+		| "endpoint:write"
+		| "subscription:write"
+		| "batch_export:write"
 		| "full_access",
 ) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
@@ -2095,3 +2104,102 @@ export const previewPage = (
 /** A landing page taken down, by an editor. */
 export const unpublishPage = (project: string, page: string) =>
 	call<PageRow>(`/pages/${encodeURIComponent(page)}/unpublish`, { project, body: {} });
+
+/** Dashboard product collections. Keep the paths literal so app-calls.test.ts checks each proxy rule. */
+export type ProductRow = Record<string, unknown>;
+type Collection<K extends string> = Record<K, ProductRow[]> & {
+	has_more?: boolean;
+	next_cursor?: string | null;
+};
+type ProductBody = Record<string, unknown>;
+type ProductPage = string | number;
+function pageSuffix(page: ProductPage) {
+	return typeof page === "string"
+		? "?cursor=" + encodeURIComponent(page)
+		: page
+			? "?offset=" + page
+			: "";
+}
+export const productLists = {
+	surveys: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"surveys">>("/surveys" + pageSuffix(page), { project, signal }),
+	early_access_features: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"early_access_features">>("/early_access_features" + pageSuffix(page), {
+			project,
+			signal,
+		}),
+	notebooks: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"notebooks">>("/notebooks" + pageSuffix(page), { project, signal }),
+	prompts: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"prompts">>("/prompts" + pageSuffix(page), { project, signal }),
+	evaluations: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"evaluations">>("/evaluations" + pageSuffix(page), { project, signal }),
+	warehouse: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"external_data_sources">>("/external_data_sources" + pageSuffix(page), {
+			project,
+			signal,
+		}),
+	data_modeling: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"views">>("/warehouse_saved_queries" + pageSuffix(page), { project, signal }),
+	endpoints: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"endpoints">>("/endpoints" + pageSuffix(page), { project, signal }),
+	subscriptions: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"subscriptions">>("/subscriptions" + pageSuffix(page), { project, signal }),
+	batch_exports: (project: string, signal: AbortSignal, page: ProductPage = 0) =>
+		call<Collection<"batch_exports">>("/batch_exports" + pageSuffix(page), { project, signal }),
+	ai_observability: async (project: string, signal: AbortSignal, page: ProductPage = 0) => {
+		const answer = await call<{ results: Collection<"traces">; error?: { detail?: string } }>(
+			"/query",
+			{
+				project,
+				signal,
+				body: {
+					kind: "ai_traces",
+					...(typeof page === "string" ? { cursor: page } : {}),
+					window: { from: "-7d" },
+				},
+			},
+		);
+		if (answer.error) throw new Error(answer.error.detail ?? "Unable to load traces");
+		return answer.results;
+	},
+	revenue_analytics: async (project: string, signal: AbortSignal) => {
+		const answer = await runSql(
+			project,
+			{
+				query:
+					"SELECT revenue, count(*) AS people FROM persons GROUP BY revenue ORDER BY revenue DESC LIMIT 100",
+				window: { from: "-30d" },
+			},
+			signal,
+		);
+		if (!answer.results) throw new Error("Revenue data unavailable");
+		return { revenue: answer.results.rows.map(([amount, people]) => ({ amount, people })) };
+	},
+};
+export type ProductName = keyof typeof productLists;
+export const createProductRecord = {
+	surveys: (project: string, body: ProductBody) => call<ProductRow>("/surveys", { project, body }),
+	early_access_features: (project: string, body: ProductBody) =>
+		call<ProductRow>("/early_access_features", { project, body }),
+	notebooks: (project: string, body: ProductBody) =>
+		call<ProductRow>("/notebooks", { project, body }),
+	prompts: (project: string, body: ProductBody) => call<ProductRow>("/prompts", { project, body }),
+	evaluations: (project: string, body: ProductBody) =>
+		call<ProductRow>("/evaluations", { project, body }),
+	data_modeling: (project: string, body: ProductBody) =>
+		call<ProductRow>("/warehouse_saved_queries", { project, body }),
+	endpoints: (project: string, body: ProductBody) =>
+		call<ProductRow>("/endpoints", { project, body }),
+	subscriptions: (project: string, body: ProductBody) =>
+		call<ProductRow>("/subscriptions", { project, body }),
+};
+export const readNotebook = (project: string, id: string) =>
+	call<{ markdown: string }>(`/notebooks/${encodeURIComponent(id)}`, { project });
+export const runEndpoint = (project: string, key: string) =>
+	call<{ answer: { results: unknown } }>(`/endpoints/${encodeURIComponent(key)}/run`, {
+		project,
+		body: {},
+	});
+export const pauseExport = (project: string, id: string) =>
+	call<unknown>(`/batch_exports/${encodeURIComponent(id)}/pause`, { project, body: {} });

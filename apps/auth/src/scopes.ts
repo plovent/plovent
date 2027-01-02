@@ -75,7 +75,21 @@ export const decideOf = (grants: readonly string[], limited: boolean | undefined
 	grants.includes(DECIDE) || (grants.includes("*") && limited === false) ? [DECIDE] : [];
 
 /** What a cap may hold: OAuth's, the app's own writes, deciding requests and, holding everything, erasure. */
-export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES, DECIDE, EDIT_PROPS, ERASE];
+export const CAP_SCOPES: readonly string[] = [
+	...SCOPES,
+	...APP_WRITES,
+	DECIDE,
+	EDIT_PROPS,
+	ERASE,
+	// Additional dashboard writes for a cap holding everything. OAuth grants are unchanged.
+	"notebook:write",
+	"llm_prompt:write",
+	"evaluation:write",
+	"warehouse_view:write",
+	"endpoint:write",
+	"subscription:write",
+	"batch_export:write",
+];
 
 /**
  * What a cap that holds everything is stored with, among its scopes: `*`,
